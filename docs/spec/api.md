@@ -1,5 +1,16 @@
 # The protocol: one 9P tree a device
 
+> **Moving to `zlktr-core`** (Colin, O14, 2026-11-22): the tree, `ctl`, `query` and
+> `events`, and `incoming/` + `commit` go to core, whose version is right where they differ;
+> this copy becomes a link. Known stale here: the server is not a device and serves no tree
+> (it speaks HTTPS and WebSocket to browsers and desktops only; 9P is between devices, and
+> between two desktops inside a tunnel it passes unread), so "who serves" and `DeviceKind`'s
+> server case are wrong; every connection is sealed from `Tattach` on, LAN included (core
+> O30); `preview` plays on the deck's **utility** lane; the tree gains
+> `lib/<uid>/library.db` (read whole, consistent); `events` gains `library_rev` and a
+> `waiting` job state; refusals gain `batch_too_large` and `file_not_in_place`; the desktop
+> serves on a high port, controllers on 564. Details: [../streaming/open.md](../streaming/open.md).
+
 Draft 2, proposed; no code exists on either side. Decided by Colin (2026-11-21): 9P for
 everything, and the API and protocol small and basic. There is no HTTP and no JSON. Draft 1
 of this document was an HTTP API; it is replaced whole.

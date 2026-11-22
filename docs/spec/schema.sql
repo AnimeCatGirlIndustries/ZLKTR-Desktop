@@ -1,3 +1,6 @@
+-- MOVING TO zlktr-core (O14, 2026-11-22): core's schema is right where they differ; this
+-- copy is stale and becomes a link. See the note at the top of schema.md.
+--
 -- The library database: draft 1. Described in schema.md; this file is the definition.
 -- One file per library (a drive's XZII/library.db, or the local library's), same schema
 -- on the deck and on the desktop.

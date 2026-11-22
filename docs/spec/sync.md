@@ -1,5 +1,15 @@
 # Sync and file transfer
 
+> **Moving to `zlktr-core`** (Colin, O14, 2026-11-22); core's is right where they differ,
+> and this copy becomes a link. Known stale here: every 9P connection is sealed end to end
+> with ChaCha20-Poly1305 from `Tattach` on, LAN included (Colin; core O30), so "no
+> encryption" below is wrong; pairing is settled (CPace, core spec/ninep.md); core's 9P
+> reference was plan9port, not `diod` or the kernel's client; `wstat` is not used for
+> `incoming/`: `ctl commit` is the only commit and `Twstat` is refused; `commit` and
+> `apply` answer only once synced, which can take a whole set, so the reader sets no
+> deadline on them; a key is a stick's (Colin, server spec/devices.md), no longer a
+> recommendation. The desktop's streaming work is in [../streaming/](../streaming/).
+
 Draft 1, proposed; nothing is built. How changes and files move between two libraries.
 The files that carry them are in [api.md](api.md); the tables are in [schema.md](schema.md).
 

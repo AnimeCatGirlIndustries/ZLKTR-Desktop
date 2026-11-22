@@ -1,5 +1,21 @@
 # The library database
 
+> **Moving to `zlktr-core`** (Colin, O14, 2026-11-22). Core imports this file, `schema.sql`
+> and `sync.md` from 274ecdf and reconciles them with its model; once that lands, these
+> copies become links, and a schema change is sent to core, not made here. Where this text
+> and core's differ, **core's is right**. Known stale here, settled core's way:
+> columns are named for what they hold (`root`, `parent`, `device`, `session`, `track`,
+> `target`), not `*_id`/`*_uid`; `play.heard_basis` is not null, `OnAirBasis.none` for no
+> basis; a path is bytes, never normalised, until O26's test on the unit; sort keys are
+> `*_key` columns per core's "Sorting text", not `NOCASE`; SQLite is 3.54.1, not 3.51; a
+> counted play on a drive writes the play row alone, counts worked out later (xzii's
+> database position), not in the same transaction; colours are `0x00RRGGBB` in a `u32`;
+> the signing key's cap is a constant core will add; the private half of a library's key
+> is kept by the desktop that prepared the drive, and a key is a stick's (Colin, server
+> spec/devices.md); the server holds objects it never opens and speaks no 9P (O12
+> superseded), so the "remote library" below describes nothing; the audio key is core's
+> spec/audio-key.md, built with vectors.
+
 Draft 1, proposed. Nothing reads or writes it yet, on the desktop or on the deck. The
 definition is [schema.sql](schema.sql), which loads cleanly into SQLite 3.51 and whose
 browser queries were checked to run along their indexes; this document says what the tables

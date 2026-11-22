@@ -5,7 +5,10 @@ library, prepares and syncs drives, and loads tracks onto a deck over the networ
 first. The deck's own documentation is in `../xzii/docs`.
 
 Everything here is a draft: proposed, not built. Each spec ends with its gaps. The model,
-the schema and the protocol describe what `../zlktr-core` will hold and move there with it.
+the schema, sync and the device tree are moving to `../zlktr-core` now (O14, 2026-11-22):
+core's versions are right where they differ, and these copies become links once core's
+import lands. The desktop's own documents are findings, platform and
+[streaming/](streaming/). The server's side is `zlktr-server`'s docs.
 
 | You want | Go to |
 |---|---|

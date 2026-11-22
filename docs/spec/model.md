@@ -8,6 +8,15 @@ specs move there. Known differences, all accepted: tempo is micro-BPM (taken her
 transport, the timing state and the mixer's channels are shaped by their owners in xzii,
 not as [below](#controller-state-as-sent); refusals are one numbered set.
 
+Also stale here (2026-11-22), each settled core's way: `Colour` below still reads `u24`;
+`heard_basis` is not optional (`OnAirBasis.none`); `StickRefusal`'s cases are core
+`Refusal`'s 129 and 131 to 133, not 0 to 3; the device state below (`Transport`,
+`TimingState`, `settings_gen`, `tempo_x1e6`, `[max_stems]StemState`, no stem `waiting`,
+`since_ms`) is replaced by core's `spec/device-state.md` (O15, O16, O21); settings have a
+class (O25); the analysis file's codec is held (O10), not core's yet; `DeviceKind.server`
+describes nothing, since the server is not a device; the filter grammar moves to core with
+the schema (O14). Read core's model; this document is history.
+
 Draft 1, proposed. It says which types the desktop and the deck share, where they live,
 and what each is. The inventory of what exists in xzii today is in
 [findings](../findings.md#what-xzii-has-today); file and line references there were read
