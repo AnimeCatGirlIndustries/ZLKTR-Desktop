@@ -15,19 +15,17 @@ only**, because the seal (core plan step 15) does not exist yet.
 | CLI | `src/cli/main.zig` | `zlktr fake-deck`, `probe`, `ls`, `cat` |
 | Test | `src/app/net/test.zig` | rung 2: the client against the fake deck over loopback. A wrong code is refused `not_paired`; then the right one pairs, attaches, lists `/`, and reads `device` |
 
-The server machine is on zlktr-core's `ninep-machine` branch until core merges it. Built
-against core's `main`, everything compiles, `fake-deck` says the machine is missing, and the
-loopback test **fails** with that reason, so a green run never hides that nothing was
-proven. `-Dwithout-server-machine` skips it knowingly. Until core merges the machine,
-build and test with `-Dzlktr-core=/Volumes/PMD/Projects/zlktr-core.worktrees/ninep-machine`.
+The server machine is on zlktr-core's `main` (core plan step 16). Built against a core
+without it, the loopback tests **fail** with that reason, so a green run never hides that
+nothing was proven. `-Dwithout-server-machine` skips them knowingly.
 
 ## Run it on the host
 
 ```sh
-zig build -Dzlktr-core=/Volumes/PMD/Projects/zlktr-core.worktrees/ninep-machine
+zig build
 ./zig-out/bin/zlktr fake-deck --port 5640            # prints its pairing code
 ./zig-out/bin/zlktr probe 127.0.0.1:5640 --code NNNNNN
-zig build test -Dzlktr-core=/Volumes/PMD/Projects/zlktr-core.worktrees/ninep-machine
+zig build test
 ```
 
 Output of `probe`, 2026-11-22:
@@ -50,6 +48,41 @@ tree 0
 A code is spent once accepted and the key lives in memory only, so each `zlktr` invocation
 needs a fresh code. That is the design (D4). A long-running desktop will hold the key and
 resume.
+
+## Streaming to the deck from the desktop: `zlktr serve`
+
+Colin set the proof of concept as "streaming on the device from the desktop app" (relayed by
+xzii 9P Streaming, 2026-11-22). The deck plays a track it reads over 9P from the desktop, so
+the desktop serves and the deck is the client.
+
+```sh
+zig build
+./zig-out/bin/zlktr serve --root <folder of audio> --port 5640
+```
+
+| Topic | |
+|---|---|
+| Tree | `/device`; `/lib/<uid>/audio/<path>`, the folder's files and folders, read-only, with directory listings |
+| Library uid | stable for a folder (XxHash64 of its real path), printed at start as `library <16 hex>` |
+| Pairing | a code issued at a `Tauth` that finds none live, printed to stdout as `pairing code NNNNNN` |
+| Reads | a file is read whole into memory at `Topen`, so every `Tread` is answered from RAM, inside the deck's 500 ms |
+| Not served | names that begin with a dot; symbolic links; anything outside the folder. Writes, creates, removes and `Twstat` are refused `read_only` |
+| Listening | 127.0.0.1 by default. The emulator's QEMU runs natively, so the guest reaches it as 10.0.2.2. `--listen-any` listens on every interface |
+| Messages | up to 1 MiB offered; a deck's 64 KiB ask is what is agreed |
+
+Shown on the host, 2026-11-22: a 16-bit 44.1 kHz stereo WAV (6.8 s, 1,209,264 bytes, made
+with `say` and `afconvert`) listed and read back over 9P at msize 65536, byte-identical:
+
+```sh
+./zig-out/bin/zlktr serve --root music --port 5640 > serve.out &
+LIB=$(awk '/^library/{print $2}' serve.out)
+./zig-out/bin/zlktr cat 127.0.0.1:5640 lib/$LIB/audio/speech.wav --msize 65536 \
+  --code-command "grep -o 'pairing code [0-9]*' serve.out | tail -1" > got.wav
+cmp got.wav music/speech.wav
+```
+
+The deck's side is a 9P client with a remote file in its disk thread, `--play=9p:<path>`
+behind `--remote-from=<host:port>` and a code file. It is 9P Streaming's.
 
 ## Run it against the emulated deck
 

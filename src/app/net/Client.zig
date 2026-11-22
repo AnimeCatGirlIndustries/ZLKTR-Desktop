@@ -21,6 +21,9 @@ transport: *Transport,
 tx: []u8,
 rx: []u8,
 msize: u32,
+/// The msize asked for at `Tversion`: core's, unless the caller asks less (a deck asks
+/// 64 KiB, and the CLI can too, to read as a deck does).
+ask: u32 = core.constants.ninep.msize_asked,
 next_tag: u16 = 0,
 next_fid: u32 = 1,
 refusal_bytes: [64]u8 = undefined,
@@ -91,10 +94,10 @@ fn fid(self: *Client) u32 {
 
 /// `Tversion`: 9P2000, asking for core's msize; the answer is kept.
 pub fn version(self: *Client) Error!void {
-    const reply = try self.send(p.no_tag, .{ .tversion = .{ .msize = core.constants.ninep.msize_asked, .version = core.constants.ninep.version } });
+    const reply = try self.send(p.no_tag, .{ .tversion = .{ .msize = self.ask, .version = core.constants.ninep.version } });
     const v = reply.rversion;
     if (!std.mem.eql(u8, v.version, core.constants.ninep.version)) return error.UnsupportedVersion;
-    self.msize = ninep.header.negotiate(v.msize, core.constants.ninep.msize_asked) orelse return error.UnsupportedVersion;
+    self.msize = ninep.header.negotiate(v.msize, self.ask) orelse return error.UnsupportedVersion;
 }
 
 pub const Paired = struct { afid: u32, session: cpace.Key };
@@ -160,7 +163,8 @@ pub fn walk(self: *Client, from: u32, path: []const u8) Error!u32 {
     const walked = (try self.rpc(.{ .twalk = twalk })).rwalk;
     if (walked.slice().len != count) {
         // a short walk leaves newfid unused: report the name it stopped at
-        self.refusal_len = 0;
+        const text = std.fmt.bufPrint(&self.refusal_bytes, "no such name: {s}", .{names[walked.slice().len]}) catch self.refusal_bytes[0..0];
+        self.refusal_len = text.len;
         return error.Refused;
     }
     return newfid;

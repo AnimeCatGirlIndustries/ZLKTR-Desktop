@@ -1,5 +1,7 @@
 //! `zlktr`: the desktop's command-line program. Every target, no window.
 //!
+//!     zlktr serve --root DIR [--port N] [--listen-any] [--trace]
+//!                                                   serve DIR read-only as /lib/<uid>/audio
 //!     zlktr fake-deck [--port N] [--trace]          a stand-in controller on 127.0.0.1
 //!     zlktr probe <addr:port> [CODE]                 pair, attach, list /, read device, list lib
 //!     zlktr ls    <addr:port> [path] [CODE]
@@ -11,6 +13,8 @@
 //!                            may be issued only then); run once before Tauth too, and
 //!                            polled up to 2 s for a new answer, so a spent code is not taken
 //!     (neither)              asked for on standard input, after Tauth
+//!
+//! --msize N asks for N bytes at Tversion (a deck asks 65536).
 //!
 //! A pairing key lives in memory only and a code is spent once accepted, so each
 //! invocation pairs anew. Connections are unsealed: development only, until the seal exists.
@@ -26,6 +30,7 @@ const open_mode = core.ninep.protocol.open_mode;
 
 const usage =
     \\usage:
+    \\  zlktr serve --root DIR [--port N] [--listen-any] [--trace]
     \\  zlktr fake-deck [--port N] [--trace]
     \\  zlktr probe <addr:port> [--code NNNNNN | --code-command CMD]
     \\  zlktr ls    <addr:port> [path] [--code NNNNNN | --code-command CMD]
@@ -56,6 +61,9 @@ pub fn main(init: std.process.Init) !u8 {
     var code: CodeSource = .prompt;
     var port: u16 = 5640;
     var trace = false;
+    var listen_any = false;
+    var root: ?[]const u8 = null;
+    var msize: ?u32 = null;
     var i: usize = 2;
     while (i < args.len) : (i += 1) {
         const a = args[i];
@@ -71,9 +79,39 @@ pub fn main(init: std.process.Init) !u8 {
                 try err.print("zlktr: --port wants a number, not {s}\n", .{args[i]});
                 return 2;
             };
+        } else if (std.mem.eql(u8, a, "--root") and i + 1 < args.len) {
+            i += 1;
+            root = args[i];
+        } else if (std.mem.eql(u8, a, "--msize") and i + 1 < args.len) {
+            i += 1;
+            msize = std.fmt.parseInt(u32, args[i], 10) catch {
+                try err.print("zlktr: --msize wants a number, not {s}\n", .{args[i]});
+                return 2;
+            };
+        } else if (std.mem.eql(u8, a, "--listen-any")) {
+            listen_any = true;
         } else if (std.mem.eql(u8, a, "--trace")) {
             trace = true;
         } else try positional.append(arena, a);
+    }
+
+    if (std.mem.eql(u8, command, "serve")) {
+        const dir = root orelse {
+            try err.writeAll("zlktr: serve wants --root DIR\n");
+            return 2;
+        };
+        app.net.Serve.serve(io, init.gpa, .{ .root = dir, .port = port, .listen_any = listen_any, .trace = trace }, out, err) catch |e| {
+            if (e == error.NoServerMachine) {
+                try err.writeAll("zlktr: this build's zlktr-core has no server machine (core plan step 16)\n");
+                return 1;
+            }
+            if (e == error.NoRoot) {
+                try err.print("zlktr: cannot open {s}\n", .{dir});
+                return 1;
+            }
+            return e;
+        };
+        return 0;
     }
 
     if (std.mem.eql(u8, command, "fake-deck")) {
@@ -94,7 +132,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     var session: Session = undefined;
-    session.open(io, init.gpa, positional.items[0], code, out, err) catch |e| {
+    session.open(io, init.gpa, positional.items[0], code, msize, out, err) catch |e| {
         try err.print("zlktr: {s}\n", .{describe(e, &session)});
         return 1;
     };
@@ -121,7 +159,7 @@ const Session = struct {
     rx: []u8,
     root: u32,
 
-    fn open(self: *Session, io: Io, gpa: std.mem.Allocator, where: []const u8, source: CodeSource, out: *Io.Writer, err: *Io.Writer) !void {
+    fn open(self: *Session, io: Io, gpa: std.mem.Allocator, where: []const u8, source: CodeSource, msize: ?u32, out: *Io.Writer, err: *Io.Writer) !void {
         const colon = std.mem.lastIndexOfScalar(u8, where, ':') orelse return error.BadAddress;
         const port = std.fmt.parseInt(u16, where[colon + 1 ..], 10) catch return error.BadAddress;
         const address = Io.net.IpAddress.resolve(io, where[0..colon], port) catch return error.BadAddress;
@@ -133,6 +171,7 @@ const Session = struct {
         self.rx = try gpa.alloc(u8, core.constants.ninep.msize_asked);
         errdefer gpa.free(self.rx);
         self.client = .init(&self.transport, self.tx, self.rx);
+        if (msize) |m| self.client.ask = m;
 
         try self.client.version();
         try err.print("zlktr: connected to {s}, msize {d}, UNSEALED (development only)\n", .{ where, self.client.msize });
@@ -247,7 +286,7 @@ fn probe(s: *Session, arena: std.mem.Allocator, out: *Io.Writer) !void {
 
 fn describe(e: anyerror, s: *const Session) []const u8 {
     return switch (e) {
-        error.Refused => if (s.client.refusal_len > 0) s.client.refusal() else "refused (a walk stopped short)",
+        error.Refused => s.client.refusal(),
         error.BadAddress => "the address must be <ipv4 or ipv6>:<port>",
         error.NoCode => "no pairing code was given (or the code command never printed a new one)",
         error.CodeCommandFailed => "the code command could not be run",

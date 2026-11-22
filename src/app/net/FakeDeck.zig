@@ -63,7 +63,7 @@ pub const Host = struct {
         return .from(@intCast(@max(ns, 0)));
     }
 
-    pub fn attach(_: *Host, aname: []const u8, _: Token) Answer(Attached) {
+    pub fn attach(_: *Host, aname: []const u8, _: Peer, _: Token) Answer(Attached) {
         if (aname.len != 0) return .{ .refused = .no_such_library };
         return .{ .done = .{ .node = .root, .qid = Tree.root.qid() } };
     }
@@ -181,6 +181,7 @@ pub const Host = struct {
 };
 
 const Token = if (available) ninep.server.Token else void;
+const Peer = if (available) ninep.server.Peer else void;
 fn Answer(comptime T: type) type {
     return if (available) ninep.server.Answer(T) else void;
 }
