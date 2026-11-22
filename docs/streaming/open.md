@@ -13,11 +13,6 @@ then gives the answer.
 | T9 | Is the network meant for preparing whole drives? | 11.9 MiB/s at best; 1,000 tracks is about 20 to 30 min in a lull and **nothing during play on main**. A stick in the computer is many times faster | Prepare drives in the computer; the network carries top-ups and backups |
 | D5 | May the desktop load a track onto a deck with nobody at the deck? | the desktop's findings, unchanged | yes, for a paired device; refused on a locked or heard deck; a setting turns it off |
 
-## Contradictions between sessions
-
-| | About | One says | The other says | Asked of |
-|---|---|---|---|---|
-
 ## Issues found
 
 | | Issue | Why it matters | Proposed |
