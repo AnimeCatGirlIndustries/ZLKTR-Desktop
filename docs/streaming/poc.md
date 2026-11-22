@@ -67,7 +67,8 @@ zig build
 | Pairing | a code issued at a `Tauth` that finds none live, printed to stdout as `pairing code NNNNNN` |
 | Reads | a file is read whole into memory at `Topen`, so every `Tread` is answered from RAM, inside the deck's 500 ms |
 | Not served | names that begin with a dot; symbolic links; anything outside the folder. Writes, creates, removes and `Twstat` are refused `read_only` |
-| Listening | 127.0.0.1 by default. The emulator's QEMU runs natively, so the guest reaches it as 10.0.2.2. `--listen-any` listens on every interface |
+| Listening | 127.0.0.1 by default. The emulator's QEMU runs natively, so the guest reaches it as 10.0.2.2. `--listen-any` listens on every interface, and refuses to start without `--i-know-it-is-unsealed`, because unsealed audio crosses the network in the clear |
+| Connections | one at a time; a drop returns to accept |
 | Messages | up to 1 MiB offered; a deck's 64 KiB ask is what is agreed |
 
 Shown on the host, 2026-11-22: a 16-bit 44.1 kHz stereo WAV (6.8 s, 1,209,264 bytes, made
@@ -116,5 +117,15 @@ issues codes the same way, so the same flow is tested on the host:
 
 ## Not in the proof of concept
 
-The seal; resume; several requests outstanding; `ctl`, `events`, push, backup; mDNS; a
+Required of `serve` before anything beyond the proof of concept, from the other desktop
+session's review (2026-11-22):
+
+| | Now | Then |
+|---|---|---|
+| Symlinks at open | each walk step stats without following links, but `Topen` reads by path from the root, so a file swapped for a link between walk and open would be followed (it needs a local writer to the folder) | each step opened relative to the previous directory's handle, without following links |
+| Memory | a file is read whole at `Topen`, up to 512 MiB, once per open | positional reads with a bounded read-ahead (design.md, `ReadAhead`) |
+| Exposure | unsealed; `--listen-any` refused without `--i-know-it-is-unsealed` | the seal |
+| Connections | one at a time | one task per connection |
+
+Also not in it: the seal; resume; several requests outstanding; `ctl`, `events`, push, backup; mDNS; a
 directory-stat decoder in core (the client parses stats itself for now).

@@ -1,6 +1,6 @@
 //! `zlktr`: the desktop's command-line program. Every target, no window.
 //!
-//!     zlktr serve --root DIR [--port N] [--listen-any] [--trace]
+//!     zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--trace]
 //!                                                   serve DIR read-only as /lib/<uid>/audio
 //!     zlktr fake-deck [--port N] [--trace]          a stand-in controller on 127.0.0.1
 //!     zlktr probe <addr:port> [CODE]                 pair, attach, list /, read device, list lib
@@ -30,7 +30,7 @@ const open_mode = core.ninep.protocol.open_mode;
 
 const usage =
     \\usage:
-    \\  zlktr serve --root DIR [--port N] [--listen-any] [--trace]
+    \\  zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--trace]
     \\  zlktr fake-deck [--port N] [--trace]
     \\  zlktr probe <addr:port> [--code NNNNNN | --code-command CMD]
     \\  zlktr ls    <addr:port> [path] [--code NNNNNN | --code-command CMD]
@@ -62,6 +62,7 @@ pub fn main(init: std.process.Init) !u8 {
     var port: u16 = 5640;
     var trace = false;
     var listen_any = false;
+    var unsealed_ok = false;
     var root: ?[]const u8 = null;
     var msize: ?u32 = null;
     var i: usize = 2;
@@ -90,6 +91,8 @@ pub fn main(init: std.process.Init) !u8 {
             };
         } else if (std.mem.eql(u8, a, "--listen-any")) {
             listen_any = true;
+        } else if (std.mem.eql(u8, a, "--i-know-it-is-unsealed")) {
+            unsealed_ok = true;
         } else if (std.mem.eql(u8, a, "--trace")) {
             trace = true;
         } else try positional.append(arena, a);
@@ -100,6 +103,12 @@ pub fn main(init: std.process.Init) !u8 {
             try err.writeAll("zlktr: serve wants --root DIR\n");
             return 2;
         };
+        if (listen_any and !unsealed_ok) {
+            // until the seal exists (core plan step 15), everything served crosses the
+            // network in the clear, pairing or not
+            try err.writeAll("zlktr: --listen-any would serve this folder UNSEALED to the whole network, readable by anyone on it. Add --i-know-it-is-unsealed to do it anyway (development only)\n");
+            return 2;
+        }
         app.net.Serve.serve(io, init.gpa, .{ .root = dir, .port = port, .listen_any = listen_any, .trace = trace }, out, err) catch |e| {
             if (e == error.NoServerMachine) {
                 try err.writeAll("zlktr: this build's zlktr-core has no server machine (core plan step 16)\n");
