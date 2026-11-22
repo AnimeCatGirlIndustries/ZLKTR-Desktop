@@ -85,6 +85,20 @@ cmp got.wav music/speech.wav
 The deck's side is a 9P client with a remote file in its disk thread, `--play=9p:<path>`
 behind `--remote-from=<host:port>` and a code file. It is 9P Streaming's.
 
+### Run in the emulator, 2026-11-22: the deck played a track streamed from the desktop
+
+| | |
+|---|---|
+| Desktop | `zlktr serve` (desktop 3181034) on 127.0.0.1:5640, serving `tone.wav`: 8 s, 16-bit, 44.1 kHz, stereo, 440 Hz left and 660 Hz right, 1,411,244 bytes. Library `7f0e40dc0a2c9dba` |
+| Deck | the emulated XDJ-XZ, xzii `ninep-poc` 8ac04476: `--remote-from=10.0.2.2:5640 --play=9p:/lib/7f0e40dc0a2c9dba/audio/tone.wav` |
+| Pairing | the deck's `Tauth` made `serve` issue `pairing code 869431`. It was written to the deck's code file, and the deck logged "remote: paired and attached to the serving device" |
+| Playing | the deck logged "playing 9p:/lib/7f0e40dc0a2c9dba/audio/tone.wav on deck 1, lane 1: 352800 frames at 16 bits" |
+| Deck counters | `disk.pages` 58 (the whole file), `disk.failed_reads` 0, `engine.starved` 0, `disk.refused` 0 |
+| `serve`'s trace | the deck's connection: `Tversion`, `Tauth`, the challenge read, the response written, the confirmation read, `Tattach`, `Twalk`, `Topen`, then reads of 64 KiB pages; no `Rerror`. Across both connections (a byte-identical check with `zlktr cat` first, then the deck): 106 `Tread`, 106 `Rread` |
+| Not checked | the audio at the deck's link (no capture taken). There were 12 audio underruns, the emulator's usual on a loaded host (load 17 to 24), with no page late |
+
+Reported by xzii 9P Streaming; the desktop's side is from `serve`'s own output and trace.
+
 ## Run it against the emulated deck
 
 The deck side is xzii 9P Streaming's branch `ninep-poc`: `deck-remote`, only with
