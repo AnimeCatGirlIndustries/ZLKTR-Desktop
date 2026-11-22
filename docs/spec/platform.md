@@ -1,0 +1,99 @@
+# Platforms and the portable core
+
+Draft 1, proposed. How this project is laid out so that macOS comes first and the next
+targets cost a shell each. Adapted from RAMBO, read at
+`/Volumes/Primary MK1/Projects/RAMBO` (commit 6721021, 2026-09-04, the newer of the two
+copies on this machine; `~/Projects/RAMBO` stops at 2026-08-15).
+
+## What RAMBO does, and what is taken
+
+| RAMBO | Taken | Changed |
+|---|---|---|
+| The portable core is `src/`; each OS has one entry point under `platforms/<os>/`; the core never imports a platform | yes | |
+| The OS is passed in: the core gets a `std.Io` and an environment lookup from the host and never reads a clock, a file or a variable itself | yes: the core takes `std.Io`, an allocator, and a `Host` value for what `std.Io` does not cover (the application's data directory, volumes appearing and leaving, reopening a folder the user granted) | |
+| Outputs are small vtables in the manner of `std.mem.Allocator`; renderers are compile-time duck types | yes, for `Host` | no renderer in the core at all |
+| One owner of the core, fed by typed mailboxes on `std.Io.Queue`; the UI thread posts commands and reads published state | yes: xzii's rule too (one tagged union a queue) | a handful of mailboxes, not twenty |
+| The host resolves configuration once; nothing below it touches the file system | yes | |
+| `build/` split into one file a concern; `-Dnative-app=false` builds the core alone for CI | yes | |
+| The platform is chosen from the **build host** | no | chosen from the target (`target.result.os.tag`), so any host cross-builds the core and the command-line program for every target |
+| macOS is a Zig static library linked by a hand-kept Xcode project; the C header is written by hand and checked by name only | no | `zig build` makes the whole application bundle; if a Swift shell is chosen, the build calls `swiftc` and the header is generated from the Zig exports |
+| Each build variant makes its own copy of the core modules at a forced optimisation level | no | one module instance a build |
+| Linux and Windows entry points duplicate each other | no | what two shells share lives above the core in one module |
+
+## Layout
+
+```
+build.zig                 targets and steps only
+build/                    one file a concern: options, modules, macos, tests
+src/
+  app/                    the desktop's engine: no OS, no UI
+    scan/                   walking roots, the scanner's jobs
+    sync/                   driving a sync: matching, merge, sending files
+    jobs/                   scan, transfer, verify: bounded, cancellable, reporting
+    App.zig                 the one owner: commands in, published state out
+  host/                   the Host interface and what every desktop shell shares
+  cli/                    `zlktr`: scan, sync, serve, query. Every target, no window
+platforms/
+  macos/                  the application's entry point and its Host
+  linux/  windows/        later
+docs/
+
+../zlktr-core/            the shared library, its own repository (decided): imported by this
+                          project and by zlktr-xz (xzii, when it migrates), pinned by hash
+  model/                  the types and pure functions (spec/model.md)
+  library/                the schema, migrations, queries, the filter compiler; tag readers,
+                          the audio key, the analysis file's and deck.conf's codecs
+  ninep/                  the 9P codec, client and server as functions over whole messages
+  tree/                   the device tree's files: records, requests, ctl's commands
+```
+
+| Layer | May import | Knows the OS |
+|---|---|---|
+| `zlktr-core` | `std`, SQLite | no, and no I/O of its own: it is handed bytes, a database handle and an allocator |
+| `app` | `zlktr-core`, `std` | no: through `std.Io` and `Host` only |
+| `host`, `cli` | `app` | through `std` only |
+| `platforms/<os>` | everything | yes: the only place `builtin.os.tag` and a framework appear |
+
+The deck is, to this layering, one more program over `zlktr-core`, supplying its ring
+where the desktop supplies `std.Io`. That seam is the one hard part: the deck's threads
+wait on `io_uring` directly and never allocate on a hot path, so `zlktr-core` is the parts
+that are pure (codecs, the query builder, the 9P state machine over whole messages) with
+the I/O left to each side. It starts with what is the library's and stable; the engine's
+types the deck's threads read every block (`points`, `grid`, the settings table) join it
+when they stop moving ([model.md](model.md#what-goes-in-what-stays-out)).
+
+## Build steps
+
+| Step | Makes |
+|---|---|
+| `zig build` | the command-line program for the host |
+| `zig build app` | the application for the target OS (macOS: `zlktr.app`) |
+| `zig build test` | `app` tests on the host, and `zlktr-core`'s through its own build; no window, no network beyond loopback |
+| in `zlktr-core`: `zig build test` | its tests on the host, and a build for `arm-linux-musleabihf` in the default set, so a change that breaks the deck's build fails there |
+| `zig build check-schema` | loads `docs/spec/schema.sql` and the browser's queries, and fails on one that does not run along an index |
+
+## Dependencies
+
+| Dependency | For | Linked |
+|---|---|---|
+| SQLite (the amalgamation) | the database | statically, built from source by the Zig toolchain, the same version on the desktop and the deck. Not the system's: macOS ships its own build with its own options, and one database is opened by both programs |
+| nothing else, in the core | 9P, mDNS, tag reading and FLAC are our own Zig, as in xzii. No HTTP and no JSON anywhere | |
+
+## The first platform: macOS
+
+| Topic | |
+|---|---|
+| Version | Zig 0.17.1, the version this tree and xzii declare. (RAMBO is on 0.16.0, so its `std.Io` code is a pattern to follow, not source to copy.) |
+| A drive on macOS | Finder and Spotlight write `.Spotlight-V100`, `.fseventsd`, `.Trashes` and `._*` files onto exFAT. The scanner skips them; the application marks a library drive not to be indexed. The deck ignores what it does not know |
+| File names | macOS hands back names in whatever form they were written, and compares them normalisation-insensitively; Linux compares bytes. `file.path` is stored as NFC and matched as NFC on both sides, or a track indexed on the Mac is not found on the deck |
+| Folder access | a sandboxed application keeps a security-scoped bookmark to each folder the user added: `root.host_ref`. Outside the sandbox it is unused. Whether to sandbox is open |
+| Volumes | appearing and leaving come from the host (`Host.volumes`), as a stream of events into the core's mailbox |
+
+## Gaps
+
+| Gap |
+|---|
+| The user interface's toolkit is not chosen: [findings](../findings.md#decisions-for-colin), D3. Nothing above depends on it; the core and the command-line program come first either way |
+| How much of `zlktr-core` the deck can take as it is, against its rules for hot paths and its ring, is unproven until the first piece (the schema and its queries) is built for both |
+| `std.Io` at 0.17.1: its networking and file-watching were not exercised here |
+| Signing, notarising and updating the macOS application |
