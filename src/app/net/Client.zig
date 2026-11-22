@@ -99,29 +99,42 @@ pub fn version(self: *Client) Error!void {
 
 pub const Paired = struct { afid: u32, session: cpace.Key };
 
-/// Pairs by the code shown on the device: `Tauth`, the challenge read, the response
-/// written, the confirmation read and checked. The afid is then ready for `attach`.
-pub fn pair(self: *Client, client: Uid, typed: []const u8, random: cpace.Random) (Error || cpace.PairError)!Paired {
+/// A pairing begun: `Tauth` answered and the challenge read. A device may issue its code
+/// only now (the emulated deck does, for development), so the code is asked for between
+/// `beginPair` and `finishPair`.
+pub const Begun = struct { afid: u32, challenge: cpace.Challenge };
+
+pub fn beginPair(self: *Client, client: Uid) Error!Begun {
     const afid = self.fid();
     const name = uname(client);
     _ = try self.rpc(.{ .tauth = .{ .afid = afid, .uname = &name, .aname = "" } });
     // a pairing that fails ends its afid, so the device holds no half-done exchange
     errdefer self.clunk(afid) catch {};
-
     const challenge_bytes = (try self.rpc(.{ .tread = .{ .fid = afid, .offset = 0, .count = cpace.challenge_bytes } })).rread.data;
     if (challenge_bytes.len != cpace.challenge_bytes) return error.Malformed;
     const challenge = cpace.Challenge.decode(challenge_bytes[0..cpace.challenge_bytes]) catch return error.Malformed;
+    return .{ .afid = afid, .challenge = challenge };
+}
 
-    const ours = try cpace.pair(typed, challenge, client, random);
+/// The response under the typed code, then the device's confirmation read and checked.
+/// The afid is then ready for `attach`; on any failure it is clunked.
+pub fn finishPair(self: *Client, begun: Begun, client: Uid, typed: []const u8, random: cpace.Random) (Error || cpace.PairError)!Paired {
+    errdefer self.clunk(begun.afid) catch {};
+    const ours = try cpace.pair(typed, begun.challenge, client, random);
     var response: [cpace.response_bytes]u8 = undefined;
     ours.response.encode(&response);
-    _ = try self.rpc(.{ .twrite = .{ .fid = afid, .offset = 0, .data = &response } });
+    _ = try self.rpc(.{ .twrite = .{ .fid = begun.afid, .offset = 0, .data = &response } });
 
-    const confirmation_bytes = (try self.rpc(.{ .tread = .{ .fid = afid, .offset = 0, .count = cpace.confirmation_bytes } })).rread.data;
+    const confirmation_bytes = (try self.rpc(.{ .tread = .{ .fid = begun.afid, .offset = 0, .count = cpace.confirmation_bytes } })).rread.data;
     if (confirmation_bytes.len != cpace.confirmation_bytes) return error.Malformed;
     const confirmation = cpace.Confirmation.decode(confirmation_bytes[0..cpace.confirmation_bytes]) catch return error.Malformed;
     const session = ours.pending.confirm(confirmation) orelse return error.NotConfirmed;
-    return .{ .afid = afid, .session = session };
+    return .{ .afid = begun.afid, .session = session };
+}
+
+/// Pairs by a code already known: `beginPair` then `finishPair`.
+pub fn pair(self: *Client, client: Uid, typed: []const u8, random: cpace.Random) (Error || cpace.PairError)!Paired {
+    return self.finishPair(try self.beginPair(client), client, typed, random);
 }
 
 /// `Tattach` with a paired afid; `aname` empty for the device's tree. The root's fid.

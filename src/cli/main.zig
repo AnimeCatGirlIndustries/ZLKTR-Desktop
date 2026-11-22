@@ -1,13 +1,19 @@
 //! `zlktr`: the desktop's command-line program. Every target, no window.
 //!
 //!     zlktr fake-deck [--port N] [--trace]          a stand-in controller on 127.0.0.1
-//!     zlktr probe <addr:port> [--code NNNNNN]       pair, attach, list /, read device, list lib
-//!     zlktr ls    <addr:port> [path] [--code NNNNNN]
-//!     zlktr cat   <addr:port> <path> [--code NNNNNN]
+//!     zlktr probe <addr:port> [CODE]                 pair, attach, list /, read device, list lib
+//!     zlktr ls    <addr:port> [path] [CODE]
+//!     zlktr cat   <addr:port> <path> [CODE]
+//!
+//! CODE is one of:
+//!     --code NNNNNN          the code the device shows
+//!     --code-command CMD     a shell command that prints it, run after Tauth (the code
+//!                            may be issued only then); run once before Tauth too, and
+//!                            polled up to 2 s for a new answer, so a spent code is not taken
+//!     (neither)              asked for on standard input, after Tauth
 //!
 //! A pairing key lives in memory only and a code is spent once accepted, so each
-//! invocation pairs anew with a code the device shows. Without --code the code is read
-//! from standard input. Connections are unsealed: development only, until the seal exists.
+//! invocation pairs anew. Connections are unsealed: development only, until the seal exists.
 const std = @import("std");
 const Io = std.Io;
 const app = @import("app");
@@ -21,9 +27,9 @@ const open_mode = core.ninep.protocol.open_mode;
 const usage =
     \\usage:
     \\  zlktr fake-deck [--port N] [--trace]
-    \\  zlktr probe <addr:port> [--code NNNNNN]
-    \\  zlktr ls    <addr:port> [path] [--code NNNNNN]
-    \\  zlktr cat   <addr:port> <path> [--code NNNNNN]
+    \\  zlktr probe <addr:port> [--code NNNNNN | --code-command CMD]
+    \\  zlktr ls    <addr:port> [path] [--code NNNNNN | --code-command CMD]
+    \\  zlktr cat   <addr:port> <path> [--code NNNNNN | --code-command CMD]
     \\
 ;
 
@@ -47,7 +53,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
     const command = args[1];
     var positional: std.ArrayList([]const u8) = .empty;
-    var code: ?[]const u8 = null;
+    var code: CodeSource = .prompt;
     var port: u16 = 5640;
     var trace = false;
     var i: usize = 2;
@@ -55,7 +61,10 @@ pub fn main(init: std.process.Init) !u8 {
         const a = args[i];
         if (std.mem.eql(u8, a, "--code") and i + 1 < args.len) {
             i += 1;
-            code = args[i];
+            code = .{ .given = args[i] };
+        } else if (std.mem.eql(u8, a, "--code-command") and i + 1 < args.len) {
+            i += 1;
+            code = .{ .command = args[i] };
         } else if (std.mem.eql(u8, a, "--port") and i + 1 < args.len) {
             i += 1;
             port = std.fmt.parseInt(u16, args[i], 10) catch {
@@ -112,7 +121,7 @@ const Session = struct {
     rx: []u8,
     root: u32,
 
-    fn open(self: *Session, io: Io, gpa: std.mem.Allocator, where: []const u8, given: ?[]const u8, out: *Io.Writer, err: *Io.Writer) !void {
+    fn open(self: *Session, io: Io, gpa: std.mem.Allocator, where: []const u8, source: CodeSource, out: *Io.Writer, err: *Io.Writer) !void {
         const colon = std.mem.lastIndexOfScalar(u8, where, ':') orelse return error.BadAddress;
         const port = std.fmt.parseInt(u16, where[colon + 1 ..], 10) catch return error.BadAddress;
         const address = Io.net.IpAddress.resolve(io, where[0..colon], port) catch return error.BadAddress;
@@ -133,22 +142,48 @@ const Session = struct {
         io.random(&uid_bits);
         const me: core.ids.Uid = .from(std.mem.readInt(u64, &uid_bits, .little));
 
+        // a command's answer before Tauth, so the code issued at Tauth is told from an older one
+        var before_buffer: [6]u8 = undefined;
+        const before: ?[]const u8 = switch (source) {
+            .command => |cmd| if (try runForCode(io, gpa, cmd, &before_buffer)) |c| c else null,
+            else => null,
+        };
+
+        const begun = try self.client.beginPair(me);
+
         var typed_buffer: [64]u8 = undefined;
-        const typed = given orelse blk: {
-            try out.writeAll("pairing code shown on the device: ");
-            try out.flush();
-            var in_buffer: [64]u8 = undefined;
-            var stdin = Io.File.stdin().reader(io, &in_buffer);
-            const line = (stdin.interface.takeDelimiter('\n') catch return error.NoCode) orelse return error.NoCode;
-            const trimmed = std.mem.trim(u8, line, " \t\r");
-            if (trimmed.len > typed_buffer.len) return error.NoCode;
-            @memcpy(typed_buffer[0..trimmed.len], trimmed);
-            break :blk typed_buffer[0..trimmed.len];
+        const typed: []const u8 = switch (source) {
+            .given => |c| c,
+            .command => |cmd| blk: {
+                // up to 2 s for a new code; then the latest, which may be one shown before
+                // Tauth and still live
+                var latest: ?[]const u8 = null;
+                var tries: u32 = 0;
+                while (tries < 10) : (tries += 1) {
+                    if (try runForCode(io, gpa, cmd, &typed_buffer)) |c| {
+                        latest = c;
+                        if (before == null or !std.mem.eql(u8, c, before.?)) break :blk c;
+                    }
+                    try io.sleep(.fromMilliseconds(200), .awake);
+                }
+                break :blk latest orelse return error.NoCode;
+            },
+            .prompt => blk: {
+                try out.writeAll("pairing code shown on the device: ");
+                try out.flush();
+                var in_buffer: [64]u8 = undefined;
+                var stdin = Io.File.stdin().reader(io, &in_buffer);
+                const line = (stdin.interface.takeDelimiter('\n') catch return error.NoCode) orelse return error.NoCode;
+                const trimmed = std.mem.trim(u8, line, " \t\r");
+                if (trimmed.len > typed_buffer.len) return error.NoCode;
+                @memcpy(typed_buffer[0..trimmed.len], trimmed);
+                break :blk typed_buffer[0..trimmed.len];
+            },
         };
 
         var random: core.ninep.pairing.Random = undefined;
         io.random(&random);
-        const paired = try self.client.pair(me, typed, random);
+        const paired = try self.client.finishPair(begun, me, typed, random);
         self.root = try self.client.attach(me, paired.afid, "");
         try err.print("zlktr: paired and attached as {s}\n", .{&Client.uname(me)});
         try err.flush();
@@ -160,6 +195,27 @@ const Session = struct {
         gpa.free(self.rx);
     }
 };
+
+const CodeSource = union(enum) { prompt, given: []const u8, command: []const u8 };
+
+/// Runs `cmd` through /bin/sh and takes the last run of six digits in what it prints.
+fn runForCode(io: Io, gpa: std.mem.Allocator, cmd: []const u8, into: []u8) !?[]const u8 {
+    const result = std.process.run(gpa, io, .{ .argv = &.{ "/bin/sh", "-c", cmd } }) catch return error.CodeCommandFailed;
+    defer gpa.free(result.stdout);
+    defer gpa.free(result.stderr);
+    const text = result.stdout;
+    var found: ?usize = null;
+    var run: usize = 0;
+    for (text, 0..) |c, at| {
+        if (c >= '0' and c <= '9') {
+            run += 1;
+            if (run == 6 and (at + 1 == text.len or text[at + 1] < '0' or text[at + 1] > '9')) found = at + 1 - 6;
+        } else run = 0;
+    }
+    const start = found orelse return null;
+    @memcpy(into[0..6], text[start..][0..6]);
+    return into[0..6];
+}
 
 fn readPath(s: *Session, arena: std.mem.Allocator, path: []const u8) ![]u8 {
     const f = try s.client.walk(s.root, path);
@@ -193,7 +249,8 @@ fn describe(e: anyerror, s: *const Session) []const u8 {
     return switch (e) {
         error.Refused => if (s.client.refusal_len > 0) s.client.refusal() else "refused (a walk stopped short)",
         error.BadAddress => "the address must be <ipv4 or ipv6>:<port>",
-        error.NoCode => "no pairing code was given",
+        error.NoCode => "no pairing code was given (or the code command never printed a new one)",
+        error.CodeCommandFailed => "the code command could not be run",
         error.NotACode => "a pairing code is six digits",
         error.NoCodeShown => "the device is showing no pairing code; ask it for one",
         error.NotConfirmed => "the device did not confirm the code: it may not be the device that showed it",

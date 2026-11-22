@@ -54,6 +54,8 @@ pub const Host = struct {
     uid: Uid,
     device_text: []const u8,
     shown: ?cpace.Shown,
+    /// Where a code issued at a `Tauth` is announced.
+    log: ?*Io.Writer = null,
     sessions: [4]?struct { client: Uid, key: cpace.Key } = @splat(null),
 
     fn now(self: *Host) MonoNs {
@@ -141,6 +143,19 @@ pub const Host = struct {
     pub fn pairing(self: *Host, client: Uid) ninep.server.Pairing {
         var random: [48]u8 = undefined;
         self.io.random(&random);
+        // As the emulated deck does for development: a Tauth that finds no live code gets a
+        // new one, announced in the log, since an accepted code is spent.
+        const now_ns = self.now();
+        const live = if (self.shown) |s| s.tries_left > 0 and now_ns.value() < s.expires.value() else false;
+        if (!live) {
+            var bits: [8]u8 = undefined;
+            self.io.random(&bits);
+            self.shown = cpace.Shown.issue(std.mem.readInt(u64, &bits, .little), now_ns);
+            if (self.log) |log| {
+                log.print("fake-deck: pairing code {s}\n", .{&self.shown.?.code}) catch {};
+                log.flush() catch {};
+            }
+        }
         var session: ?cpace.Key = null;
         for (self.sessions) |s| if (s) |known| {
             if (known.client == client) session = known.key;
@@ -149,7 +164,7 @@ pub const Host = struct {
             .server = self.uid,
             .shown = if (self.shown) |*s| s else null,
             .session = session,
-            .now = self.now(),
+            .now = now_ns,
             .random = random,
         };
     }
@@ -255,7 +270,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log: *Io.Writer) 
     var device_buffer: [256]u8 = undefined;
     const device_text = try std.fmt.bufPrint(&device_buffer, "uid {x:0>16}\nkind controller\nname fake-deck\nprogram zlktr fake-deck\ntree 0\n", .{uid.value()});
 
-    var host: Host = .{ .io = io, .uid = uid, .device_text = device_text, .shown = null };
+    var host: Host = .{ .io = io, .uid = uid, .device_text = device_text, .shown = null, .log = log };
     host.shown = cpace.Shown.issue(code_random, host.now());
 
     const in = try gpa.alloc(u8, msize);
@@ -268,7 +283,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log: *Io.Writer) 
     defer listener.deinit(io);
 
     try log.print("fake-deck: listening on 127.0.0.1:{d}, uid {x:0>16}\n", .{ options.port, uid.value() });
-    try log.print("fake-deck: pairing code {s} (one minute, three tries; a new code each start)\n", .{&host.shown.?.code});
+    try log.print("fake-deck: pairing code {s} (one minute, three tries; a new one at a Tauth when none is live)\n", .{&host.shown.?.code});
     try log.print("fake-deck: UNSEALED, development only\n", .{});
     try log.flush();
 

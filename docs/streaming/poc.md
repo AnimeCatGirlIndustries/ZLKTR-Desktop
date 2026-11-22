@@ -51,17 +51,33 @@ resume.
 
 ## Run it against the emulated deck
 
-This is the deck side, xzii 9P Streaming's `--remote` branch, and it is in progress. The
-steps:
+The deck side is xzii 9P Streaming's branch `ninep-poc`: `deck-remote`, only with
+`--remote`, listening on 564, with the same stand-in tree. For development, a `Tauth` that
+finds no live code makes the deck issue one and write it to the kernel log as
+`remote: pairing code NNNNNN`. So the code exists only after the client's `Tauth`, and
+`zlktr` asks for it then.
 
-1. Start the emulated deck with the program's `--remote` argument. It prints a pairing code
-   to the program's log.
-2. Forward a host port to the guest's 564 over the emulator's SSH:
-   `ssh -p <its ssh port> -L 5640:127.0.0.1:564 root@127.0.0.1 -N`
-3. `./zig-out/bin/zlktr probe 127.0.0.1:5640 --code <the code from the log>`
+1. Keep an emulated machine (`check.py --only dma --keep`, under the emulator lease), which
+   prints its SSH port.
+2. Over SSH, write `--remote` to `/run/deck.args` and restart the program. The supervisor
+   starts it again with that argument.
+3. Forward a host port to the guest's 564: `ssh -p <port> -L 5640:127.0.0.1:564 root@127.0.0.1 -N`
+4. Probe, taking the code from the guest's log after `Tauth`:
 
-9P Streaming will send the exact start command and the place the code appears. They will be
-added here after the first run.
+```sh
+./zig-out/bin/zlktr probe 127.0.0.1:5640 \
+  --code-command "ssh -p <port> root@127.0.0.1 dmesg | grep -o 'remote: pairing code [0-9]*' | tail -1"
+```
+
+`--code-command` runs once before `Tauth` and is polled for up to 2 s after it until it
+prints a different code, so a spent code from an earlier probe is not taken. Without
+`--code` or `--code-command`, `zlktr` asks on standard input after `Tauth`. The fake deck
+issues codes the same way, so the same flow is tested on the host:
+
+```sh
+./zig-out/bin/zlktr fake-deck --port 5640 > fake.log 2>&1 &
+./zig-out/bin/zlktr probe 127.0.0.1:5640 --code-command "grep -o 'pairing code [0-9]*' fake.log | tail -1"
+```
 
 ## Not in the proof of concept
 
