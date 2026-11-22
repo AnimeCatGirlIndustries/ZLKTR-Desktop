@@ -17,7 +17,9 @@ only**, because the seal (core plan step 15) does not exist yet.
 
 The server machine is on zlktr-core's `ninep-machine` branch until core merges it. Built
 against core's `main`, everything compiles, `fake-deck` says the machine is missing, and the
-loopback test is skipped.
+loopback test **fails** with that reason, so a green run never hides that nothing was
+proven. `-Dwithout-server-machine` skips it knowingly. Until core merges the machine,
+build and test with `-Dzlktr-core=/Volumes/PMD/Projects/zlktr-core.worktrees/ninep-machine`.
 
 ## Run it on the host
 

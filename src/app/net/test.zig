@@ -31,7 +31,17 @@ fn connect(io: Io) !Io.net.Stream {
 }
 
 test "pair with the fake deck, attach, list the root and read device" {
-    if (!FakeDeck.available) return error.SkipZigTest;
+    if (!FakeDeck.available) {
+        if (@import("build_options").without_server_machine) return error.SkipZigTest;
+        std.debug.print(
+            \\
+            \\this zlktr-core has no server machine (core plan step 16, branch ninep-machine), so the
+            \\loopback test cannot run. Build with -Dzlktr-core=<a checkout that has it>, or say
+            \\-Dwithout-server-machine to skip it knowingly.
+            \\
+        , .{});
+        return error.NoServerMachine;
+    }
     const io = testing.io;
     const server = try std.Thread.spawn(.{}, serveOnce, .{io});
     defer server.join();

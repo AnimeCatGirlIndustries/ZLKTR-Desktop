@@ -17,11 +17,20 @@ pub fn build(b: *std.Build) void {
 
     const zlktr_core = core.module(b, target, optimize);
 
+    // The loopback test needs zlktr-core's server machine (core plan step 16). Missing, it
+    // fails rather than skips, so a green run cannot hide that nothing was proven; a build
+    // against a core without it says so out loud with -Dwithout-server-machine.
+    const options = b.addOptions();
+    options.addOption(bool, "without_server_machine", b.option(bool, "without-server-machine", "Accept a zlktr-core with no server machine: the loopback test is then skipped, not failed") orelse false);
+
     const app = b.addModule("app", .{
         .root_source_file = b.path("src/app/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "zlktr_core", .module = zlktr_core }},
+        .imports = &.{
+            .{ .name = "zlktr_core", .module = zlktr_core },
+            .{ .name = "build_options", .module = options.createModule() },
+        },
     });
 
     const cli = b.addExecutable(.{
