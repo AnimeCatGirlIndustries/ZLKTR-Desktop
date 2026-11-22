@@ -1,0 +1,204 @@
+//! `zlktr`: the desktop's command-line program. Every target, no window.
+//!
+//!     zlktr fake-deck [--port N] [--trace]          a stand-in controller on 127.0.0.1
+//!     zlktr probe <addr:port> [--code NNNNNN]       pair, attach, list /, read device, list lib
+//!     zlktr ls    <addr:port> [path] [--code NNNNNN]
+//!     zlktr cat   <addr:port> <path> [--code NNNNNN]
+//!
+//! A pairing key lives in memory only and a code is spent once accepted, so each
+//! invocation pairs anew with a code the device shows. Without --code the code is read
+//! from standard input. Connections are unsealed: development only, until the seal exists.
+const std = @import("std");
+const Io = std.Io;
+const app = @import("app");
+const core = @import("zlktr_core");
+
+const Client = app.net.Client;
+const Transport = app.net.Transport;
+const FakeDeck = app.net.FakeDeck;
+const open_mode = core.ninep.protocol.open_mode;
+
+const usage =
+    \\usage:
+    \\  zlktr fake-deck [--port N] [--trace]
+    \\  zlktr probe <addr:port> [--code NNNNNN]
+    \\  zlktr ls    <addr:port> [path] [--code NNNNNN]
+    \\  zlktr cat   <addr:port> <path> [--code NNNNNN]
+    \\
+;
+
+pub fn main(init: std.process.Init) !u8 {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    const args = try init.minimal.args.toSlice(arena);
+
+    var out_buffer: [4096]u8 = undefined;
+    var out_file: Io.File.Writer = .init(.stdout(), io, &out_buffer);
+    const out = &out_file.interface;
+    var err_buffer: [1024]u8 = undefined;
+    var err_file: Io.File.Writer = .init(.stderr(), io, &err_buffer);
+    const err = &err_file.interface;
+    defer out.flush() catch {};
+    defer err.flush() catch {};
+
+    if (args.len < 2) {
+        try err.writeAll(usage);
+        return 2;
+    }
+    const command = args[1];
+    var positional: std.ArrayList([]const u8) = .empty;
+    var code: ?[]const u8 = null;
+    var port: u16 = 5640;
+    var trace = false;
+    var i: usize = 2;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        if (std.mem.eql(u8, a, "--code") and i + 1 < args.len) {
+            i += 1;
+            code = args[i];
+        } else if (std.mem.eql(u8, a, "--port") and i + 1 < args.len) {
+            i += 1;
+            port = std.fmt.parseInt(u16, args[i], 10) catch {
+                try err.print("zlktr: --port wants a number, not {s}\n", .{args[i]});
+                return 2;
+            };
+        } else if (std.mem.eql(u8, a, "--trace")) {
+            trace = true;
+        } else try positional.append(arena, a);
+    }
+
+    if (std.mem.eql(u8, command, "fake-deck")) {
+        FakeDeck.serve(io, init.gpa, .{ .port = port, .trace = trace }, err) catch |e| {
+            if (e == error.NoServerMachine) {
+                try err.writeAll("zlktr: this build's zlktr-core has no server machine (core plan step 16); build with -Dzlktr-core=<a checkout of its ninep-machine branch>\n");
+                return 1;
+            }
+            return e;
+        };
+        return 0;
+    }
+
+    const known = std.mem.eql(u8, command, "probe") or std.mem.eql(u8, command, "ls") or std.mem.eql(u8, command, "cat");
+    if (!known or positional.items.len < 1 or (std.mem.eql(u8, command, "cat") and positional.items.len < 2)) {
+        try err.writeAll(usage);
+        return 2;
+    }
+
+    var session: Session = undefined;
+    session.open(io, init.gpa, positional.items[0], code, out, err) catch |e| {
+        try err.print("zlktr: {s}\n", .{describe(e, &session)});
+        return 1;
+    };
+    defer session.close(init.gpa);
+
+    const result = if (std.mem.eql(u8, command, "probe"))
+        probe(&session, arena, out)
+    else if (std.mem.eql(u8, command, "ls"))
+        list(&session, arena, if (positional.items.len > 1) positional.items[1] else "", out)
+    else
+        cat(&session, arena, positional.items[1], out);
+    result catch |e| {
+        try err.print("zlktr: {s}\n", .{describe(e, &session)});
+        return 1;
+    };
+    return 0;
+}
+
+/// A paired, attached connection to one device.
+const Session = struct {
+    transport: Transport,
+    client: Client,
+    tx: []u8,
+    rx: []u8,
+    root: u32,
+
+    fn open(self: *Session, io: Io, gpa: std.mem.Allocator, where: []const u8, given: ?[]const u8, out: *Io.Writer, err: *Io.Writer) !void {
+        const colon = std.mem.lastIndexOfScalar(u8, where, ':') orelse return error.BadAddress;
+        const port = std.fmt.parseInt(u16, where[colon + 1 ..], 10) catch return error.BadAddress;
+        const address = Io.net.IpAddress.resolve(io, where[0..colon], port) catch return error.BadAddress;
+        const stream = try address.connect(io, .{ .mode = .stream });
+        self.transport.init(io, stream);
+        errdefer self.transport.close();
+        self.tx = try gpa.alloc(u8, core.constants.ninep.msize_asked);
+        errdefer gpa.free(self.tx);
+        self.rx = try gpa.alloc(u8, core.constants.ninep.msize_asked);
+        errdefer gpa.free(self.rx);
+        self.client = .init(&self.transport, self.tx, self.rx);
+
+        try self.client.version();
+        try err.print("zlktr: connected to {s}, msize {d}, UNSEALED (development only)\n", .{ where, self.client.msize });
+        try err.flush();
+
+        var uid_bits: [8]u8 = undefined;
+        io.random(&uid_bits);
+        const me: core.ids.Uid = .from(std.mem.readInt(u64, &uid_bits, .little));
+
+        var typed_buffer: [64]u8 = undefined;
+        const typed = given orelse blk: {
+            try out.writeAll("pairing code shown on the device: ");
+            try out.flush();
+            var in_buffer: [64]u8 = undefined;
+            var stdin = Io.File.stdin().reader(io, &in_buffer);
+            const line = (stdin.interface.takeDelimiter('\n') catch return error.NoCode) orelse return error.NoCode;
+            const trimmed = std.mem.trim(u8, line, " \t\r");
+            if (trimmed.len > typed_buffer.len) return error.NoCode;
+            @memcpy(typed_buffer[0..trimmed.len], trimmed);
+            break :blk typed_buffer[0..trimmed.len];
+        };
+
+        var random: core.ninep.pairing.Random = undefined;
+        io.random(&random);
+        const paired = try self.client.pair(me, typed, random);
+        self.root = try self.client.attach(me, paired.afid, "");
+        try err.print("zlktr: paired and attached as {s}\n", .{&Client.uname(me)});
+        try err.flush();
+    }
+
+    fn close(self: *Session, gpa: std.mem.Allocator) void {
+        self.transport.close();
+        gpa.free(self.tx);
+        gpa.free(self.rx);
+    }
+};
+
+fn readPath(s: *Session, arena: std.mem.Allocator, path: []const u8) ![]u8 {
+    const f = try s.client.walk(s.root, path);
+    defer s.client.clunk(f) catch {};
+    _ = try s.client.open(f, open_mode.read);
+    return s.client.readAll(f, arena);
+}
+
+fn list(s: *Session, arena: std.mem.Allocator, path: []const u8, out: *Io.Writer) !void {
+    const bytes = try readPath(s, arena, path);
+    var at: usize = 0;
+    while (try Client.nextEntry(bytes, &at)) |e| {
+        try out.print("{s}{s}\t{d}\n", .{ e.name, if (e.dir) "/" else "", e.length });
+    }
+}
+
+fn cat(s: *Session, arena: std.mem.Allocator, path: []const u8, out: *Io.Writer) !void {
+    try out.writeAll(try readPath(s, arena, path));
+}
+
+fn probe(s: *Session, arena: std.mem.Allocator, out: *Io.Writer) !void {
+    try out.writeAll("== /\n");
+    try list(s, arena, "", out);
+    try out.writeAll("== /device\n");
+    try cat(s, arena, "device", out);
+    try out.writeAll("== /lib\n");
+    try list(s, arena, "lib", out);
+}
+
+fn describe(e: anyerror, s: *const Session) []const u8 {
+    return switch (e) {
+        error.Refused => if (s.client.refusal_len > 0) s.client.refusal() else "refused (a walk stopped short)",
+        error.BadAddress => "the address must be <ipv4 or ipv6>:<port>",
+        error.NoCode => "no pairing code was given",
+        error.NotACode => "a pairing code is six digits",
+        error.NoCodeShown => "the device is showing no pairing code; ask it for one",
+        error.NotConfirmed => "the device did not confirm the code: it may not be the device that showed it",
+        error.ConnectionRefused => "connection refused: is the device serving on that port?",
+        error.Closed => "the device closed the connection",
+        else => @errorName(e),
+    };
+}

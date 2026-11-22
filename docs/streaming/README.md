@@ -20,12 +20,13 @@ from another controller.
 | The fields of the sync batches and events, drafted for `zlktr-core` to own | [records.md](records.md) |
 | The order of work, how each step is tested, who else it waits on | [plan.md](plan.md) |
 | Gaps, contradictions, risks and decisions for Colin | [open.md](open.md) |
+| The proof of concept: what runs, how to run it, on the host and in the emulator | [poc.md](poc.md) |
 
 ## How this sits with the other documents
 
 | Document | Owner | Relation |
 |---|---|---|
-| `docs/spec/api.md`, `sync.md`, `schema.md` (untracked in the desktop's main checkout) | the zlktr-desktop session that wrote them | the tree, the merge rules, the tables. This set builds on them and does not repeat them. Where this set needs one of them changed, it says so in [open.md](open.md) |
+| `docs/spec/api.md`, `sync.md`, `schema.md` (on `main` since 47f7d01) | the zlktr-desktop session that wrote them | the tree, the merge rules, the tables. This set builds on them and does not repeat them. Where this set needs one of them changed, it says so in [open.md](open.md) |
 | `../zlktr-core/docs/spec/ninep.md`, `wire.md` | zlktr-core | the codec, pairing and the rules for records. They are built or specified there |
 | `../xzii/docs/components/deck/notes/remote-plan.md` | xzii Library/Disk | what the deck's tree serves, its hand-off to the disk thread, and the write path |
 | `../xzii/docs/components/deck/notes/streaming-plan.md` | xzii 9P Streaming | the deck's `deck-remote` thread, its client, the remote library, sealing, limits |
