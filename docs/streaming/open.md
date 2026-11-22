@@ -7,7 +7,6 @@ then gives the answer.
 
 | | Question | What is known | Recommended |
 |---|---|---|---|
-| G1 | **What are "the extensions in zlktr-core"?** | **None exist on any branch, and nobody is writing any** (zlktr-core, 9P Streaming). Core's `wire.md` says "all of 9P2000 and nothing added". What rides on 9P is: pairing (built, inside `Tauth`); the seal (decided, not built); and the tree (files, `ctl` verbs, records; specified in the desktop's `api.md`, with core's steps 5 and 11 not started). zlktr-core has asked you the same question | Read it as the tree plus the seal, all over unmodified 9P2000. That is how "either end can request" already works: each device serves the tree and each may attach to the other. If you meant new 9P message types, that reverses `wire.md` and needs saying |
 | G3 | **Pairing at every gig.** A controller keeps nothing across a restart or power cycle, so the DJ types a code every time the deck is switched on before the desktop can push or back up | by design: the unit has nowhere it stores a peer's secret. 9P Streaming's lock section already lists, as open, a library's signing key standing in for the code (the desktop that prepared a stick holds its private half) | Accept the code for the first build. Plan the signing-key proof next, so a DJ's own desktop reaches a deck holding their own stick with no code. **The venue's desktop, an unattended machine that locks controllers, puts the same pressure on D4; you have not settled whether pairing may be stored** (zlktr-desktop) |
 | G11 | **A desktop library is too large for the controller to browse** | the deck holds a remote `library.db` in 64 MiB, about 30,000 tracks; libraries are sized for 43,669 (container-plan.md) | The desktop serves a **deck view**: a snapshot of the playlists the DJ marks for decks, not the whole library. The snapshot is the desktop's to make, so this costs the deck nothing |
 | B1 | What a backup holds | Library/Disk's view: the stick's plays and sessions as rows, merged; a consistent `library.db`; `deck.conf`. The deck keeps no logs on a stick | Those three, plus a listing of audio on the stick the local library lacks, for the DJ to pull. Optionally also `/run/deck.exit` and `/run/deck.stats` for diagnostics, if the deck serves them |
@@ -18,7 +17,6 @@ then gives the answer.
 
 | | About | One says | The other says | Asked of |
 |---|---|---|---|---|
-| G13 | Where the tree's spec lives | the desktop's `api.md` and `sync.md` (untracked in the desktop's main checkout) | core O14: move them to core when the schema module starts. Undecided | Colin, O14. Meanwhile this set lives in the desktop and links to them |
 
 ## Issues found
 
@@ -41,6 +39,8 @@ then gives the answer.
 | T3 | `Twrite`s outstanding | two: one taken by the disk thread, one in `deck-remote`'s buffer. A `config.remote` constant | Library/Disk; 9P Streaming to fix |
 | G4 | Who writes the connection machine | 9P Streaming writes it in core (`src/ninep/server.zig`, then the client's mirror), generic over capacities and a compile-time node interface. xzii's copy is deleted on adoption. The interface is sent first; the desktop writes against it | 9P Streaming, proposing to zlktr-core |
 | G9 | Ports | a controller serves on 564 (it runs as root); its client takes `host:port`. The desktop serves on a high port, found by mDNS or typed | 9P Streaming |
+| G1 | What "the extensions in zlktr-core" are | the device tree plus encryption, over unmodified 9P2000. No new 9P messages, as `wire.md` says | Colin, relayed by zlktr-core |
+| G13 | Where the shared specs live (core O14) | in zlktr-core, held jointly with zlktr-xz for the shared APIs. The desktop's specs are moved into core on a verified branch (`docs/spec/tables.md`, `schema.sql`, `sync.md`, `tree.md`), reaching core's main on Colin's word. This set's links to `../spec/` move with them | Colin, relayed by zlktr-core |
 | G2 | Is every connection sealed | yes: from `Tattach` on, ChaCha20-Poly1305 under keys from pairing or resume, on a LAN and in the relay alike. Core's O30 now says so; the sealed record is core's plan step 15, written by 9P Streaming | zlktr-core |
 | G6 | The content hash | XxHash64, seed 0, over the whole file in order, as the holder writes it. Its cost on the A9 is measured with the seal's | zlktr-core, agreed by the desktop |
 | | The fake deck | wanted as the N8 host peer and for the desktop's CI, with a flag to stall one chosen read | 9P Streaming |
