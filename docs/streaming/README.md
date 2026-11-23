@@ -46,3 +46,20 @@ These are added to the desktop's own (`docs/README.md`):
 | Serving | answering another device's 9P requests from one's own tree |
 | Lull | a moment when no lane loaded from a stick is playing. The stick is written freely then |
 | Seal | the encryption layer every connection runs inside once pairing has checked (ChaCha20-Poly1305) |
+
+## State, and where a successor picks up (2026-11-22)
+
+The session that wrote this set has stopped; nothing it began is running. Colin has said 9P
+and the stream protocol go to a session of their own, after the basics of the deck's
+prototype.
+
+| | State |
+|---|---|
+| Built on the desktop | `zlktr` (`src/cli`, `src/app/net`): a 9P client that pairs by CPace; `zlktr serve`, a folder served read-only; `zlktr fake-deck`. `zig build test` runs 4 tests, against zlktr-core `main` |
+| Shown | the emulated deck played a track streamed from `zlktr serve` ([poc.md](poc.md)). The audio itself was not captured |
+| Settled with other sessions | [open.md](open.md), "Settled between sessions": encryption decided, durable answers only, two `Twrite`s outstanding, one connection machine in core, ports, the content hash, "the extensions", where the shared specs live |
+| Waiting on Colin | [open.md](open.md), "For Colin" |
+| Next, in order | [plan.md](plan.md) steps 4 to 9; before any of it leaves the proof of concept, [poc.md](poc.md)'s table of what `serve` needs (no-follow opens, positional reads, a task per connection, the seal) |
+| Waiting on others | the seal (core plan step 15, after core's handshake rethink, O42); the deck's server and write path (xzii R5/R6); core's record codec (step 5) and schema module (step 9); the unit's measurements |
+| Where the peers' work is | zlktr-core: `src/ninep/` (codec, pairing, the server machine) and `docs/spec/`, now holding the shared specs. xzii: `docs/components/deck/notes/streaming-plan.md` and `remote-plan.md`; branch `ninep-poc` is the deck's side of the emulator run |
+| Shared resources | none held. The proof of concept's port, 5640 on loopback, is free |
