@@ -1,7 +1,11 @@
 //! `zlktr`: the desktop's command-line program. Every target, no window.
 //!
-//!     zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--trace]
+//!     zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--code NNNNNN] [--trace]
 //!                                                   serve DIR read-only as /lib/<uid>/audio
+//!
+//! serve's --code fixes the code it shows, so a test can be given it before it connects:
+//! every code issued (at a Tauth that finds none live, again once one lapses) is those six
+//! digits. Development only: a code known in advance is no secret.
 //!     zlktr fake-deck [--port N] [--trace]          a stand-in controller on 127.0.0.1
 //!     zlktr probe <addr:port> [CODE]                 pair, attach, list /, read device, list lib
 //!     zlktr ls    <addr:port> [path] [CODE]
@@ -30,7 +34,7 @@ const open_mode = core.ninep.protocol.open_mode;
 
 const usage =
     \\usage:
-    \\  zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--trace]
+    \\  zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--code NNNNNN] [--trace]
     \\  zlktr fake-deck [--port N] [--trace]
     \\  zlktr probe <addr:port> [--code NNNNNN | --code-command CMD]
     \\  zlktr ls    <addr:port> [path] [--code NNNNNN | --code-command CMD]
@@ -109,7 +113,22 @@ pub fn main(init: std.process.Init) !u8 {
             try err.writeAll("zlktr: --listen-any would serve this folder UNSEALED to the whole network, readable by anyone on it. Add --i-know-it-is-unsealed to do it anyway (development only)\n");
             return 2;
         }
-        app.net.Serve.serve(io, init.gpa, .{ .root = dir, .port = port, .listen_any = listen_any, .trace = trace }, out, err) catch |e| {
+        var code_random: ?u64 = null;
+        switch (code) {
+            .prompt => {},
+            .given => |digits| {
+                code_random = fixedCode(digits) orelse {
+                    try err.print("zlktr: serve's --code wants {d} decimal digits, not {s}\n", .{ code_digits, digits });
+                    return 2;
+                };
+                try err.print("zlktr serve: every pairing code is {s}, fixed by --code: development only\n", .{digits});
+            },
+            .command => {
+                try err.writeAll("zlktr: serve takes --code NNNNNN, not --code-command\n");
+                return 2;
+            },
+        }
+        app.net.Serve.serve(io, init.gpa, .{ .root = dir, .port = port, .listen_any = listen_any, .trace = trace, .code_random = code_random }, out, err) catch |e| {
             if (e == error.NoServerMachine) {
                 try err.writeAll("zlktr: this build's zlktr-core has no server machine (core plan step 16)\n");
                 return 1;
@@ -306,4 +325,23 @@ fn describe(e: anyerror, s: *const Session) []const u8 {
         error.Closed => "the device closed the connection",
         else => @errorName(e),
     };
+}
+
+const code_digits = core.constants.ninep.pairing.code_digits;
+
+/// The random bits that make exactly these digits: core's `codeFrom` takes them modulo
+/// 10^code_digits, so the number itself does. Null for anything but that many digits.
+fn fixedCode(digits: []const u8) ?u64 {
+    if (digits.len != code_digits) return null;
+    for (digits) |c| if (c < '0' or c > '9') return null;
+    return std.fmt.parseInt(u64, digits, 10) catch null;
+}
+
+test fixedCode {
+    const pairing = core.ninep.pairing;
+    try std.testing.expectEqualStrings("004217", &pairing.codeFrom(fixedCode("004217").?));
+    try std.testing.expectEqualStrings("999999", &pairing.codeFrom(fixedCode("999999").?));
+    try std.testing.expect(fixedCode("12345") == null);
+    try std.testing.expect(fixedCode("12345a") == null);
+    try std.testing.expect(fixedCode("+12345") == null);
 }
