@@ -79,9 +79,11 @@ codes. This branch makes no shared-core changes.
 - The native multicast smoke check currently fails with `HostUnreachable` on
   the first announcement. A Python socket with the same interface and socket
   options sends successfully. Both direct C `sendto` and `std.Io` fail in a
-  native diagnostic process. The cause is unresolved; local-network permission
-  is a possibility, not an established diagnosis. Live discovery, live query
-  replies and live withdrawal are not yet verified.
+  native diagnostic process. A later `NWConnection` probe to the local default
+  gateway reports `localNetworkDenied`, establishing an OS permission blocker
+  for native LAN access from this session. Raw multicast must be rechecked
+  after access is enabled. Live discovery, query replies and withdrawal are
+  not yet verified.
 - A C diagnostic built with Apple's SDK reproduces `EHOSTUNREACH` and confirms
   the selected interface socket option. An `NWBrowser` diagnostic reaches
   `ready`, without reporting policy denial; this does not establish permission
