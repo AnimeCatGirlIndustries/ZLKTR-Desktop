@@ -497,7 +497,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
     try log.print("zlktr serve: UNSEALED, development only; a pairing code is issued at a Tauth that finds none live\n", .{});
 
     if (options.advertise) |a| {
-        const advertisement = try Advertisement.init(uid, listener.socket.address.getPort(), a.address, options.name);
+        const advertisement = try Advertisement.init(uid, listener.socket.address.getPort(), a.preferred_address orelse .{ 0, 0, 0, 0 }, options.name);
         const Result = union(enum) { discovery: anyerror!void, connections: anyerror!void };
         var results: [2]Result = undefined;
         var tasks: Io.Select(Result) = .init(io, &results);

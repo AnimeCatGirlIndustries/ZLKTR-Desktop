@@ -6,6 +6,7 @@ const Transport = @import("Transport.zig");
 const Client = @import("Client.zig");
 const FakeDeck = @import("FakeDeck.zig");
 const Serve = @import("Serve.zig");
+const Discovery = @import("Discovery.zig");
 
 const testing = std.testing;
 const Io = std.Io;
@@ -203,9 +204,20 @@ const reciprocal_port: u16 = 56403;
 const controller_uid: core.ids.Uid = .from(0x1234);
 var discovery_opens: std.atomic.Value(u32) = .init(0);
 
-fn failingDiscovery(_: Io, _: [4]u8) !Io.net.Socket {
+fn currentTestInterface(_: Io, name: Io.net.Interface.Name, _: ?[4]u8) !?Discovery.Interface {
+    // A replacement address between failed attempts must not replace the host
+    // identity or the already-authenticated 9P connection.
+    const suffix: u8 = 20 + @as(u8, @intCast(discovery_opens.load(.acquire) & 1));
+    return .{ .name = name, .index = 7, .address = .{ 192, 0, 2, suffix } };
+}
+
+fn failingDiscovery(_: Io, _: Discovery.Interface) !Io.net.Socket {
     _ = discovery_opens.fetchAdd(1, .release);
     return error.TestDiscoveryUnavailable;
+}
+
+fn unusedReceive(_: Io, _: Io.net.Socket, _: []u8, _: Io.Timeout) !Discovery.Datagram {
+    return error.UnexpectedReceive;
 }
 
 fn waitForDiscoveryRetries(io: Io, target: u32) !void {
@@ -313,7 +325,7 @@ test "discovery failures preserve active file access and retained reciprocal pai
         .port = reciprocal_port,
         .connections = 2,
         .listen_any = true,
-        .advertise = .{ .address = .{ 192, 0, 2, 20 }, .open = failingDiscovery },
+        .advertise = .{ .interface = .fromSliceUnchecked("test0"), .current = currentTestInterface, .open = failingDiscovery, .receive = unusedReceive },
         .pair = .{ .address = controller.socket.address, .code = &code },
     }, &out, &log });
     defer server.cancel(io) catch {};

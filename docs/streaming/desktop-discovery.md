@@ -12,21 +12,41 @@ The controller can then resume back into the desktop server and browse
 `lib/<library>/audio` without a second code. A desktop restart still requires a
 new pairing; keys are not written to disk.
 
-For example, using documentation addresses in place of the real interfaces:
+For example, selecting a macOS interface by name and using a documentation
+address in place of the controller's real address:
 
 ```sh
 zig build
 zig-out/bin/zlktr serve --root /path/to/audio --port 5640 \
   --listen-any --i-know-it-is-unsealed \
-  --advertise 192.0.2.20 --name Studio --pair 192.0.2.30:564
+  --advertise en0 --name Studio --pair 192.0.2.30:564
 ```
 
 The command prompts for the controller's code. `--pair-code NNNNNN` can supply
 it instead; this is separate from `--code`, which controls the desktop server's
-own development pairing code. `--advertise` requires the explicit IPv4 address
-of the local interface to use. The socket joins mDNS on that interface and
-shares port 5353 with the system responder. Address changes require restarting
-the command with the new interface address.
+own development pairing code. `--advertise` accepts an interface name or one
+of its currently assigned IPv4 addresses. An address is resolved to a unique
+interface name at startup. The socket joins mDNS on that interface and shares
+port 5353 with the system responder.
+
+Discovery follows the selected name through address changes and interface
+loss/rejoin. It retains the selected address while present; if it disappears,
+exactly one usable replacement address is required. Ambiguous choices are
+reported and retried. It never follows a default-route change to another named
+interface. The platform snapshot is bounded to 64 IPv4 rows and 512 total
+address-list entries, and refuses overflow rather than choosing a partial result.
+
+While announced, interface checks run at most a second apart, including when
+UDP is idle and before a delayed reply is sent. A change withdraws the old
+advertisement where possible, closes its socket, then rejoins and advertises
+the new address with the same server identity and actual listening port.
+Existing TCP connections remain subject to underlying network loss; discovery
+does not reset the listener or retained pairing keys.
+
+macOS uses media status where supported, otherwise UP/RUNNING flags. Linux
+also uses the carrier-change counter when sysfs supplies it. Polling can miss
+a brief macOS down/up cycle with the same address between checks; a route-event
+adapter remains a follow-up.
 
 Discovery opens its socket after the TCP listener is ready. A join, send or
 receive failure closes that attempt's socket and retries after 1, 2, 4, 8, 16,
@@ -47,9 +67,17 @@ SIGTERM, sends a best-effort TTL-zero goodbye. These behaviors follow
 
 The platform-specific socket setup and signals are in
 `platforms/posix/Network.zig`, selected by the build target. The application
-uses a socket factory through `std.Io`. The mDNS codec and wire constants now
-come from `core.mdns` and `core.constants.mdns`, requiring core commit `895459b`
-or later. The copied desktop codec and vectors have been removed; core owns
+uses interface, socket and receive callbacks through `std.Io`. The adapter
+preserves source address/port, destination, ingress interface, TTL and both
+payload/control truncation flags. Missing metadata remains explicit. Replies
+require the selected ingress interface and either the multicast group or that
+interface's own address as destination; truncated or unknown-scope packets are
+dropped. Future responder policy owns QU/legacy reply routing and TTL/source rules.
+
+The mDNS codec and wire constants come from `core.mdns` and
+`core.constants.mdns`, requiring core commit `7dc9718` or later for the current
+test suite, including zero-capacity message tables. The copied desktop codec
+and vectors have been removed; core owns
 their tests and independent reference data. Query decoding uses caller-owned
 storage reused across packets and retries, and answers only IN/ANY questions.
 Core preserves class, section, QU and TC information for the future responder,
@@ -58,9 +86,9 @@ codes. This branch makes no shared-core changes.
 
 ## Verification and remaining limits
 
-- Native build and `zig build test --summary all`: 11/11 desktop tests passed
-  after shared codec adoption. The five copied codec tests moved out of this
-  suite; core's handoff reports 165/165 host and 165/165 ARMv7 tests passed.
+- Native build and `zig build test --summary all`: 20/20 tests passed: 12
+  application, one CLI and seven platform tests. Core's `7dc9718` handoff
+  reports 169/169 host and 169/169 ARMv7 tests passed separately.
 - Reciprocal loopback test: a controller accepts one outgoing code pairing,
   rejects a wrong identity and a wrong resume key, then resumes back, reads the
   selected 150,000-byte file and reconnects using the retained key. The desktop
@@ -69,6 +97,14 @@ codes. This branch makes no shared-core changes.
   retries, reads the selected file, then reconnects with the retained key.
   Injected open/send/receive failures also check bounded backoff, socket cleanup
   and goodbye ordering on cancellation.
+- Interface tests cover a replacement address during a pending query, idle
+  interface loss, unavailable startup and rejoin with a new interface index.
+  They check identity/port preservation, complete records, old-address goodbye
+  before close and recovery even when the goodbye send fails. The reciprocal
+  loopback test changes the resolved address between failed socket attempts.
+- Native kernel loopback checks verify source port, destination, ingress index,
+  received TTL, payload truncation and cancellation before a receive deadline.
+  Local interface/media queries are exercised without changing any interface.
 - Cancellation test and a real process check: an idle TCP peer no longer keeps
   the process alive after SIGTERM. Stream reader/writer errors retain their
   underlying cancellation cause.
@@ -107,12 +143,23 @@ output stay in the vault. The first failed run is at
 describes the evidence. No unit playback trial was performed here.
 The lifecycle checks and SDK diagnostics are at
 `<projects>/xz-vault/runs/zlktr-desktop/20261125-discovery-lifecycle/`.
+The interface slice's build, peer and separate-process evidence is at
+`<projects>/xz-vault/runs/zlktr-desktop/20261125-discovery-interfaces/`.
 
-This is the first desktop slice of core's MC5 work. Automatic interface/address
-change handling, receive interface/destination metadata, probing/conflict
-handling, QU/legacy replies, suppression and randomized response timing remain
-open. The four-record bundles and existing query response timing are preserved
-for the current XZ decoder while core develops the shared cache and responder.
+This completes the current desktop MC5 polling and receive-metadata slice.
+Multiple-interface browsing, route-event monitoring, probing/conflict handling,
+QU/legacy replies, suppression and randomized response timing remain open.
+The four-record bundles and existing query response timing are preserved while
+core develops the shared cache and responder. Live physical address changes and
+discovery-to-LOAD remain unverified.
+
+## Running the tested binary
+
+Development stays in `<desktop>/.tmp/ninep-resume`; `main`'s existing binary
+predates discovery. At a restart checkpoint, copy the tested executable to
+`<desktop>/.tmp/run/9p-<commit>/zlktr` and record its hash. Run that versioned
+copy so subsequent worktree builds cannot alter the running executable.
+Restarting the process changes its UID and discards memory-only pairing keys.
 
 This remains an unsealed development server, with one connection at a time and
 whole-file reads on open. The earlier readiness probes were recovered unchanged

@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub fn multicast(_: std.Io, _: [4]u8) !std.Io.net.Socket {
+pub fn advertisement(_: std.Io, _: []const u8) !@import("app").net.Discovery.Options {
     return error.MulticastUnsupported;
 }
 

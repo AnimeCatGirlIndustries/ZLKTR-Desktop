@@ -2,7 +2,7 @@
 //!
 //!     zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--code NNNNNN] [--trace]
 //!                                                   serve DIR read-only as /lib/<uid>/audio
-//!         [--advertise LOCAL_IPV4] [--name NAME]
+//!         [--advertise INTERFACE_OR_LOCAL_IPV4] [--name NAME]
 //!         [--pair PEER:PORT [--pair-code NNNNNN]]
 //! serve pairs with the controller using its own server identity, keeps the shared key
 //! in memory, and announces that identity so the controller can connect back.
@@ -40,7 +40,7 @@ const open_mode = core.ninep.protocol.open_mode;
 const usage =
     \\usage:
     \\  zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--code NNNNNN] [--trace]
-    \\      [--advertise LOCAL_IPV4] [--name NAME] [--pair PEER:PORT [--pair-code NNNNNN]]
+    \\      [--advertise INTERFACE_OR_LOCAL_IPV4] [--name NAME] [--pair PEER:PORT [--pair-code NNNNNN]]
     \\  zlktr fake-deck [--port N] [--trace]
     \\  zlktr probe <addr:port> [--code NNNNNN | --code-command CMD]
     \\  zlktr ls    <addr:port> [path] [--code NNNNNN | --code-command CMD]
@@ -164,15 +164,10 @@ pub fn main(init: std.process.Init) !u8 {
         }
         var advertisement: ?app.net.Discovery.Options = null;
         if (advertise) |text| {
-            const ip = Io.net.Ip4Address.parse(text, 0) catch {
-                try err.writeAll("zlktr: --advertise wants the IPv4 address of a local network interface\n");
+            advertisement = platform_network.advertisement(io, text) catch |e| {
+                try err.print("zlktr: --advertise wants an interface name or its assigned local IPv4 address: {s}\n", .{@errorName(e)});
                 return 2;
             };
-            if (ip.bytes[0] == 0 or ip.bytes[0] >= 224 or ip.bytes[0] == 127) {
-                try err.writeAll("zlktr: --advertise needs a local unicast address reachable by the controller\n");
-                return 2;
-            }
-            advertisement = .{ .open = platform_network.multicast, .address = ip.bytes };
         }
         var pair_options: ?app.net.Serve.PairOptions = null;
         var peer_code_buffer: [6]u8 = undefined;

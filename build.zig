@@ -33,6 +33,31 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const platform_network = b.createModule(.{
+        .imports = &.{
+            .{ .name = "zlktr_core", .module = zlktr_core },
+            .{ .name = "app", .module = app },
+        },
+        .root_source_file = b.path(switch (target.result.os.tag) {
+            .macos, .linux => "platforms/posix/Network.zig",
+            else => "platforms/unsupported/Network.zig",
+        }),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = switch (target.result.os.tag) {
+            .macos, .linux => true,
+            else => null,
+        },
+    });
+    if (target.result.os.tag == .macos or target.result.os.tag == .linux) {
+        const declarations = b.addTranslateC(.{
+            .root_source_file = b.path("platforms/posix/network.h"),
+            .target = target,
+            .optimize = optimize,
+        });
+        platform_network.addImport("network_c", declarations.createModule());
+    }
+
     const cli = b.addExecutable(.{
         .name = "zlktr",
         .root_module = b.createModule(.{
@@ -42,19 +67,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "app", .module = app },
                 .{ .name = "zlktr_core", .module = zlktr_core },
-                .{ .name = "platform_network", .module = b.createModule(.{
-                    .imports = &.{.{ .name = "zlktr_core", .module = zlktr_core }},
-                    .root_source_file = b.path(switch (target.result.os.tag) {
-                        .macos, .linux => "platforms/posix/Network.zig",
-                        else => "platforms/unsupported/Network.zig",
-                    }),
-                    .target = target,
-                    .optimize = optimize,
-                    .link_libc = switch (target.result.os.tag) {
-                        .macos, .linux => true,
-                        else => null,
-                    },
-                }) },
+                .{ .name = "platform_network", .module = platform_network },
             },
         }),
     });
@@ -68,4 +81,5 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the app's tests on this host");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = app })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cli.root_module })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = platform_network })).step);
 }

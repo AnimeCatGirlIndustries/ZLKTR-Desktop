@@ -12,7 +12,7 @@ came from:
 
 | | Requirement | Source |
 |---|---|---|
-| P1 | Every exchange with a controller is 9P2000 over TCP. Nothing is added to the protocol: no HTTP, no JSON, no `.L`, no kernel mount | Colin (D9, D11) |
+| P1 | Application traffic with a controller is 9P2000 over TCP; discovery uses mDNS as in P8. Nothing is added to the 9P protocol: no HTTP, no JSON, no `.L`, no kernel mount | Colin (D9, D11); shared discovery profile |
 | P2 | The codec, the pairing exchange, the connection machine (fids, tags, auth state, node dispatch; `src/ninep/server.zig`, then the client's mirror) and (when built) the seal are zlktr-core's. The desktop writes none of them again | Core; 9P Streaming (G4 agreed 2026-11-22) |
 | P3 | The desktop is both a **client** of a controller's tree and a **server** of its own tree. The controller attaches to the desktop to browse and play the desktop's library | Colin ("either party can request"); streaming-plan.md |
 | P4 | msize: ask for `constants.ninep.msize_asked` (1 MiB) and accept whatever is negotiated down to 32 KiB. Against a controller that is 64 KiB. As a server, offer up to 1 MiB; a controller asks for 64 KiB | Core; Deck |
