@@ -162,8 +162,7 @@ pub fn main(init: std.process.Init) !u8 {
                 return 2;
             },
         }
-        var advertisement: ?app.net.Advertisement.Options = null;
-        defer if (advertisement) |a| a.socket.close(io);
+        var advertisement: ?app.net.Discovery.Options = null;
         if (advertise) |text| {
             const ip = Io.net.Ip4Address.parse(text, 0) catch {
                 try err.writeAll("zlktr: --advertise wants the IPv4 address of a local network interface\n");
@@ -173,11 +172,7 @@ pub fn main(init: std.process.Init) !u8 {
                 try err.writeAll("zlktr: --advertise needs a local unicast address reachable by the controller\n");
                 return 2;
             }
-            const socket = platform_network.multicast(io, ip.bytes) catch |e| {
-                try err.print("zlktr: could not join discovery on that interface: {s}\n", .{@errorName(e)});
-                return 1;
-            };
-            advertisement = .{ .socket = socket, .address = ip.bytes };
+            advertisement = .{ .open = platform_network.multicast, .address = ip.bytes };
         }
         var pair_options: ?app.net.Serve.PairOptions = null;
         var peer_code_buffer: [6]u8 = undefined;

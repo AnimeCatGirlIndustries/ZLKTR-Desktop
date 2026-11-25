@@ -201,6 +201,20 @@ fn readAt(client: *Client, root: u32, path: []const u8) ![]u8 {
 
 const reciprocal_port: u16 = 56403;
 const controller_uid: core.ids.Uid = .from(0x1234);
+var discovery_opens: std.atomic.Value(u32) = .init(0);
+
+fn failingDiscovery(_: Io, _: [4]u8) !Io.net.Socket {
+    _ = discovery_opens.fetchAdd(1, .release);
+    return error.TestDiscoveryUnavailable;
+}
+
+fn waitForDiscoveryRetries(io: Io, target: u32) !void {
+    for (0..500) |_| {
+        if (discovery_opens.load(.acquire) >= target) return;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    }
+    return error.DiscoveryDidNotRetry;
+}
 
 /// A controller receives the desktop's code pairing, then uses the resulting
 /// identity and key to connect back twice. No second code is available.
@@ -251,6 +265,9 @@ fn reciprocalController(io: Io, listener: *Io.net.Server, want: []const u8) !voi
         }
         const auth = try client.@"resume"(controller_uid, session.client, &session.key);
         const root = try client.attach(controller_uid, auth, "");
+        // Keep the authenticated connection open across discovery retries, then
+        // read through it and resume again on the next connection.
+        if (round == 0) try waitForDiscoveryRetries(io, @max(2, discovery_opens.load(.acquire) + 1));
         const libs = try readAt(&client, root, "lib");
         defer testing.allocator.free(libs);
         var at: usize = 0;
@@ -265,7 +282,7 @@ fn reciprocalController(io: Io, listener: *Io.net.Server, want: []const u8) !voi
     }
 }
 
-test "server pairs outward once; controller resumes back, reads selected file, and reconnects without a second code" {
+test "discovery failures preserve active file access and retained reciprocal pairing across reconnects" {
     if (!Serve.available) {
         if (@import("build_options").without_server_machine) return error.SkipZigTest;
         return error.NoServerMachine;
@@ -290,16 +307,23 @@ test "server pairs outward once; controller resumes back, reads selected file, a
     var out: Io.Writer = .fixed(&out_buffer);
     var log: Io.Writer = .fixed(&log_buffer);
     const code = core.ninep.pairing.codeFrom(code_random);
+    discovery_opens.store(0, .release);
     var server = try io.concurrent(Serve.serve, .{ io, testing.allocator, Serve.Options{
         .root = path,
         .port = reciprocal_port,
         .connections = 2,
+        .listen_any = true,
+        .advertise = .{ .address = .{ 192, 0, 2, 20 }, .open = failingDiscovery },
         .pair = .{ .address = controller.socket.address, .code = &code },
     }, &out, &log });
     defer server.cancel(io) catch {};
     try peer.await(io);
     try server.await(io);
     try testing.expect(std.mem.indexOf(u8, out.buffered(), "pairing code") == null);
+    try testing.expect(discovery_opens.load(.acquire) >= 2);
+    try testing.expect(std.mem.indexOf(u8, log.buffered(), "opening: TestDiscoveryUnavailable") != null);
+    try testing.expect(std.mem.indexOf(u8, log.buffered(), "retry in 2s") != null);
+    try testing.expect(std.mem.indexOf(u8, log.buffered(), "discovery announced") == null);
 }
 
 fn waitForMessage(transport: *Transport) Transport.Error!void {

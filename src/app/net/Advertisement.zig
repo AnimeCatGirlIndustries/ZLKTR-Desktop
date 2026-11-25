@@ -1,15 +1,10 @@
 //! Desktop DNS-SD records. All four records travel together for the XZ's bounded
-//! discovery decoder. The host supplies an IPv4 multicast socket and interface.
+//! discovery decoder. Socket lifetime and retries are in Discovery.zig.
 const std = @import("std");
 const core = @import("zlktr_core");
 const mdns = @import("mdns.zig");
 const Io = std.Io;
 const Advertisement = @This();
-
-pub const Options = struct {
-    socket: Io.net.Socket,
-    address: [4]u8,
-};
 
 pub const group: Io.net.IpAddress = .{ .ip4 = .{ .bytes = mdns.group, .port = mdns.port } };
 const service_labels = [_][]const u8{ "_zlktr", "_tcp", "local" };
@@ -72,27 +67,6 @@ pub fn asked(self: *const Advertisement, bytes: []const u8) bool {
 pub fn send(self: *const Advertisement, io: Io, socket: Io.net.Socket, goodbye: bool) !void {
     var bytes: [512]u8 = undefined;
     try socket.send(io, &group, try self.packet(&bytes, goodbye));
-}
-
-/// Send two startup announcements a second apart, then answer queries to refresh
-/// caches (RFC 6762 sections 8, 10).
-/// Cancellation sends a best-effort TTL-zero goodbye before the socket closes.
-pub fn run(self: *const Advertisement, io: Io, socket: Io.net.Socket) !void {
-    try self.send(io, socket, false);
-    defer self.send(io, socket, true) catch {};
-    try io.sleep(.fromSeconds(1), .awake);
-    try self.send(io, socket, false);
-    var next_reply = Io.Clock.awake.now(io).nanoseconds + std.time.ns_per_s;
-    var bytes: [mdns.datagram_most]u8 = undefined;
-    while (true) {
-        const message = try socket.receive(io, &bytes);
-        if (!self.asked(message.data)) continue;
-        // Never repeat these multicast records more than once per second.
-        const delay = @max(50 * std.time.ns_per_ms, next_reply - Io.Clock.awake.now(io).nanoseconds);
-        try io.sleep(.fromNanoseconds(delay), .awake);
-        try self.send(io, socket, false);
-        next_reply = Io.Clock.awake.now(io).nanoseconds + std.time.ns_per_s;
-    }
 }
 
 test "desktop advertisement includes a matching PTR, SRV, TXT and A; goodbye expires all four" {

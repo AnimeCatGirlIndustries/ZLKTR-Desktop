@@ -17,6 +17,8 @@ const core = @import("zlktr_core");
 const Transport = @import("Transport.zig");
 const Client = @import("Client.zig");
 const Advertisement = @import("Advertisement.zig");
+const Discovery = @import("Discovery.zig");
+const Log = @import("Log.zig");
 const dirent = @import("dirent.zig");
 
 const ninep = core.ninep;
@@ -48,8 +50,8 @@ pub const Options = struct {
     name: []const u8 = "zlktr desktop",
     /// Pair as this server's identity, retaining the key for the peer's connection back.
     pair: ?PairOptions = null,
-    /// A host-owned multicast socket, already joined on the advertised interface.
-    advertise: ?Advertisement.Options = null,
+    /// Discovery owns and retries its sockets without restarting this server.
+    advertise: ?Discovery.Options = null,
 };
 
 pub const PairOptions = struct {
@@ -440,10 +442,12 @@ fn qidOfStat(st: Io.File.Stat, rel: []const u8) p.Qid {
 }
 
 /// Serves until the process is stopped, one connection at a time.
-pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, log: *Io.Writer) !void {
+pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, log_writer: *Io.Writer) !void {
     if (!available) return error.NoServerMachine;
     if (!Advertisement.validName(options.name)) return error.BadName;
     if (options.advertise != null and !options.listen_any) return error.AdvertisementNeedsNetwork;
+    var shared_log: Log = .{ .io = io, .writer = log_writer };
+    const log = &shared_log;
 
     var root = Io.Dir.cwd().openDir(io, options.root, .{ .iterate = true }) catch return error.NoRoot;
     defer root.close(io);
@@ -485,14 +489,12 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
 
     if (options.pair) |peer| {
         try pairPeer(&host, peer);
-        try log.writeAll("zlktr serve: controller paired; its return connection can resume without another code\n");
-        try log.flush();
+        try log.print("zlktr serve: controller paired; its return connection can resume without another code\n", .{});
     }
 
     try out.print("listening {s}:{d}\nlibrary {s}\nroot {s}\n", .{ if (options.listen_any) "0.0.0.0" else "127.0.0.1", options.port, &library_text, real });
     try out.flush();
     try log.print("zlktr serve: UNSEALED, development only; a pairing code is issued at a Tauth that finds none live\n", .{});
-    try log.flush();
 
     if (options.advertise) |a| {
         const advertisement = try Advertisement.init(uid, listener.socket.address.getPort(), a.address, options.name);
@@ -500,9 +502,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
         var results: [2]Result = undefined;
         var tasks: Io.Select(Result) = .init(io, &results);
         defer tasks.cancelDiscard();
-        try log.writeAll("zlktr serve: announcing _zlktr._tcp on the selected interface\n");
-        try log.flush();
-        try tasks.concurrent(.discovery, Advertisement.run, .{ &advertisement, io, a.socket });
+        try tasks.concurrent(.discovery, Discovery.run, .{ io, &advertisement, a, log });
         try tasks.concurrent(.connections, serveConnections, .{ io, &host, &listener, options, in, reply, log });
         switch (try tasks.await()) {
             .discovery => |result| try result,
@@ -511,7 +511,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
     } else try serveConnections(io, &host, &listener, options, in, reply, log);
 }
 
-fn serveConnections(io: Io, host: *Host, listener: *Io.net.Server, options: Options, in: []u8, reply: []u8, log: *Io.Writer) anyerror!void {
+fn serveConnections(io: Io, host: *Host, listener: *Io.net.Server, options: Options, in: []u8, reply: []u8, log: *Log) anyerror!void {
     const Machine = ninep.server.Server(Host, .{ .fids = 32, .pending = 3 });
 
     var served: u32 = 0;
@@ -528,7 +528,6 @@ fn serveConnections(io: Io, host: *Host, listener: *Io.net.Server, options: Opti
             for (host.table, 0..) |s, i| if (s.used) host.clunk(@intCast(i));
         }
         try log.print("zlktr serve: connection\n", .{});
-        try log.flush();
         while (true) {
             const message = transport.readMessage(in, msize) catch |e| {
                 if (e == error.Canceled) return e;
@@ -548,12 +547,10 @@ fn serveConnections(io: Io, host: *Host, listener: *Io.net.Server, options: Opti
             }
         }
         try log.print("zlktr serve: connection closed\n", .{});
-        try log.flush();
     }
 }
 
-fn traceLine(log: *Io.Writer, arrow: []const u8, bytes: []const u8) !void {
+fn traceLine(log: *Log, arrow: []const u8, bytes: []const u8) !void {
     const t = if (bytes.len > 4) p.Type.fromNumber(bytes[4]) else null;
     try log.print("zlktr serve: {s} {s} ({d} bytes)\n", .{ arrow, if (t) |k| @tagName(k) else "?", bytes.len });
-    try log.flush();
 }

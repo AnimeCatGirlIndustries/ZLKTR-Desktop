@@ -28,6 +28,16 @@ of the local interface to use. The socket joins mDNS on that interface and
 shares port 5353 with the system responder. Address changes require restarting
 the command with the new interface address.
 
+Discovery opens its socket after the TCP listener is ready. A join, send or
+receive failure closes that attempt's socket and retries after 1, 2, 4, 8, 16,
+then at most 30 seconds. The delay resets after an attempt has stayed announced
+for at least a minute. Diagnostics identify the failing stage and error; the
+first successful send produces the announcement status. The 9P listener,
+active connection, identity and retained keys survive these discovery failures.
+Cancellation interrupts a retry wait. Each announced attempt sends a best-effort
+goodbye before closing. Concurrent discovery and connection log lines are
+serialized; an output failure still ends the server.
+
 Each announcement and answer contains PTR, SRV, TXT (`uid`, `kind=desktop`,
 `name`) and A records together, as the current XZ decoder requires. Two startup
 announcements are sent a second apart. Query replies refresh the TTLs; there is
@@ -37,7 +47,7 @@ SIGTERM, sends a best-effort TTL-zero goodbye. These behaviors follow
 
 The platform-specific socket setup and signals are in
 `platforms/posix/Network.zig`, selected by the build target. The application
-uses the supplied socket through `std.Io`. The small pure mDNS codec and its
+uses a socket factory through `std.Io`. The small pure mDNS codec and its
 synthetic reference vectors were copied unchanged from the XZ browser
 checkout's `src/deck/net/mdns.zig` and `testdata/mdns.txt`, checked at `8f4ffd9`.
 Promotion of this codec to shared core remains a coordinated follow-up;
@@ -46,11 +56,15 @@ core's implementations.
 
 ## Verification and remaining limits
 
-- Native build and `zig build test --summary all`: 14/14 tests passed.
+- Native build and `zig build test --summary all`: 16/16 tests passed.
 - Reciprocal loopback test: a controller accepts one outgoing code pairing,
   rejects a wrong identity and a wrong resume key, then resumes back, reads the
   selected 150,000-byte file and reconnects using the retained key. The desktop
   issues no second code.
+- That loopback test now holds an authenticated connection across discovery
+  retries, reads the selected file, then reconnects with the retained key.
+  Injected open/send/receive failures also check bounded backoff, socket cleanup
+  and goodbye ordering on cancellation.
 - Cancellation test and a real process check: an idle TCP peer no longer keeps
   the process alive after SIGTERM. Stream reader/writer errors retain their
   underlying cancellation cause.
@@ -64,6 +78,13 @@ core's implementations.
   native diagnostic process. The cause is unresolved; local-network permission
   is a possibility, not an established diagnosis. Live discovery, live query
   replies and live withdrawal are not yet verified.
+- A C diagnostic built with Apple's SDK reproduces `EHOSTUNREACH` and confirms
+  the selected interface socket option. An `NWBrowser` diagnostic reaches
+  `ready`, without reporting policy denial; this does not establish permission
+  for raw multicast. No permission settings were changed.
+- A separate native server reproduced send failures and retried at 1, 2 and 4
+  seconds while the same TCP connection completed 9P version exchanges before
+  and after the failures. SIGTERM then exited zero with that peer idle.
 
 Run the independent packet check with:
 
@@ -78,6 +99,14 @@ and checks withdrawal while a TCP connection is idle. Captures and process
 output stay in the vault. The first failed run is at
 `<projects>/xz-vault/runs/zlktr-desktop/20261125-discovery-pairing/`; its README
 describes the evidence. No unit playback trial was performed here.
+The lifecycle checks and SDK diagnostics are at
+`<projects>/xz-vault/runs/zlktr-desktop/20261125-discovery-lifecycle/`.
+
+This is the first desktop slice of core's MC5 work. Automatic interface/address
+change handling, receive interface/destination metadata, probing/conflict
+handling, QU/legacy replies, suppression and randomized response timing remain
+open. The four-record bundles and existing query response timing are preserved
+for the current XZ decoder while core develops the shared cache and responder.
 
 This remains an unsealed development server, with one connection at a time and
 whole-file reads on open. The earlier readiness probes were recovered unchanged
