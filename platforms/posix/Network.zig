@@ -3,22 +3,23 @@
 const std = @import("std");
 const Io = std.Io;
 const posix = std.posix;
+const mdns = @import("zlktr_core").constants.mdns;
 
 /// Join mDNS on the explicit local IPv4 interface, sharing UDP 5353 with Bonjour.
 pub fn multicast(io: Io, address: [4]u8) !Io.net.Socket {
     const fd = std.c.socket(posix.AF.INET, posix.SOCK.DGRAM, 0);
     if (fd < 0) return error.MulticastSocketFailed;
-    const socket: Io.net.Socket = .{ .handle = fd, .address = .{ .ip4 = .unspecified(5353) } };
+    const socket: Io.net.Socket = .{ .handle = fd, .address = .{ .ip4 = .unspecified(mdns.port) } };
     errdefer socket.close(io);
     const yes: c_int = 1;
     try posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.REUSEADDR, std.mem.asBytes(&yes));
     if (@hasDecl(posix.SO, "REUSEPORT")) try posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.REUSEPORT, std.mem.asBytes(&yes));
-    const local: std.c.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, 5353), .addr = 0 };
+    const local: std.c.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, mdns.port), .addr = 0 };
     if (std.c.bind(fd, @ptrCast(&local), @sizeOf(@TypeOf(local))) != 0) return error.MulticastBindFailed;
-    const membership: [8]u8 = .{ 224, 0, 0, 251, address[0], address[1], address[2], address[3] };
+    const membership: [8]u8 = .{ mdns.group[0], mdns.group[1], mdns.group[2], mdns.group[3], address[0], address[1], address[2], address[3] };
     try posix.setsockopt(fd, posix.IPPROTO.IP, posix.IP.ADD_MEMBERSHIP, &membership);
     try posix.setsockopt(fd, posix.IPPROTO.IP, posix.IP.MULTICAST_IF, &address);
-    const ttl: u8 = 255;
+    const ttl: u8 = mdns.ip_ttl;
     try posix.setsockopt(fd, posix.IPPROTO.IP, posix.IP.MULTICAST_TTL, std.mem.asBytes(&ttl));
     return socket;
 }

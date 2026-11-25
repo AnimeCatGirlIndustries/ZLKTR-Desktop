@@ -16,7 +16,6 @@ test {
     _ = net.Serve;
     _ = net.Advertisement;
     _ = net.Discovery;
-    _ = @import("net/mdns.zig");
     _ = @import("net/dirent.zig");
     _ = @import("net/test.zig");
 }

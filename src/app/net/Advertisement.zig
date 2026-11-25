@@ -2,9 +2,12 @@
 //! discovery decoder. Socket lifetime and retries are in Discovery.zig.
 const std = @import("std");
 const core = @import("zlktr_core");
-const mdns = @import("mdns.zig");
+const mdns = core.mdns;
 const Io = std.Io;
 const Advertisement = @This();
+
+/// Caller-owned decode storage, reused across packets and socket retries.
+pub const Query = mdns.Message(.{ .questions = 16, .records = 32 });
 
 pub const group: Io.net.IpAddress = .{ .ip4 = .{ .bytes = mdns.group, .port = mdns.port } };
 const service_labels = [_][]const u8{ "_zlktr", "_tcp", "local" };
@@ -53,10 +56,11 @@ pub fn packet(self: *const Advertisement, out: []u8, goodbye: bool) ![]const u8 
     return w.finish();
 }
 
-pub fn asked(self: *const Advertisement, bytes: []const u8) bool {
-    const m = mdns.Message(.{ .questions = 16, .records = 32 }).decode(bytes) catch return false;
+pub fn asked(self: *const Advertisement, m: *Query, bytes: []const u8) bool {
+    m.decodeInto(bytes) catch return false;
     if (m.isResponse()) return false;
     for (m.questionSlice()) |q| {
+        if (!q.isInternet()) continue;
         if ((q.name.eql(&self.service) and (q.type == .ptr or q.type == .any)) or
             (q.name.eql(&self.instance) and (q.type == .srv or q.type == .txt or q.type == .any)) or
             (q.name.eql(&self.host) and (q.type == .a or q.type == .any))) return true;
@@ -91,13 +95,29 @@ test "discovery answers its PTR query and ignores unrelated and malformed packet
     const t = std.testing;
     const a = try init(.from(0x42), 5640, .{ 192, 0, 2, 20 }, "Studio");
     var bytes: [512]u8 = undefined;
+    var query: Query = undefined;
     var w: mdns.Writer(8) = try .init(&bytes, 0, 0);
     try w.question(.{ .name = a.service, .type = .ptr });
-    try t.expect(a.asked(w.finish()));
+    try t.expect(a.asked(&query, w.finish()));
+    w = try .init(&bytes, 0, 0);
+    try w.question(.{ .name = a.service, .type = .ptr, .class = mdns.class_any });
+    try t.expect(a.asked(&query, w.finish()));
+    w = try .init(&bytes, 0, 0);
+    try w.question(.{ .name = a.service, .type = .ptr, .class = 3 });
+    try t.expect(!a.asked(&query, w.finish()));
     w = try .init(&bytes, 0, 0);
     try w.question(.{ .name = try .of(&.{ "_other", "_tcp", "local" }), .type = .ptr });
-    try t.expect(!a.asked(w.finish()));
-    try t.expect(!a.asked("broken"));
-    try t.expect(!a.asked(try a.packet(&bytes, false)));
+    try t.expect(!a.asked(&query, w.finish()));
+    try t.expect(!a.asked(&query, "broken"));
+    try t.expect(!a.asked(&query, try a.packet(&bytes, false)));
+    // Unsupported opcodes and response codes must not trigger a reply.
+    w = try .init(&bytes, 0, 0);
+    try w.question(.{ .name = a.service, .type = .ptr });
+    const packet_bytes = w.finish();
+    bytes[2] = 0x08;
+    try t.expect(!a.asked(&query, packet_bytes));
+    bytes[2] = 0;
+    bytes[3] = 1;
+    try t.expect(!a.asked(&query, packet_bytes));
     try t.expectError(error.BadAdvertisement, init(.from(1), 5640, .{ 192, 0, 2, 1 }, "bad\nname"));
 }

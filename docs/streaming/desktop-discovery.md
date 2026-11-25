@@ -47,16 +47,20 @@ SIGTERM, sends a best-effort TTL-zero goodbye. These behaviors follow
 
 The platform-specific socket setup and signals are in
 `platforms/posix/Network.zig`, selected by the build target. The application
-uses a socket factory through `std.Io`. The small pure mDNS codec and its
-synthetic reference vectors were copied unchanged from the XZ browser
-checkout's `src/deck/net/mdns.zig` and `testdata/mdns.txt`, checked at `8f4ffd9`.
-Promotion of this codec to shared core remains a coordinated follow-up;
-this branch makes no shared-core changes. Pairing and the 9P protocol still use
-core's implementations.
+uses a socket factory through `std.Io`. The mDNS codec and wire constants now
+come from `core.mdns` and `core.constants.mdns`, requiring core commit `895459b`
+or later. The copied desktop codec and vectors have been removed; core owns
+their tests and independent reference data. Query decoding uses caller-owned
+storage reused across packets and retries, and answers only IN/ANY questions.
+Core preserves class, section, QU and TC information for the future responder,
+validates the entire TXT structure, and rejects unsupported opcodes/response
+codes. This branch makes no shared-core changes.
 
 ## Verification and remaining limits
 
-- Native build and `zig build test --summary all`: 16/16 tests passed.
+- Native build and `zig build test --summary all`: 11/11 desktop tests passed
+  after shared codec adoption. The five copied codec tests moved out of this
+  suite; core's handoff reports 165/165 host and 165/165 ARMv7 tests passed.
 - Reciprocal loopback test: a controller accepts one outgoing code pairing,
   rejects a wrong identity and a wrong resume key, then resumes back, reads the
   selected 150,000-byte file and reconnects using the retained key. The desktop

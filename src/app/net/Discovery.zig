@@ -4,7 +4,7 @@ const std = @import("std");
 const Io = std.Io;
 const Advertisement = @import("Advertisement.zig");
 const Log = @import("Log.zig");
-const mdns = @import("mdns.zig");
+const mdns = @import("zlktr_core").mdns;
 
 pub const Options = struct {
     address: [4]u8,
@@ -58,10 +58,11 @@ pub fn run(io: Io, advertisement: *const Advertisement, options: Options, log: *
 
 fn supervise(io: Io, advertisement: *const Advertisement, network: anytype, log: *Log) !void {
     var retry: Retry = .{};
+    var query: Advertisement.Query = undefined;
     while (true) {
         var stage: Stage = .opening;
         var announced: ?i96 = null;
-        attempt(io, advertisement, network, log, &stage, &announced) catch |err| {
+        attempt(io, advertisement, &query, network, log, &stage, &announced) catch |err| {
             // Writer failures can wrap a consumed I/O cancellation. Never
             // swallow them and then wait indefinitely for a second cancellation.
             if (err == error.Canceled or err == error.WriteFailed) return err;
@@ -73,7 +74,7 @@ fn supervise(io: Io, advertisement: *const Advertisement, network: anytype, log:
     }
 }
 
-fn attempt(io: Io, advertisement: *const Advertisement, network: anytype, log: *Log, stage: *Stage, announced: *?i96) !void {
+fn attempt(io: Io, advertisement: *const Advertisement, query: *Advertisement.Query, network: anytype, log: *Log, stage: *Stage, announced: *?i96) !void {
     const socket = try network.open(io);
     defer network.close(io, socket);
     stage.* = .announcing;
@@ -90,7 +91,7 @@ fn attempt(io: Io, advertisement: *const Advertisement, network: anytype, log: *
     while (true) {
         stage.* = .receiving;
         const message = (try network.receive(io, socket, &bytes)) orelse continue;
-        if (!advertisement.asked(message)) continue;
+        if (!advertisement.asked(query, message)) continue;
         stage.* = .replying;
         const delay = @max(50 * std.time.ns_per_ms, next_reply - network.now(io));
         try network.sleep(io, delay);
