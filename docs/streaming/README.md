@@ -21,6 +21,7 @@ from another controller.
 | The order of work, how each step is tested, who else it waits on | [plan.md](plan.md) |
 | Gaps, contradictions, risks and decisions for Colin | [open.md](open.md) |
 | The proof of concept: what runs, how to run it, on the host and in the emulator | [poc.md](poc.md) |
+| Desktop discovery and reciprocal pairing, resumed 2026-11-25 | [desktop-discovery.md](desktop-discovery.md) |
 
 ## How this sits with the other documents
 

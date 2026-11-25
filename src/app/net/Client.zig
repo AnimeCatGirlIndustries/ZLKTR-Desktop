@@ -40,6 +40,8 @@ pub const Error = Transport.Error || error{
     NotConfirmed,
     /// A path with more names than one walk carries.
     TooManyNames,
+    /// A resumed connection reached a different device.
+    WrongPeer,
 };
 
 pub fn init(transport: *Transport, tx: []u8, rx: []u8) Client {
@@ -138,6 +140,22 @@ pub fn finishPair(self: *Client, begun: Begun, client: Uid, typed: []const u8, r
 /// Pairs by a code already known: `beginPair` then `finishPair`.
 pub fn pair(self: *Client, client: Uid, typed: []const u8, random: cpace.Random) (Error || cpace.PairError)!Paired {
     return self.finishPair(try self.beginPair(client), client, typed, random);
+}
+
+/// Reconnect with a retained key, checking both the peer identity and its confirmation.
+pub fn @"resume"(self: *Client, client: Uid, peer: Uid, key: *const cpace.Key) Error!u32 {
+    const begun = try self.beginPair(client);
+    errdefer self.clunk(begun.afid) catch {};
+    if (begun.challenge.server != peer) return error.WrongPeer;
+    const ours = cpace.@"resume"(key, begun.challenge);
+    var response: [cpace.response_bytes]u8 = undefined;
+    ours.response.encode(&response);
+    _ = try self.rpc(.{ .twrite = .{ .fid = begun.afid, .offset = 0, .data = &response } });
+    const bytes = (try self.rpc(.{ .tread = .{ .fid = begun.afid, .offset = 0, .count = cpace.confirmation_bytes } })).rread.data;
+    if (bytes.len != cpace.confirmation_bytes) return error.Malformed;
+    const confirmation = cpace.Confirmation.decode(bytes[0..cpace.confirmation_bytes]) catch return error.Malformed;
+    _ = ours.pending.confirm(confirmation) orelse return error.NotConfirmed;
+    return begun.afid;
 }
 
 /// `Tattach` with a paired afid; `aname` empty for the device's tree. The root's fid.

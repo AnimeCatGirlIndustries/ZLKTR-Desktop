@@ -6,15 +6,17 @@
 //!     /lib/                           one library
 //!     /lib/<uid>/audio/<path>         the folder's files and folders, read-only
 //!
-//! A file is read whole into memory at `Topen`, so every `Tread` is answered from RAM: the
-//! deck drops a connection whose read misses 500 ms (design.md, `ReadAhead`). Names that
-//! begin with a dot and symbolic links are not served, so nothing outside the folder can be
-//! named. A pairing code is issued at a `Tauth` that finds none live, and printed as
+//! A file is read whole into memory at `Topen`, so subsequent `Tread`s use RAM. This
+//! is not bounded read-ahead, and no latency bound is established here. Dot names and
+//! symlinks observed by a walk are omitted; filesystem mutation still needs the separate
+//! readiness audit. A pairing code is issued at an unknown peer's `Tauth` and printed as
 //! `pairing code NNNNNN`. One connection at a time. Unsealed: development only.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
 const Transport = @import("Transport.zig");
+const Client = @import("Client.zig");
+const Advertisement = @import("Advertisement.zig");
 const dirent = @import("dirent.zig");
 
 const ninep = core.ninep;
@@ -43,6 +45,16 @@ pub const Options = struct {
     connections: ?u32 = null,
     /// The random bits every code is made from; null draws them. For tests.
     code_random: ?u64 = null,
+    name: []const u8 = "zlktr desktop",
+    /// Pair as this server's identity, retaining the key for the peer's connection back.
+    pair: ?PairOptions = null,
+    /// A host-owned multicast socket, already joined on the advertised interface.
+    advertise: ?Advertisement.Options = null,
+};
+
+pub const PairOptions = struct {
+    address: Io.net.IpAddress,
+    code: []const u8,
 };
 
 const Kind = enum(u8) { root, device, lib, library, audio };
@@ -108,8 +120,14 @@ pub const Host = struct {
 
     /// The file or folder below the audio root, never through a link.
     fn statAudio(self: *Host, rel: []const u8) ?Io.File.Stat {
-        if (rel.len == 0) return self.root.stat(self.io) catch null;
-        const st = self.root.statFile(self.io, rel, .{ .follow_symlinks = false }) catch return null;
+        if (rel.len == 0) return self.root.stat(self.io) catch |e| {
+            if (e == error.Canceled) self.io.recancel();
+            return null;
+        };
+        const st = self.root.statFile(self.io, rel, .{ .follow_symlinks = false }) catch |e| {
+            if (e == error.Canceled) self.io.recancel();
+            return null;
+        };
         if (st.kind != .file and st.kind != .directory) return null;
         return st;
     }
@@ -228,11 +246,14 @@ pub const Host = struct {
     pub fn open(self: *Host, node: Node, mode: u8, _: Token) Answer(Opened) {
         if (mode & 3 != p.open_mode.read and mode & 3 != p.open_mode.exec) return .{ .refused = .read_only };
         const s = &self.table[node];
-        if (s.data == null) s.data = self.load(s) catch |e| return .{ .refused = switch (e) {
-            error.OutOfMemory => .out_of_memory,
-            error.TooLong => .too_long,
-            else => .read_failed,
-        } };
+        if (s.data == null) s.data = self.load(s) catch |e| {
+            if (e == error.Canceled) self.io.recancel();
+            return .{ .refused = switch (e) {
+                error.OutOfMemory => .out_of_memory,
+                error.TooLong => .too_long,
+                else => .read_failed,
+            } };
+        };
         return .{ .done = .{ .node = node, .qid = self.qidOf(s), .iounit = 0 } };
     }
 
@@ -242,6 +263,7 @@ pub const Host = struct {
             return self.root.readFileAlloc(self.io, s.rel(), self.gpa, .limited(file_max)) catch |e| switch (e) {
                 error.StreamTooLong => error.TooLong,
                 error.OutOfMemory => error.OutOfMemory,
+                error.Canceled => error.Canceled,
                 else => error.ReadFailed,
             };
         }
@@ -340,18 +362,18 @@ pub const Host = struct {
         var random: [48]u8 = undefined;
         self.io.random(&random);
         const t = self.now();
+        var session: ?cpace.Key = null;
+        for (self.sessions) |s| if (s) |known| {
+            if (known.client == client) session = known.key;
+        };
         const live = if (self.shown) |s| s.tries_left > 0 and t.value() < s.expires.value() else false;
-        if (!live) {
+        if (!live and session == null) {
             var bits: [8]u8 = undefined;
             self.io.random(&bits);
             self.shown = cpace.Shown.issue(self.code_random orelse std.mem.readInt(u64, &bits, .little), t);
             self.out.print("pairing code {s}\n", .{&self.shown.?.code}) catch {};
             self.out.flush() catch {};
         }
-        var session: ?cpace.Key = null;
-        for (self.sessions) |s| if (s) |known| {
-            if (known.client == client) session = known.key;
-        };
         return .{
             .server = self.uid,
             .shown = if (self.shown) |*s| s else null,
@@ -371,6 +393,28 @@ pub const Host = struct {
         self.sessions[0] = .{ .client = client, .key = key.* };
     }
 };
+
+/// Pair with a controller under the running server's UID. Both sides then retain
+/// the same key, so the controller can resume into this server without another code.
+pub fn pairPeer(host: *Host, options: PairOptions) !void {
+    var transport: Transport = undefined;
+    transport.init(host.io, try options.address.connect(host.io, .{ .mode = .stream }));
+    defer transport.close();
+    const tx = try host.gpa.alloc(u8, msize);
+    defer host.gpa.free(tx);
+    const rx = try host.gpa.alloc(u8, msize);
+    defer host.gpa.free(rx);
+    var client: Client = .init(&transport, tx, rx);
+    try client.version();
+    const begun = try client.beginPair(host.uid);
+    var random: cpace.Random = undefined;
+    host.io.random(&random);
+    const paired = try client.finishPair(begun, host.uid, options.code, random);
+    const root = try client.attach(host.uid, paired.afid, "");
+    host.keepSession(begun.challenge.server, &paired.session);
+    try client.clunk(root);
+    try client.clunk(paired.afid);
+}
 
 const Token = if (available) ninep.server.Token else void;
 const Peer = if (available) ninep.server.Peer else void;
@@ -398,7 +442,8 @@ fn qidOfStat(st: Io.File.Stat, rel: []const u8) p.Qid {
 /// Serves until the process is stopped, one connection at a time.
 pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, log: *Io.Writer) !void {
     if (!available) return error.NoServerMachine;
-    const Machine = ninep.server.Server(Host, .{ .fids = 32, .pending = 3 });
+    if (!Advertisement.validName(options.name)) return error.BadName;
+    if (options.advertise != null and !options.listen_any) return error.AdvertisementNeedsNetwork;
 
     var root = Io.Dir.cwd().openDir(io, options.root, .{ .iterate = true }) catch return error.NoRoot;
     defer root.close(io);
@@ -415,7 +460,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
     _ = std.fmt.bufPrint(&library_text, "{x:0>16}", .{library.value()}) catch unreachable;
 
     var device_buffer: [256]u8 = undefined;
-    const device_text = try std.fmt.bufPrint(&device_buffer, "uid {x:0>16}\nkind desktop\nname zlktr serve\nprogram zlktr serve\ntree 0\n", .{uid.value()});
+    const device_text = try std.fmt.bufPrint(&device_buffer, "uid {x:0>16}\nkind desktop\nname {s}\nprogram zlktr serve\ntree 0\n", .{ uid.value(), options.name });
 
     var host: Host = .{
         .io = io,
@@ -438,10 +483,36 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
     var listener = try address.listen(io, .{ .reuse_address = true });
     defer listener.deinit(io);
 
+    if (options.pair) |peer| {
+        try pairPeer(&host, peer);
+        try log.writeAll("zlktr serve: controller paired; its return connection can resume without another code\n");
+        try log.flush();
+    }
+
     try out.print("listening {s}:{d}\nlibrary {s}\nroot {s}\n", .{ if (options.listen_any) "0.0.0.0" else "127.0.0.1", options.port, &library_text, real });
     try out.flush();
     try log.print("zlktr serve: UNSEALED, development only; a pairing code is issued at a Tauth that finds none live\n", .{});
     try log.flush();
+
+    if (options.advertise) |a| {
+        const advertisement = try Advertisement.init(uid, listener.socket.address.getPort(), a.address, options.name);
+        const Result = union(enum) { discovery: anyerror!void, connections: anyerror!void };
+        var results: [2]Result = undefined;
+        var tasks: Io.Select(Result) = .init(io, &results);
+        defer tasks.cancelDiscard();
+        try log.writeAll("zlktr serve: announcing _zlktr._tcp on the selected interface\n");
+        try log.flush();
+        try tasks.concurrent(.discovery, Advertisement.run, .{ &advertisement, io, a.socket });
+        try tasks.concurrent(.connections, serveConnections, .{ io, &host, &listener, options, in, reply, log });
+        switch (try tasks.await()) {
+            .discovery => |result| try result,
+            .connections => |result| try result,
+        }
+    } else try serveConnections(io, &host, &listener, options, in, reply, log);
+}
+
+fn serveConnections(io: Io, host: *Host, listener: *Io.net.Server, options: Options, in: []u8, reply: []u8, log: *Io.Writer) anyerror!void {
+    const Machine = ninep.server.Server(Host, .{ .fids = 32, .pending = 3 });
 
     var served: u32 = 0;
     while (options.connections == null or served < options.connections.?) : (served += 1) {
@@ -450,21 +521,32 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
         transport.init(io, stream);
         defer transport.close();
         var machine: Machine = .init(msize);
+        defer {
+            machine.reset(host);
+            // Host resources are connection-local; reclaim even slots no longer
+            // named by a fid (the recovered readiness probes cover that case).
+            for (host.table, 0..) |s, i| if (s.used) host.clunk(@intCast(i));
+        }
         try log.print("zlktr serve: connection\n", .{});
         try log.flush();
         while (true) {
-            const message = transport.readMessage(in, msize) catch break;
+            const message = transport.readMessage(in, msize) catch |e| {
+                if (e == error.Canceled) return e;
+                break;
+            };
             if (options.trace) try traceLine(log, "<-", message);
-            switch (machine.answer(&host, message, reply)) {
+            switch (machine.answer(host, message, reply)) {
                 .reply => |bytes| {
                     if (options.trace) try traceLine(log, "->", bytes);
-                    transport.writeMessage(bytes) catch break;
+                    transport.writeMessage(bytes) catch |e| {
+                        if (e == error.Canceled) return e;
+                        break;
+                    };
                 },
                 .pending => {}, // every answer is at once: files are read whole at open
                 .drop => break,
             }
         }
-        machine.reset(&host);
         try log.print("zlktr serve: connection closed\n", .{});
         try log.flush();
     }

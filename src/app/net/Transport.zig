@@ -16,12 +16,15 @@ reader: Io.net.Stream.Reader,
 writer: Io.net.Stream.Writer,
 read_buffer: [4096]u8,
 write_buffer: [4096]u8,
+/// Cancellation may interrupt a frame; never reuse it or block on cleanup RPCs.
+canceled: bool = false,
 
 pub const Error = error{
     /// The size field is below a header, or above the negotiated msize or the buffer.
     Malformed,
     /// The peer closed the connection or it failed.
     Closed,
+    Canceled,
 };
 
 /// Wraps a connected stream. `self` must not move afterwards: the reader and writer point
@@ -46,17 +49,27 @@ pub fn close(self: *Transport) void {
 /// The next whole message, as a slice of `buffer`. `limit` is the negotiated msize (or the
 /// most this end accepts, before `Tversion`).
 pub fn readMessage(self: *Transport, buffer: []u8, limit: u32) Error![]u8 {
+    if (self.canceled) return error.Canceled;
     const r = &self.reader.interface;
-    r.readSliceAll(buffer[0..4]) catch return error.Closed;
+    r.readSliceAll(buffer[0..4]) catch return self.streamFailure(self.reader.err);
     const size = std.mem.readInt(u32, buffer[0..4], .little);
     if (size < core.ninep.protocol.header_bytes or size > limit or size > buffer.len) return error.Malformed;
-    r.readSliceAll(buffer[4..size]) catch return error.Closed;
+    r.readSliceAll(buffer[4..size]) catch return self.streamFailure(self.reader.err);
     return buffer[0..size];
 }
 
 /// Sends one whole message.
 pub fn writeMessage(self: *Transport, bytes: []const u8) Error!void {
+    if (self.canceled) return error.Canceled;
     const w = &self.writer.interface;
-    w.writeAll(bytes) catch return error.Closed;
-    w.flush() catch return error.Closed;
+    w.writeAll(bytes) catch return self.streamFailure(self.writer.err);
+    w.flush() catch return self.streamFailure(self.writer.err);
+}
+
+fn streamFailure(self: *Transport, cause: ?anyerror) Error {
+    if (cause) |e| if (e == error.Canceled) {
+        self.canceled = true;
+        return error.Canceled;
+    };
+    return error.Closed;
 }

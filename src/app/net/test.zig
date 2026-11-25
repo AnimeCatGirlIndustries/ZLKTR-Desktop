@@ -198,3 +198,127 @@ fn readAt(client: *Client, root: u32, path: []const u8) ![]u8 {
     _ = try client.open(f, core.ninep.protocol.open_mode.read);
     return client.readAll(f, testing.allocator);
 }
+
+const reciprocal_port: u16 = 56403;
+const controller_uid: core.ids.Uid = .from(0x1234);
+
+/// A controller receives the desktop's code pairing, then uses the resulting
+/// identity and key to connect back twice. No second code is available.
+fn reciprocalController(io: Io, listener: *Io.net.Server, want: []const u8) !void {
+    const now = Io.Clock.awake.now(io).nanoseconds;
+    var host: FakeDeck.Host = .{
+        .io = io,
+        .uid = controller_uid,
+        .device_text = "name synthetic controller\n",
+        .shown = core.ninep.pairing.Shown.issue(code_random, .from(@intCast(@max(now, 0)))),
+    };
+    const Machine = core.ninep.server.Server(FakeDeck.Host, .{ .fids = 32, .pending = 3 });
+    var machine: Machine = .init(FakeDeck.msize);
+    defer machine.reset(&host);
+    const tx = try testing.allocator.alloc(u8, core.constants.ninep.msize_asked);
+    defer testing.allocator.free(tx);
+    const rx = try testing.allocator.alloc(u8, core.constants.ninep.msize_asked);
+    defer testing.allocator.free(rx);
+    {
+        var transport: Transport = undefined;
+        transport.init(io, try listener.accept(io));
+        defer transport.close();
+        while (true) {
+            const request = transport.readMessage(rx, FakeDeck.msize) catch |e| {
+                if (e == error.Canceled) return e;
+                break;
+            };
+            switch (machine.answer(&host, request, tx)) {
+                .reply => |bytes| try transport.writeMessage(bytes),
+                else => return error.Unexpected,
+            }
+        }
+    }
+    const session = host.sessions[0] orelse return error.NoRetainedSession;
+    for (0..2) |round| {
+        var transport: Transport = undefined;
+        transport.init(io, try Io.net.IpAddress.connect(&.{ .ip4 = .loopback(reciprocal_port) }, io, .{ .mode = .stream }));
+        defer transport.close();
+        var client: Client = .init(&transport, tx, rx);
+        client.ask = 65536;
+        try client.version();
+        if (round == 0) {
+            try testing.expectError(error.WrongPeer, client.@"resume"(controller_uid, .from(session.client.value() ^ 1), &session.key));
+            var wrong = session.key;
+            wrong[0] ^= 1;
+            try testing.expectError(error.Refused, client.@"resume"(controller_uid, session.client, &wrong));
+            try testing.expectEqualStrings("not_paired", client.refusal());
+        }
+        const auth = try client.@"resume"(controller_uid, session.client, &session.key);
+        const root = try client.attach(controller_uid, auth, "");
+        const libs = try readAt(&client, root, "lib");
+        defer testing.allocator.free(libs);
+        var at: usize = 0;
+        const library = (try Client.nextEntry(libs, &at)).?;
+        var path_buffer: [128]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/selected.wav", .{library.name});
+        const actual = try readAt(&client, root, path);
+        defer testing.allocator.free(actual);
+        try testing.expectEqualSlices(u8, want, actual);
+        try client.clunk(root);
+        try client.clunk(auth);
+    }
+}
+
+test "server pairs outward once; controller resumes back, reads selected file, and reconnects without a second code" {
+    if (!Serve.available) {
+        if (@import("build_options").without_server_machine) return error.SkipZigTest;
+        return error.NoServerMachine;
+    }
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const track = try testing.allocator.alloc(u8, 150_000);
+    defer testing.allocator.free(track);
+    for (track, 0..) |*b, i| b.* = @truncate(i *% 131);
+    try tmp.dir.writeFile(io, .{ .sub_path = "selected.wav", .data = track });
+    try tmp.dir.writeFile(io, .{ .sub_path = "other.wav", .data = "not the selected track" });
+    var path_buffer: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var controller = try address.listen(io, .{});
+    defer controller.deinit(io);
+    var peer = try io.concurrent(reciprocalController, .{ io, &controller, track });
+    defer peer.cancel(io) catch {};
+    var out_buffer: [2048]u8 = undefined;
+    var log_buffer: [2048]u8 = undefined;
+    var out: Io.Writer = .fixed(&out_buffer);
+    var log: Io.Writer = .fixed(&log_buffer);
+    const code = core.ninep.pairing.codeFrom(code_random);
+    var server = try io.concurrent(Serve.serve, .{ io, testing.allocator, Serve.Options{
+        .root = path,
+        .port = reciprocal_port,
+        .connections = 2,
+        .pair = .{ .address = controller.socket.address, .code = &code },
+    }, &out, &log });
+    defer server.cancel(io) catch {};
+    try peer.await(io);
+    try server.await(io);
+    try testing.expect(std.mem.indexOf(u8, out.buffered(), "pairing code") == null);
+}
+
+fn waitForMessage(transport: *Transport) Transport.Error!void {
+    var message: [128]u8 = undefined;
+    _ = try transport.readMessage(&message, message.len);
+}
+
+test "canceling a transport with an idle peer preserves cancellation through the buffered reader" {
+    const io = testing.io;
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var listener = try address.listen(io, .{});
+    defer listener.deinit(io);
+    const peer = try listener.socket.address.connect(io, .{ .mode = .stream });
+    defer peer.close(io);
+    var transport: Transport = undefined;
+    transport.init(io, try listener.accept(io));
+    defer transport.close();
+    var reading = try io.concurrent(waitForMessage, .{&transport});
+    defer reading.cancel(io) catch {};
+    try testing.expectError(error.Canceled, reading.cancel(io));
+    try testing.expectError(error.Canceled, transport.writeMessage("cleanup must not block"));
+}

@@ -5,6 +5,7 @@ pub const net = struct {
     pub const Client = @import("net/Client.zig");
     pub const FakeDeck = @import("net/FakeDeck.zig");
     pub const Serve = @import("net/Serve.zig");
+    pub const Advertisement = @import("net/Advertisement.zig");
 };
 
 test {
@@ -12,6 +13,8 @@ test {
     _ = net.Client;
     _ = net.FakeDeck;
     _ = net.Serve;
+    _ = net.Advertisement;
+    _ = @import("net/mdns.zig");
     _ = @import("net/dirent.zig");
     _ = @import("net/test.zig");
 }

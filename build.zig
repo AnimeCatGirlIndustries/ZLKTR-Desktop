@@ -42,6 +42,18 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "app", .module = app },
                 .{ .name = "zlktr_core", .module = zlktr_core },
+                .{ .name = "platform_network", .module = b.createModule(.{
+                    .root_source_file = b.path(switch (target.result.os.tag) {
+                        .macos, .linux => "platforms/posix/Network.zig",
+                        else => "platforms/unsupported/Network.zig",
+                    }),
+                    .target = target,
+                    .optimize = optimize,
+                    .link_libc = switch (target.result.os.tag) {
+                        .macos, .linux => true,
+                        else => null,
+                    },
+                }) },
             },
         }),
     });
