@@ -112,14 +112,20 @@ codes. This branch makes no shared-core changes.
   current XZ decoder recognizes the desktop advertisement and removes it on the
   TTL-zero goodbye. The check imports the peer's source without writing to it.
 - A Linux x86_64-musl cross-build passed; Linux runtime behavior is untested.
-- The native multicast smoke check currently fails with `HostUnreachable` on
-  the first announcement. A Python socket with the same interface and socket
-  options sends successfully. Both direct C `sendto` and `std.Io` fail in a
-  native diagnostic process. A later `NWConnection` probe to the local default
-  gateway reports `localNetworkDenied`, establishing an OS permission blocker
-  for native LAN access from this session. Raw multicast must be rechecked
-  after access is enabled. Live discovery, query replies and withdrawal are
-  not yet verified.
+- The native multicast smoke check passes from the user's terminal with the
+  pinned `2d1e8fe` executable. An independent decoder receives both startup
+  announcements and a PTR query reply, checks the advertised identity against
+  the 9P challenge, and observes a complete TTL-zero goodbye and clean shutdown
+  with an idle TCP connection. This establishes native sending and host-side
+  multicast reception on the selected interface. Physical delivery to the XZ
+  and discovery-to-LOAD remain unverified.
+- Earlier runs failed with `HostUnreachable` at the first announcement. Both
+  direct C `sendto` and `std.Io` failed in native diagnostic processes while a
+  Python socket with the same interface and options sent successfully. A native
+  `NWConnection` probe established `localNetworkDenied` in the agent's terminal
+  context, including a fresh check before the user's successful run. The cause
+  of the changed outcome in the user's terminal has not been established;
+  permission status is specific to the process context checked.
 - A C diagnostic built with Apple's SDK reproduces `EHOSTUNREACH` and confirms
   the selected interface socket option. An `NWBrowser` diagnostic reaches
   `ready`, without reporting policy denial; this does not establish permission
@@ -145,6 +151,12 @@ The lifecycle checks and SDK diagnostics are at
 `<projects>/xz-vault/runs/zlktr-desktop/20261125-discovery-lifecycle/`.
 The interface slice's build, peer and separate-process evidence is at
 `<projects>/xz-vault/runs/zlktr-desktop/20261125-discovery-interfaces/`.
+The successful native terminal recheck, including four raw packet captures and
+`result.json`, is at
+`<projects>/xz-vault/runs/zlktr-desktop/20261125-native-recheck/terminal.oxQXeh/`.
+The preceding `terminal.nY9H72` run in the same sitting records announcement
+send failures and retries. The check starts its own temporary server, so it
+does not require the user's library server to be running.
 
 This completes the current desktop MC5 polling and receive-metadata slice.
 Multiple-interface browsing, route-event monitoring, probing/conflict handling,
