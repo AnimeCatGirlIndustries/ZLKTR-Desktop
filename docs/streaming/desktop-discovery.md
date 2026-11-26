@@ -4,6 +4,11 @@ Work on branch `ninep-resume`, based on `main` at `4f5f601`. The worktree is
 `<desktop>/.tmp/ninep-resume`. This continues the XZ browser branch's integration
 requirements without changing the running desktop server or the controller.
 
+Unit integration and discovery diagnostics use direct LAN routes. Tunnels, VPN
+routing, SSH port forwarding, proxies and tunneled diagnostic workarounds are
+prohibited. SSH used for unit management has forwarding, tunnel and proxy
+options disabled; it carries no forwarded 9P or mDNS traffic.
+
 `zlktr serve` now has one process identity for its outgoing pairing, its 9P
 server and its DNS-SD advertisement. The controller's NETWORK > PAIR code is
 entered on the desktop. After mutual confirmation, the desktop keeps the shared
@@ -194,6 +199,25 @@ and RAM paths, and released the unit lease. The corrected candidate remains
 staged for a coordinated retry. Evidence is in the same unit sitting under
 `trial-20261126T0454Z-*` and the desktop run's
 `corrected-trial-observations.json`.
+
+A third physical window, 05:14:44 to 05:29:44 UTC, proved the corrected first
+PAIR path: the unit displayed a code, the desktop paired successfully, and a
+later PAIR/CANCEL was acknowledged. The desktop listened and announced, but
+the unit never opened the return connection and no network LOAD occurred.
+Source inspection found that Net does not wake an idle Disk after publishing
+peers, and Disk does not arm its idle peer-retry deadline. XZ owns those fixes
+and fresh-idle regressions. Their contribution to this physical stall remains
+unproven until matching advertisement reception/association is established.
+Opening BROWSE changes Controls state only, so it cannot test that wakeup gap.
+
+The real test path was checked as direct host `en0` to unit `eth0`, with no
+SSH forwarding, tunnel or proxy configuration. A direct diagnostic multicast
+send from the agent context was refused before sending; no alternate route
+was used. The desktop filter does not reject an on-interface link-local source.
+The operator's INFO/PEER association observation was still pending at normal
+deadline restoration. Installed path/hash and all owned cleanup were verified,
+and the unit lease released. Evidence is in the unit sitting under
+`trial-20261126T0514Z-*` and the desktop run's `paired-trial-observations.json`.
 
 This completes the current desktop MC5 polling and receive-metadata slice.
 Multiple-interface browsing, route-event monitoring, probing/conflict handling,
