@@ -204,10 +204,10 @@ A third physical window, 05:14:44 to 05:29:44 UTC, proved the corrected first
 PAIR path: the unit displayed a code, the desktop paired successfully, and a
 later PAIR/CANCEL was acknowledged. The desktop listened and announced, but
 the unit never opened the return connection and no network LOAD occurred.
-Source inspection found that Net does not wake an idle Disk after publishing
-peers, and Disk does not arm its idle peer-retry deadline. XZ owns those fixes
-and fresh-idle regressions. Their contribution to this physical stall remains
-unproven until matching advertisement reception/association is established.
+Source inspection found that Net did not wake an idle Disk after publishing
+peers, and Disk did not arm its idle peer-retry deadline. Their contribution to
+this physical stall remains unproven until matching advertisement
+reception/association is established.
 Opening BROWSE changes Controls state only, so it cannot test that wakeup gap.
 
 The real test path was checked as direct host `en0` to unit `eth0`, with no
@@ -218,6 +218,19 @@ The operator's INFO/PEER association observation was still pending at normal
 deadline restoration. Installed path/hash and all owned cleanup were verified,
 and the unit lease released. Evidence is in the unit sitting under
 `trial-20261126T0514Z-*` and the desktop run's `paired-trial-observations.json`.
+
+XZ implementation `9d0bf27` fixes both idle transitions: Net signals Disk's
+existing event counter after publishing peers, and Disk arms a separate retry
+timer without delaying its ordinary work. Two real-Disk regressions fail on
+the old behavior and pass after the fix, without unrelated UI or track activity.
+The clean source passed format, 69/69 build steps, 33/33 test steps, and eight
+affected emulator binaries plus boot/root; the emulator run needed no retry.
+The staged candidate and unchanged bounded-trial wrapper match the hashes in
+XZ's `be707d2` handover. Core's source remains unchanged from `7dc9718`.
+Evidence is in the unit sitting's `idle-peer-*.log` and
+`idle-peer-verification.json`. Physical automatic return, advertisement
+association, browser navigation and selected-file LOAD still require a new
+coordinated trial.
 
 This completes the current desktop MC5 polling and receive-metadata slice.
 Multiple-interface browsing, route-event monitoring, probing/conflict handling,
