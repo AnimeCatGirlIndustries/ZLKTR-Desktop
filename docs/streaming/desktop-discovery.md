@@ -179,6 +179,22 @@ lease released. Evidence is in
 `<projects>/xz-vault/sittings/20261125-ninep-browser/trial-20261126T0419Z-*` and
 `<projects>/xz-vault/runs/zlktr-desktop/20261125-unit-pairing/trial-observations.json`.
 
+XZ fixes the initial publication and drawing readiness in `c42909a`. The new
+fresh-start regression fails on the old source and passes after the fix;
+failed-start and actual display-pixel checks also pass. The corrected candidate
+passed 69/69 build steps, 33/33 test steps, and nine affected emulator binaries
+plus boot/root. Core checkout `452eab9` has the same source tree as `7dc9718`.
+
+A second bounded trial ran that hash-verified candidate from 04:54:44 to
+05:09:44 UTC on 2026-11-26. It received no PAIR request or operator result, and
+the desktop remained at its code prompt. The corrected physical flow was not
+exercised; this is not another functional failure. Normal deadline cleanup
+restored the installed app and its original hash, removed all owned overrides
+and RAM paths, and released the unit lease. The corrected candidate remains
+staged for a coordinated retry. Evidence is in the same unit sitting under
+`trial-20261126T0454Z-*` and the desktop run's
+`corrected-trial-observations.json`.
+
 This completes the current desktop MC5 polling and receive-metadata slice.
 Multiple-interface browsing, route-event monitoring, probing/conflict handling,
 QU/legacy replies, suppression and randomized response timing remain open.
