@@ -1,49 +1,56 @@
-//! `zlktr serve`: the desktop serving a folder of audio to a controller over 9P, read-only.
-//! The proof of concept for "streaming on the device from the desktop app": the deck reads
-//! a track at offsets, as its lane plays (docs/streaming/poc.md).
+//! `zlktr serve`: the desktop serving a folder of audio to controllers over 9P, read-only.
 //!
 //!     /device                         text: uid, kind, name, program, tree version
 //!     /lib/                           one library
 //!     /lib/<uid>/audio/<path>         the folder's files and folders, read-only
 //!
-//! A file is read whole into memory at `Topen`, so subsequent `Tread`s use RAM. This
-//! is not bounded read-ahead, and no latency bound is established here. Dot names and
-//! symlinks observed by a walk are omitted; filesystem mutation still needs the separate
-//! readiness audit. A pairing code is issued at an unknown peer's `Tauth` and printed as
-//! `pairing code NNNNNN`. One connection at a time. Unsealed: development only.
+//! Every connection is a task of its own (`Server.zig`) over zlktr-core's server link, with
+//! its own fids and nodes. Nothing that touches the disk is done while a request is being
+//! answered: a walk's stats, a stat, an open and a file's read are each a task, and the
+//! request is answered when its task finishes, in whatever order they finish. A file is
+//! read at the offset asked, through the handle its open made; nothing of it is held in
+//! memory. A folder's entries are held while it is open. Dot names and links are not
+//! served.
+//!
+//! A pairing code is issued at an unknown peer's `Tauth` and printed as
+//! `pairing code NNNNNN`. Unsealed: development only.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
-const Transport = @import("Transport.zig");
-const Client = @import("Client.zig");
+const Server = @import("Server.zig");
+const Remote = @import("Remote.zig");
 const Advertisement = @import("Advertisement.zig");
 const Discovery = @import("Discovery.zig");
 const Log = @import("Log.zig");
-const dirent = @import("dirent.zig");
 
 const ninep = core.ninep;
 const p = ninep.protocol;
 const cpace = ninep.pairing;
+const server = ninep.server;
 const Uid = core.ids.Uid;
 const MonoNs = core.units.MonoNs;
 
-pub const available = @hasDecl(ninep, "server");
-
-/// The most offered; a deck asks 64 KiB and that is what is agreed.
-pub const msize: u32 = core.constants.ninep.msize_asked;
-/// Nodes one connection may hold: walked or opened files, each a slot.
+/// The most offered. A deck asks 64 KiB; more bought nothing when it was read on the unit
+/// (zlktr-core's docs/ninep-plan.md, Readings).
+pub const msize: u32 = 128 * 1024;
+/// A connection's fids, and the requests answered later at once: more than a deck keeps
+/// outstanding, so none of its is refused for room.
+const capacity: server.Capacity = .{ .fids = 32, .pending = 8 };
+/// Nodes one connection may hold: walked or opened files.
 const slots = 64;
 const path_max = 1024;
-/// The largest file served; a file is held whole while open.
-const file_max: usize = 512 * 1024 * 1024;
+/// Connections served at once; one more is closed as it is accepted.
+pub const connections_most = 8;
 
 pub const Options = struct {
     root: []const u8,
+    /// 0 for any free port: `ready` says which.
     port: u16 = 5640,
     /// Listen on every interface, not only loopback.
     listen_any: bool = false,
     trace: bool = false,
-    /// Stop after this many connections; null serves until stopped. For tests.
+    /// Stop after this many connections, each served to its end; null serves until
+    /// stopped. For tests.
     connections: ?u32 = null,
     /// The random bits every code is made from; null draws them. For tests.
     code_random: ?u64 = null,
@@ -52,6 +59,16 @@ pub const Options = struct {
     pair: ?PairOptions = null,
     /// Discovery owns and retries its sockets without restarting this server.
     advertise: ?Discovery.Options = null,
+    /// Called for each connection accepted: the platform's socket options (keep-alive, so
+    /// a peer that vanished is let go).
+    accepted: ?*const fn (Io.net.Stream) void = null,
+    /// Set once the server listens, with the port it has.
+    ready: ?*Ready = null,
+};
+
+pub const Ready = struct {
+    event: Io.Event = .unset,
+    port: u16 = 0,
 };
 
 pub const PairOptions = struct {
@@ -59,104 +76,255 @@ pub const PairOptions = struct {
     code: []const u8,
 };
 
+/// What every connection shares: the folder, this device, and pairing's state under a lock.
+pub const Shared = struct {
+    io: Io,
+    gpa: std.mem.Allocator,
+    root: Io.Dir,
+    uid: Uid,
+    library_text: [16]u8,
+    device_text: []const u8,
+    out: *Io.Writer,
+    log: *Log,
+    code_random: ?u64,
+    mutex: Io.Mutex = .init,
+    shown: ?cpace.Shown = null,
+    sessions: [4]?struct { client: Uid, key: cpace.Key } = @splat(null),
+    /// Connections being served.
+    live: u32 = 0,
+
+    fn now(self: *Shared) MonoNs {
+        const ns = Io.Clock.awake.now(self.io).nanoseconds;
+        return .from(@intCast(@max(ns, 0)));
+    }
+
+    /// What pairing needs for one client: a code issued, and printed, when none is live
+    /// and no key is held for the client.
+    fn pairing(self: *Shared, client: Uid) server.Pairing {
+        var random: [48]u8 = undefined;
+        self.io.random(&random);
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const t = self.now();
+        var session: ?cpace.Key = null;
+        for (self.sessions) |s| if (s) |known| {
+            if (known.client == client) session = known.key;
+        };
+        const live_code = if (self.shown) |s| s.tries_left > 0 and t.value() < s.expires.value() else false;
+        if (!live_code and session == null) {
+            var bits: [8]u8 = undefined;
+            self.io.random(&bits);
+            self.shown = cpace.Shown.issue(self.code_random orelse std.mem.readInt(u64, &bits, .little), t);
+            self.out.print("pairing code {s}\n", .{&self.shown.?.code}) catch {};
+            self.out.flush() catch {};
+        }
+        return .{
+            .server = self.uid,
+            .shown = if (self.shown) |*s| s else null,
+            .session = session,
+            .now = t,
+            .random = random,
+        };
+    }
+
+    pub fn keepSession(self: *Shared, client: Uid, key: *const cpace.Key) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        for (&self.sessions) |*s| {
+            if (s.* == null or s.*.?.client == client) {
+                s.* = .{ .client = client, .key = key.* };
+                return;
+            }
+        }
+        self.sessions[0] = .{ .client = client, .key = key.* };
+    }
+};
+
 const Kind = enum(u8) { root, device, lib, library, audio };
 
+/// A node a fid holds: where it is in the tree, and what its open made.
 const Slot = struct {
     used: bool = false,
     kind: Kind = .root,
-    /// Below the audio root, for `.audio`; empty at the root.
+    dir: bool = true,
+    /// Below the folder, for `.audio`; empty for the folder itself.
     path_len: u16 = 0,
     path: [path_max]u8 = undefined,
-    dir: bool = true,
-    /// Set at `Topen`: a file's bytes, or a directory's entries.
-    data: ?[]u8 = null,
+    /// An opened file's handle.
+    file: ?Io.File = null,
+    /// An opened folder's entries, as a read gives them.
+    listing: ?[]u8 = null,
+    /// Tasks at work on it; let go when they are done, if it was clunked meanwhile.
+    busy: u8 = 0,
+    doomed: bool = false,
 
     fn rel(self: *const Slot) []const u8 {
         return self.path[0..self.path_len];
     }
 };
 
+/// One connection's tree: its nodes, and the tasks that answer for the disk.
 pub const Host = struct {
     pub const Node = u16;
+    pub const Conn = Server.Connection(Host, capacity, msize);
 
-    io: Io,
-    gpa: std.mem.Allocator,
-    root: Io.Dir,
-    uid: Uid,
-    library: Uid,
-    library_text: [16]u8,
-    device_text: []const u8,
-    out: *Io.Writer,
-    code_random: ?u64,
-    shown: ?cpace.Shown = null,
-    sessions: [4]?struct { client: Uid, key: cpace.Key } = @splat(null),
-    table: [slots]Slot = @splat(.{}),
+    /// The two places an attach gives. They are no entry of the table, so a fid that
+    /// outlives the attach's own still names its root.
+    const tree_root: Node = 0xFFFF;
+    const library_root: Node = 0xFFFE;
+    const tree_slot: Slot = .{ .used = true, .kind = .root };
+    const library_slot: Slot = .{ .used = true, .kind = .library };
 
-    fn now(self: *Host) MonoNs {
-        const ns = Io.Clock.awake.now(self.io).nanoseconds;
-        return .from(@intCast(@max(ns, 0)));
+    /// A walk whose names the disk must confirm.
+    const Walk = struct {
+        /// The names asked, and those whose text led somewhere.
+        asked: u8,
+        names: u8,
+        /// Each name's path's length, the path in the job's piece at `i * path_max`; 0 for
+        /// a name of the tree's own, whose qid is known.
+        lens: [p.max_walk_names]u16,
+        qids: [p.max_walk_names]p.Qid,
+        /// Where the machine wants them.
+        out: *[p.max_walk_names]p.Qid,
+        final_kind: Kind,
+        /// Names walked, and whether the last the disk was asked about is a folder: the
+        /// task's answer.
+        count: u8 = 0,
+        final_dir: bool = true,
+    };
+
+    const Job = struct {
+        state: enum { free, running, cancelled } = .free,
+        token: server.Token = undefined,
+        /// The node it works on; none for a walk.
+        slot: ?Node = null,
+        what: union(enum) {
+            walk: Walk,
+            stat: struct { text: []u8, facts: ?Io.File.Stat = null },
+            open: struct { file: ?Io.File = null, listing: ?[]u8 = null, facts: ?Io.File.Stat = null, refused: core.Refusal = .read_failed },
+            read: struct { offset: u64, into: []u8, n: ?u32 = null },
+        } = undefined,
+    };
+
+    /// A job's piece of the scratch: a read's bytes before they are the reply's, or a
+    /// walk's paths.
+    pub const piece_bytes = @max(msize, p.max_walk_names * path_max);
+    pub const scratch_bytes = @as(usize, capacity.pending) * piece_bytes;
+
+    shared: *Shared,
+    conn: *Conn,
+    workers: Io.Group,
+    table: [slots]Slot,
+    jobs: [capacity.pending]Job,
+    scratch: []u8,
+
+    /// In place. `scratch` is `scratch_bytes` long.
+    pub fn init(self: *Host, shared: *Shared, conn: *Conn, scratch: []u8) void {
+        self.shared = shared;
+        self.conn = conn;
+        self.workers = .init;
+        for (&self.table) |*s| {
+            s.used = false;
+            s.file = null;
+            s.listing = null;
+            s.busy = 0;
+            s.doomed = false;
+        }
+        for (&self.jobs) |*j| j.state = .free;
+        self.scratch = scratch;
     }
 
-    fn take(self: *Host, from: Slot) ?Node {
+    /// After the connection is over: its tasks ended and waited for, every node let go.
+    pub fn deinit(self: *Host) void {
+        self.workers.cancel(self.shared.io);
+        for (&self.table) |*s| if (s.used) self.release(s);
+    }
+
+    fn piece(self: *Host, job: usize) []u8 {
+        return self.scratch[job * piece_bytes ..][0..piece_bytes];
+    }
+
+    fn slot(self: *Host, node: Node) *const Slot {
+        return switch (node) {
+            tree_root => &tree_slot,
+            library_root => &library_slot,
+            else => &self.table[node],
+        };
+    }
+
+    fn take(self: *Host, from: *const Slot) ?Node {
         for (&self.table, 0..) |*s, i| {
             if (!s.used) {
-                s.* = from;
-                s.used = true;
-                s.data = null;
+                s.* = .{ .used = true, .kind = from.kind, .dir = from.dir, .path_len = from.path_len };
+                @memcpy(s.path[0..from.path_len], from.rel());
                 return @intCast(i);
             }
         }
         return null;
     }
 
-    fn qidOf(self: *Host, s: *const Slot) p.Qid {
-        return switch (s.kind) {
-            .root, .lib, .library => .{ .type = p.qid_type.dir, .version = 0, .path = @backingInt(s.kind) + 1 },
-            .device => .{ .type = p.qid_type.file, .version = 0, .path = 2 },
-            .audio => blk: {
-                const st = self.statAudio(s.rel()) orelse break :blk .{ .type = p.qid_type.file, .version = 0, .path = 0 };
-                break :blk qidOfStat(st, s.rel());
-            },
+    fn release(self: *Host, s: *Slot) void {
+        if (s.file) |f| f.close(self.shared.io);
+        if (s.listing) |l| self.shared.gpa.free(l);
+        s.* = .{};
+    }
+
+    // ---- what is answered at once: the tree's own names
+
+    /// The qid of a name of the tree's own; the folder itself is one, whatever its time.
+    fn fixedQid(kind: Kind) p.Qid {
+        return .{ .type = if (kind == .device) p.qid_type.file else p.qid_type.dir, .version = 0, .path = @as(u64, @backingInt(kind)) + 1 };
+    }
+
+    fn fixedName(self: *Host, kind: Kind) []const u8 {
+        return switch (kind) {
+            .root => "/",
+            .device => "device",
+            .lib => "lib",
+            .library => &self.shared.library_text,
+            .audio => "audio",
         };
     }
 
-    /// The file or folder below the audio root, never through a link.
-    fn statAudio(self: *Host, rel: []const u8) ?Io.File.Stat {
-        if (rel.len == 0) return self.root.stat(self.io) catch |e| {
-            if (e == error.Canceled) self.io.recancel();
-            return null;
+    fn fixedStat(self: *Host, kind: Kind, text: []u8) ?p.Stat {
+        const name = self.fixedName(kind);
+        if (text.len < name.len) return null;
+        @memcpy(text[0..name.len], name);
+        const dir = kind != .device;
+        return .{
+            .type = 0,
+            .dev = 0,
+            .qid = fixedQid(kind),
+            .mode = if (dir) p.dm.dir | 0o555 else 0o444,
+            .atime = 0,
+            .mtime = 0,
+            .length = if (dir) 0 else self.shared.device_text.len,
+            .name = text[0..name.len],
+            .uid = "",
+            .gid = "",
+            .muid = "",
         };
-        const st = self.root.statFile(self.io, rel, .{ .follow_symlinks = false }) catch |e| {
-            if (e == error.Canceled) self.io.recancel();
-            return null;
-        };
-        if (st.kind != .file and st.kind != .directory) return null;
-        return st;
     }
 
-    pub fn attach(self: *Host, aname: []const u8, _: Peer, _: Token) Answer(Attached) {
-        if (aname.len != 0 and !std.mem.eql(u8, aname, &self.library_text)) return .{ .refused = .no_such_library };
-        const slot: Slot = if (aname.len == 0) .{ .kind = .root } else .{ .kind = .library };
-        const n = self.take(slot) orelse return .{ .refused = .out_of_memory };
-        return .{ .done = .{ .node = n, .qid = self.qidOf(&self.table[n]) } };
-    }
-
-    pub fn walk(self: *Host, root: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: Token) Answer(Walked) {
-        const root_kind = self.table[root].kind;
-        var at = self.table[from];
-        at.data = null;
-        for (names, 0..) |name, i| {
-            if (!self.step(&at, name, root_kind)) {
-                if (i == 0) return .{ .refused = if (!at.dir) .not_a_directory else .no_such_file };
-                return .{ .done = .{ .count = @intCast(i), .node = from } };
-            }
-            qids[i] = self.qidOf(&at);
+    /// The entries of a directory of the tree's own.
+    fn fixedListing(self: *Host, kind: Kind, buffer: []u8) []const u8 {
+        const children: []const Kind = switch (kind) {
+            .root => &.{ .device, .lib },
+            .lib => &.{.library},
+            .library => &.{.audio},
+            .device, .audio => &.{},
+        };
+        var at: usize = 0;
+        for (children) |child| {
+            var text: [16]u8 = undefined;
+            const st = self.fixedStat(child, &text) orelse continue;
+            at += (ninep.codec.encodeStat(buffer[at..], st) catch break).len;
         }
-        const n = self.take(at) orelse return .{ .refused = .out_of_memory };
-        return .{ .done = .{ .count = @intCast(names.len), .node = n } };
+        return buffer[0..at];
     }
 
-    /// One name walked from `at`, in place; false when it names nothing served.
+    /// One name walked from `at`, in place, by its text alone: false when it names nothing
+    /// the tree could hold. Whether a name under the folder is there is the disk's to say.
     fn step(self: *Host, at: *Slot, name: []const u8, root_kind: Kind) bool {
         if (!at.dir) return false;
         if (std.mem.eql(u8, name, "..")) {
@@ -174,276 +342,434 @@ pub const Host = struct {
             at.dir = true;
             return true;
         }
-        if (name.len == 0 or name[0] == '.' or std.mem.indexOfScalar(u8, name, '/') != null) return false;
+        if (name.len == 0 or name[0] == '.' or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.indexOfScalar(u8, name, 0) != null) return false;
         switch (at.kind) {
             .root => if (std.mem.eql(u8, name, "device")) {
-                at.* = .{ .kind = .device, .dir = false };
+                at.kind = .device;
+                at.dir = false;
             } else if (std.mem.eql(u8, name, "lib")) {
-                at.* = .{ .kind = .lib };
+                at.kind = .lib;
             } else return false,
-            .lib => if (std.mem.eql(u8, name, &self.library_text)) {
-                at.* = .{ .kind = .library };
+            .lib => if (std.mem.eql(u8, name, &self.shared.library_text)) {
+                at.kind = .library;
             } else return false,
             .library => if (std.mem.eql(u8, name, "audio")) {
-                at.* = .{ .kind = .audio };
+                at.kind = .audio;
+                at.path_len = 0;
             } else return false,
             .audio => {
                 const sep: usize = if (at.path_len == 0) 0 else 1;
                 if (at.path_len + sep + name.len > path_max) return false;
-                var next = at.*;
-                if (sep == 1) next.path[next.path_len] = '/';
-                @memcpy(next.path[next.path_len + sep ..][0..name.len], name);
-                next.path_len += @intCast(sep + name.len);
-                const st = self.statAudio(next.rel()) orelse return false;
-                next.dir = st.kind == .directory;
-                at.* = next;
+                if (sep == 1) at.path[at.path_len] = '/';
+                @memcpy(at.path[at.path_len + sep ..][0..name.len], name);
+                at.path_len += @intCast(sep + name.len);
             },
             .device => return false,
         }
         return true;
     }
 
-    pub fn stat(self: *Host, node: Node, text: []u8, _: Token) Answer(p.Stat) {
-        const s = &self.table[node];
-        return .{ .done = self.statOf(s, text) orelse return .{ .refused = .read_failed } };
+    // ---- the host's functions, called with the connection's lock held
+
+    pub fn attach(self: *Host, aname: []const u8, _: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
+        if (aname.len == 0) return .{ .done = .{ .node = tree_root, .qid = fixedQid(.root) } };
+        if (!std.mem.eql(u8, aname, &self.shared.library_text)) return .{ .refused = .no_such_library };
+        return .{ .done = .{ .node = library_root, .qid = fixedQid(.library) } };
     }
 
-    fn nameOf(self: *Host, s: *const Slot) []const u8 {
-        return switch (s.kind) {
-            .root => "/",
-            .device => "device",
-            .lib => "lib",
-            .library => &self.library_text,
-            .audio => if (s.path_len == 0) "audio" else std.fs.path.basenamePosix(s.rel()),
-        };
-    }
+    pub fn walk(self: *Host, root: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, token: server.Token) server.Answer(server.Walked(Node)) {
+        const root_kind = self.slot(root).kind;
+        const begin = self.slot(from);
+        var at: Slot = .{ .used = true, .kind = begin.kind, .dir = begin.dir, .path_len = begin.path_len };
+        @memcpy(at.path[0..begin.path_len], begin.rel());
 
-    fn statOf(self: *Host, s: *const Slot, text: []u8) ?p.Stat {
-        const name = self.nameOf(s);
-        if (text.len < name.len) return null;
-        @memcpy(text[0..name.len], name);
-        var length: u64 = 0;
-        var mtime: u32 = 0;
-        if (s.kind == .device) length = self.device_text.len;
-        if (s.kind == .audio) {
-            const st = self.statAudio(s.rel()) orelse return null;
-            if (!s.dir) length = st.size;
-            mtime = secondsOf(st);
+        // the names' text first: where each leads, and which the disk must be asked about
+        const index = self.freeJob() orelse return .{ .refused = .busy };
+        const paths = self.piece(index);
+        var plan: Walk = .{ .asked = @intCast(names.len), .names = 0, .lens = @splat(0), .qids = undefined, .out = qids, .final_kind = at.kind };
+        var asks_disk = false;
+        for (names, 0..) |name, i| {
+            if (!self.step(&at, name, root_kind)) {
+                if (asks_disk) break; // the names before it are the disk's to confirm
+                if (i == 0) return .{ .refused = if (!at.dir) .not_a_directory else .no_such_file };
+                @memcpy(qids[0..i], plan.qids[0..i]);
+                return .{ .done = .{ .count = @intCast(i), .node = from } };
+            }
+            if (at.kind == .audio and at.path_len != 0) {
+                asks_disk = true;
+                plan.lens[i] = at.path_len;
+                @memcpy(paths[i * path_max ..][0..at.path_len], at.rel());
+            } else {
+                plan.qids[i] = fixedQid(at.kind);
+            }
+            plan.names = @intCast(i + 1);
+            plan.final_kind = at.kind;
         }
-        return .{
-            .type = 0,
-            .dev = 0,
-            .qid = self.qidOf(s),
-            .mode = if (s.dir) p.dm.dir | 0o555 else 0o444,
-            .atime = mtime,
-            .mtime = mtime,
-            .length = length,
-            .name = text[0..name.len],
-            .uid = "",
-            .gid = "",
-            .muid = "",
-        };
-    }
-
-    pub fn open(self: *Host, node: Node, mode: u8, _: Token) Answer(Opened) {
-        if (mode & 3 != p.open_mode.read and mode & 3 != p.open_mode.exec) return .{ .refused = .read_only };
-        const s = &self.table[node];
-        if (s.data == null) s.data = self.load(s) catch |e| {
-            if (e == error.Canceled) self.io.recancel();
-            return .{ .refused = switch (e) {
-                error.OutOfMemory => .out_of_memory,
-                error.TooLong => .too_long,
-                else => .read_failed,
-            } };
-        };
-        return .{ .done = .{ .node = node, .qid = self.qidOf(s), .iounit = 0 } };
-    }
-
-    fn load(self: *Host, s: *const Slot) ![]u8 {
-        if (s.kind == .device) return self.gpa.dupe(u8, self.device_text);
-        if (s.kind == .audio and !s.dir) {
-            return self.root.readFileAlloc(self.io, s.rel(), self.gpa, .limited(file_max)) catch |e| switch (e) {
-                error.StreamTooLong => error.TooLong,
-                error.OutOfMemory => error.OutOfMemory,
-                error.Canceled => error.Canceled,
-                else => error.ReadFailed,
-            };
+        if (!asks_disk) {
+            @memcpy(qids[0..names.len], plan.qids[0..names.len]);
+            const n = self.take(&at) orelse return .{ .refused = .out_of_memory };
+            return .{ .done = .{ .count = @intCast(names.len), .node = n } };
         }
-        return self.listing(s);
+        return if (self.start(index, token, null, .{ .walk = plan })) .pending else .{ .refused = .busy };
     }
 
-    /// A directory's entries, whole.
-    fn listing(self: *Host, s: *const Slot) ![]u8 {
-        var bytes: std.ArrayList(u8) = .empty;
-        errdefer bytes.deinit(self.gpa);
-        var children: [3]Slot = undefined;
-        var fixed: []const Slot = &.{};
-        switch (s.kind) {
-            .root => {
-                children[0] = .{ .kind = .device, .dir = false };
-                children[1] = .{ .kind = .lib };
-                fixed = children[0..2];
-            },
-            .lib => {
-                children[0] = .{ .kind = .library };
-                fixed = children[0..1];
-            },
-            .library => {
-                children[0] = .{ .kind = .audio };
-                fixed = children[0..1];
-            },
-            .audio => {
-                var dir = if (s.path_len == 0)
-                    try self.root.openDir(self.io, ".", .{ .iterate = true, .follow_symlinks = false })
-                else
-                    try self.root.openDir(self.io, s.rel(), .{ .iterate = true, .follow_symlinks = false });
-                defer dir.close(self.io);
-                var it = dir.iterate();
-                while (try it.next(self.io)) |entry| {
-                    if (entry.name.len == 0 or entry.name[0] == '.') continue;
-                    if (entry.kind != .file and entry.kind != .directory) continue;
-                    var child = s.*;
-                    if (!self.step(&child, entry.name, .root)) continue;
-                    try self.appendEntry(&bytes, &child);
-                }
-            },
-            .device => unreachable,
-        }
-        for (fixed) |*c| try self.appendEntry(&bytes, c);
-        return bytes.toOwnedSlice(self.gpa);
+    pub fn stat(self: *Host, node: Node, text: []u8, token: server.Token) server.Answer(p.Stat) {
+        const s = self.slot(node);
+        if (s.kind != .audio or s.path_len == 0) return .{ .done = self.fixedStat(s.kind, text) orelse return .{ .refused = .read_failed } };
+        const index = self.freeJob() orelse return .{ .refused = .busy };
+        return if (self.start(index, token, node, .{ .stat = .{ .text = text } })) .pending else .{ .refused = .busy };
     }
 
-    fn appendEntry(self: *Host, bytes: *std.ArrayList(u8), child: *const Slot) !void {
-        var text: [256]u8 = undefined;
-        const st = self.statOf(child, &text) orelse return;
-        const room = try bytes.addManyAsSlice(self.gpa, dirent.size(st));
-        _ = dirent.encode(room, st).?;
+    pub fn open(self: *Host, node: Node, mode: u8, token: server.Token) server.Answer(server.Opened(Node)) {
+        // to read, and nothing else: no truncation, no removal at its close
+        if (mode != p.open_mode.read and mode != p.open_mode.exec) return .{ .refused = .read_only };
+        const s = self.slot(node);
+        if (s.kind != .audio) return .{ .done = .{ .node = node, .qid = fixedQid(s.kind), .iounit = 0 } };
+        const index = self.freeJob() orelse return .{ .refused = .busy };
+        return if (self.start(index, token, node, .{ .open = .{} })) .pending else .{ .refused = .busy };
     }
 
-    pub fn create(_: *Host, _: Node, _: []const u8, _: u32, _: u8, _: Token) Answer(Opened) {
+    pub fn create(_: *Host, _: Node, _: []const u8, _: u32, _: u8, _: server.Token) server.Answer(server.Opened(Node)) {
         return .{ .refused = .read_only };
     }
 
-    pub fn read(self: *Host, node: Node, offset: u64, into: []u8, _: Token) Answer(u32) {
-        const s = &self.table[node];
-        const data = s.data orelse return .{ .refused = .not_open };
-        if (offset >= data.len) return .{ .done = 0 };
-        const at: usize = @intCast(offset);
-        if (s.dir) {
-            const run = dirent.wholeEntries(data, at, into.len);
-            @memcpy(into[0..run.len], run);
-            return .{ .done = @intCast(run.len) };
-        }
-        const n = @min(into.len, data.len - at);
-        @memcpy(into[0..n], data[at..][0..n]);
-        return .{ .done = @intCast(n) };
+    pub fn read(self: *Host, node: Node, offset: u64, into: []u8, token: server.Token) server.Answer(u32) {
+        const s = self.slot(node);
+        var fixed: [512]u8 = undefined;
+        const listing: []const u8 = switch (s.kind) {
+            .device => {
+                const text = self.shared.device_text;
+                if (offset >= text.len) return .{ .done = 0 };
+                const at: usize = @intCast(offset);
+                const n = @min(into.len, text.len - at);
+                @memcpy(into[0..n], text[at..][0..n]);
+                return .{ .done = @intCast(n) };
+            },
+            .root, .lib, .library => self.fixedListing(s.kind, &fixed),
+            .audio => if (s.dir) s.listing orelse return .{ .refused = .not_open } else {
+                if (s.file == null) return .{ .refused = .not_open };
+                const index = self.freeJob() orelse return .{ .refused = .busy };
+                return if (self.start(index, token, node, .{ .read = .{ .offset = offset, .into = into } })) .pending else .{ .refused = .busy };
+            },
+        };
+        const run = ninep.codec.wholeStats(listing, offset, into.len);
+        @memcpy(into[0..run.len], run);
+        return .{ .done = @intCast(run.len) };
     }
 
-    pub fn write(_: *Host, _: Node, _: u64, _: []const u8, _: Token) Answer(u32) {
+    pub fn write(_: *Host, _: Node, _: u64, _: []const u8, _: server.Token) server.Answer(u32) {
         return .{ .refused = .read_only };
     }
 
-    pub fn remove(_: *Host, _: Node, _: Token) Answer(void) {
+    pub fn remove(_: *Host, _: Node, _: server.Token) server.Answer(void) {
         return .{ .refused = .read_only };
     }
 
     /// The tree refuses Twstat: a file is committed by `ctl commit` only.
-    pub fn wstat(_: *Host, _: Node, _: p.Stat, _: Token) Answer(void) {
+    pub fn wstat(_: *Host, _: Node, _: p.Stat, _: server.Token) server.Answer(void) {
         return .{ .refused = .read_only };
     }
 
     pub fn clunk(self: *Host, node: Node) void {
+        if (node == tree_root or node == library_root) return;
         const s = &self.table[node];
-        if (s.data) |d| self.gpa.free(d);
-        s.* = .{};
+        if (!s.used) return;
+        // a task still reads through its handle: let go when it is done
+        if (s.busy != 0) {
+            s.doomed = true;
+        } else self.release(s);
     }
 
-    pub fn forget(_: *Host, _: Token) void {}
-
-    pub fn pairing(self: *Host, client: Uid) ninep.server.Pairing {
-        var random: [48]u8 = undefined;
-        self.io.random(&random);
-        const t = self.now();
-        var session: ?cpace.Key = null;
-        for (self.sessions) |s| if (s) |known| {
-            if (known.client == client) session = known.key;
-        };
-        const live = if (self.shown) |s| s.tries_left > 0 and t.value() < s.expires.value() else false;
-        if (!live and session == null) {
-            var bits: [8]u8 = undefined;
-            self.io.random(&bits);
-            self.shown = cpace.Shown.issue(self.code_random orelse std.mem.readInt(u64, &bits, .little), t);
-            self.out.print("pairing code {s}\n", .{&self.shown.?.code}) catch {};
-            self.out.flush() catch {};
+    pub fn forget(self: *Host, token: server.Token) void {
+        for (&self.jobs) |*j| {
+            if (j.state == .running and j.token.slot == token.slot and j.token.generation == token.generation) j.state = .cancelled;
         }
-        return .{
-            .server = self.uid,
-            .shown = if (self.shown) |*s| s else null,
-            .session = session,
-            .now = t,
-            .random = random,
-        };
+    }
+
+    pub fn pairing(self: *Host, client: Uid) server.Pairing {
+        return self.shared.pairing(client);
     }
 
     pub fn keepSession(self: *Host, client: Uid, key: *const cpace.Key) void {
-        for (&self.sessions) |*s| {
-            if (s.* == null or s.*.?.client == client) {
-                s.* = .{ .client = client, .key = key.* };
-                return;
-            }
+        self.shared.keepSession(client, key);
+    }
+
+    // ---- the tasks
+
+    fn freeJob(self: *Host) ?usize {
+        for (&self.jobs, 0..) |*j, i| if (j.state == .free) return i;
+        return null;
+    }
+
+    /// A task begun for a request, which is answered when it finishes. False when no task
+    /// can be had: the request is refused.
+    fn start(self: *Host, index: usize, token: server.Token, node: ?Node, what: @FieldType(Job, "what")) bool {
+        const job = &self.jobs[index];
+        job.* = .{ .state = .running, .token = token, .slot = node, .what = what };
+        if (node) |n| self.table[n].busy += 1;
+        self.workers.concurrent(self.shared.io, work, .{ self, index }) catch {
+            if (node) |n| self.table[n].busy -= 1;
+            job.state = .free;
+            return false;
+        };
+        return true;
+    }
+
+    /// A job's task: the disk asked with nothing locked, then the request answered with the
+    /// connection's lock held. What it reads meanwhile is its own: the job, its piece of
+    /// the scratch, and its node's path and handle, which stay while the node is busy.
+    fn work(self: *Host, index: usize) void {
+        const io = self.shared.io;
+        const job = &self.jobs[index];
+        const scratch = self.piece(index);
+        switch (job.what) {
+            .walk => |*w| self.walkDisk(w, scratch),
+            .stat => |*st| st.facts = self.facts(&self.table[job.slot.?]),
+            .open => |*o| self.openDisk(&self.table[job.slot.?], o),
+            .read => |*r| {
+                const want = @min(r.into.len, scratch.len);
+                r.n = if (self.table[job.slot.?].file.?.readPositionalAll(io, scratch[0..want], r.offset)) |n| @intCast(n) else |_| null;
+            },
         }
-        self.sessions[0] = .{ .client = client, .key = key.* };
+
+        self.conn.lock();
+        defer self.conn.unlock();
+        const live = job.state == .running;
+        const held: ?*Slot = if (job.slot) |n| &self.table[n] else null;
+        if (held) |s| s.busy -= 1;
+        const gone = if (held) |s| s.doomed else false;
+        const done: ?Conn.Link.Done = if (live and !gone) self.answer(job, scratch) else none: {
+            self.discard(job);
+            break :none null;
+        };
+        const token = job.token;
+        job.state = .free;
+        if (held) |s| if (s.doomed and s.busy == 0) self.release(s);
+        if (done) |d| self.conn.complete(token, d);
+    }
+
+    /// What a finished job answers, and what it leaves on its node.
+    fn answer(self: *Host, job: *Job, scratch: []u8) Conn.Link.Done {
+        switch (job.what) {
+            .walk => |*w| {
+                @memcpy(w.out[0..w.count], w.qids[0..w.count]);
+                if (w.count != w.asked) return .{ .walked = .{ .count = w.count, .node = 0 } };
+                const last: usize = w.asked - 1;
+                var at: Slot = .{
+                    .used = true,
+                    .kind = w.final_kind,
+                    .dir = if (w.lens[last] != 0) w.final_dir else w.final_kind != .device,
+                    .path_len = w.lens[last],
+                };
+                @memcpy(at.path[0..at.path_len], scratch[last * path_max ..][0..at.path_len]);
+                const n = self.take(&at) orelse return .{ .refused = .out_of_memory };
+                return .{ .walked = .{ .count = w.count, .node = n } };
+            },
+            .stat => |st| {
+                const s = &self.table[job.slot.?];
+                const found = st.facts orelse return .{ .refused = .read_failed };
+                const name = std.fs.path.basenamePosix(s.rel());
+                if (st.text.len < name.len) return .{ .refused = .read_failed };
+                @memcpy(st.text[0..name.len], name);
+                return .{ .stat = statFrom(found, st.text[0..name.len], qidPath(s.rel())) };
+            },
+            .open => |*o| {
+                const s = &self.table[job.slot.?];
+                const found = o.facts orelse {
+                    self.discard(job);
+                    return .{ .refused = o.refused };
+                };
+                s.file = o.file;
+                s.listing = o.listing;
+                const qid = if (s.path_len == 0) fixedQid(.audio) else statFrom(found, "", qidPath(s.rel())).qid;
+                return .{ .opened = .{ .node = job.slot.?, .qid = qid, .iounit = 0 } };
+            },
+            .read => |r| {
+                const n = r.n orelse return .{ .refused = .read_failed };
+                @memcpy(r.into[0..n], scratch[0..n]);
+                return .{ .read = n };
+            },
+        }
+    }
+
+    /// What a job made that nobody takes: its request was given up, or its node clunked.
+    fn discard(self: *Host, job: *Job) void {
+        switch (job.what) {
+            .open => |*o| {
+                if (o.file) |f| f.close(self.shared.io);
+                if (o.listing) |l| self.shared.gpa.free(l);
+                o.file = null;
+                o.listing = null;
+            },
+            .walk, .stat, .read => {},
+        }
+    }
+
+    /// A file or a folder under the root, never through a link; null for anything else.
+    fn statNoFollow(self: *Host, rel: []const u8) ?Io.File.Stat {
+        const st = self.shared.root.statFile(self.shared.io, rel, .{ .follow_symlinks = false }) catch return null;
+        if (st.kind != .file and st.kind != .directory) return null;
+        return st;
+    }
+
+    /// A node's facts now: through its handle when it is open.
+    fn facts(self: *Host, s: *const Slot) ?Io.File.Stat {
+        const io = self.shared.io;
+        if (s.file) |f| return f.stat(io) catch null;
+        if (s.path_len == 0) return self.shared.root.stat(io) catch null;
+        return self.statNoFollow(s.rel());
+    }
+
+    /// Each name the plan left to the disk, in order: its qid, until one is not there or a
+    /// name follows a file.
+    fn walkDisk(self: *Host, w: *Walk, paths: []const u8) void {
+        for (0..w.names) |i| {
+            if (w.lens[i] != 0) {
+                const rel = paths[i * path_max ..][0..w.lens[i]];
+                const st = self.statNoFollow(rel) orelse return;
+                w.qids[i] = statFrom(st, "", qidPath(rel)).qid;
+                w.final_dir = st.kind == .directory;
+                w.count = @intCast(i + 1);
+                if (st.kind != .directory and i + 1 < w.names) return;
+            } else w.count = @intCast(i + 1);
+        }
+    }
+
+    /// A file opened to read, or a folder's entries made. A file is the one its path named
+    /// without following a link, checked again on the handle.
+    fn openDisk(self: *Host, s: *const Slot, o: anytype) void {
+        const io = self.shared.io;
+        if (s.dir) {
+            o.listing = self.list(s) catch |e| {
+                if (e == error.OutOfMemory) o.refused = .out_of_memory;
+                return;
+            };
+            o.facts = self.facts(s);
+            return;
+        }
+        const before = self.statNoFollow(s.rel()) orelse {
+            o.refused = .no_such_file;
+            return;
+        };
+        if (before.kind != .file) return;
+        const file = self.shared.root.openFile(io, s.rel(), .{}) catch return;
+        const after = file.stat(io) catch {
+            file.close(io);
+            return;
+        };
+        if (after.kind != .file or after.inode != before.inode) {
+            file.close(io);
+            return;
+        }
+        o.file = file;
+        o.facts = after;
+    }
+
+    /// A folder's entries, as a directory's read gives them: one stat an entry.
+    fn list(self: *Host, s: *const Slot) ![]u8 {
+        const io = self.shared.io;
+        const gpa = self.shared.gpa;
+        var dir = try self.shared.root.openDir(io, if (s.path_len == 0) "." else s.rel(), .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(io);
+        var bytes: std.ArrayList(u8) = .empty;
+        errdefer bytes.deinit(gpa);
+        var it = dir.iterate();
+        while (try it.next(io)) |entry| {
+            if (entry.name.len == 0 or entry.name[0] == '.') continue;
+            if (s.path_len + 1 + entry.name.len > path_max) continue;
+            const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch continue;
+            if (st.kind != .file and st.kind != .directory) continue;
+            var hash = std.hash.XxHash64.init(0);
+            if (s.path_len != 0) {
+                hash.update(s.rel());
+                hash.update("/");
+            }
+            hash.update(entry.name);
+            try bytes.ensureUnusedCapacity(gpa, p.stat_fixed_bytes + entry.name.len);
+            // a name 9P's text cannot carry is not listed
+            const wrote = ninep.codec.encodeStat(bytes.unusedCapacitySlice(), statFrom(st, entry.name, hash.final() | (1 << 63))) catch continue;
+            bytes.items.len += wrote.len;
+        }
+        return bytes.toOwnedSlice(gpa);
     }
 };
 
-/// Pair with a controller under the running server's UID. Both sides then retain
-/// the same key, so the controller can resume into this server without another code.
-pub fn pairPeer(host: *Host, options: PairOptions) !void {
-    var transport: Transport = undefined;
-    transport.init(host.io, try options.address.connect(host.io, .{ .mode = .stream }));
-    defer transport.close();
-    const tx = try host.gpa.alloc(u8, msize);
-    defer host.gpa.free(tx);
-    const rx = try host.gpa.alloc(u8, msize);
-    defer host.gpa.free(rx);
-    var client: Client = .init(&transport, tx, rx);
-    try client.version();
-    const begun = try client.beginPair(host.uid);
-    var random: cpace.Random = undefined;
-    host.io.random(&random);
-    const paired = try client.finishPair(begun, host.uid, options.code, random);
-    const root = try client.attach(host.uid, paired.afid, "");
-    host.keepSession(begun.challenge.server, &paired.session);
-    try client.clunk(root);
-    try client.clunk(paired.afid);
+/// A path's own number among qids: the same for a name however it is reached.
+fn qidPath(rel: []const u8) u64 {
+    return std.hash.XxHash64.hash(0, rel) | (1 << 63);
 }
-
-const Token = if (available) ninep.server.Token else void;
-const Peer = if (available) ninep.server.Peer else void;
-fn Answer(comptime T: type) type {
-    return if (available) ninep.server.Answer(T) else void;
-}
-const Attached = if (available) ninep.server.Attached(Host.Node) else void;
-const Walked = if (available) ninep.server.Walked(Host.Node) else void;
-const Opened = if (available) ninep.server.Opened(Host.Node) else void;
 
 fn secondsOf(st: Io.File.Stat) u32 {
     const s = @divFloor(st.mtime.nanoseconds, std.time.ns_per_s);
     return @intCast(std.math.clamp(s, 0, std.math.maxInt(u32)));
 }
 
-fn qidOfStat(st: Io.File.Stat, rel: []const u8) p.Qid {
+/// A file's or a folder's stat as 9P carries it. A change of its time is a new version,
+/// as a row compares it.
+fn statFrom(st: Io.File.Stat, name: []const u8, qid_path: u64) p.Stat {
+    const dir = st.kind == .directory;
+    const seconds = secondsOf(st);
     return .{
-        .type = if (st.kind == .directory) p.qid_type.dir else p.qid_type.file,
-        // a change of the file's time is a new version, as a row compares it
-        .version = secondsOf(st),
-        .path = std.hash.XxHash64.hash(0, rel) | (1 << 63),
+        .type = 0,
+        .dev = 0,
+        .qid = .{ .type = if (dir) p.qid_type.dir else p.qid_type.file, .version = seconds, .path = qid_path },
+        .mode = if (dir) p.dm.dir | 0o555 else 0o444,
+        .atime = seconds,
+        .mtime = seconds,
+        .length = if (dir) 0 else st.size,
+        .name = name,
+        .uid = "",
+        .gid = "",
+        .muid = "",
     };
 }
 
-/// Serves until the process is stopped, one connection at a time.
+/// Pair with a controller under the running server's uid: the controller shows the code.
+/// Both then hold one key, so the controller resumes into this server with no code.
+pub fn pairPeer(shared: *Shared, options: PairOptions) !void {
+    var remote = try Remote.init(shared.io, shared.gpa, try options.address.connect(shared.io, .{ .mode = .stream }));
+    defer remote.deinit();
+    var random: [32]u8 = undefined;
+    shared.io.random(&random);
+    const session = try remote.open(shared.uid, "", .{ .code = options.code }, random, Remote.msize, null);
+    shared.keepSession(session.server, &session.key);
+}
+
+/// One connection being served: its link, its tree, and the memory of both.
+const Served = struct {
+    shared: *Shared,
+    conn: Host.Conn,
+    host: Host,
+    scratch: []u8,
+
+    fn create(shared: *Shared, stream: Io.net.Stream, trace: bool) !*Served {
+        const self = try shared.gpa.create(Served);
+        errdefer shared.gpa.destroy(self);
+        self.scratch = try shared.gpa.alloc(u8, Host.scratch_bytes);
+        self.shared = shared;
+        self.conn.init(shared.io, stream, &self.host, if (trace) shared.log else null);
+        self.host.init(shared, &self.conn, self.scratch);
+        return self;
+    }
+
+    /// The connection's task, to its end.
+    fn run(self: *Served) void {
+        const shared = self.shared;
+        shared.log.print("zlktr serve: connection\n", .{}) catch {};
+        self.conn.run();
+        self.host.deinit();
+        self.conn.stream.close(shared.io);
+        shared.gpa.free(self.scratch);
+        shared.gpa.destroy(self);
+        shared.mutex.lockUncancelable(shared.io);
+        shared.live -= 1;
+        shared.mutex.unlock(shared.io);
+        shared.log.print("zlktr serve: connection closed\n", .{}) catch {};
+    }
+};
+
+/// Serves until the process is stopped.
 pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, log_writer: *Io.Writer) !void {
-    if (!available) return error.NoServerMachine;
     if (!Advertisement.validName(options.name)) return error.BadName;
     if (options.advertise != null and !options.listen_any) return error.AdvertisementNeedsNetwork;
     var shared_log: Log = .{ .io = io, .writer = log_writer };
@@ -466,91 +792,81 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
     var device_buffer: [256]u8 = undefined;
     const device_text = try std.fmt.bufPrint(&device_buffer, "uid {x:0>16}\nkind desktop\nname {s}\nprogram zlktr serve\ntree 0\n", .{ uid.value(), options.name });
 
-    var host: Host = .{
+    var shared: Shared = .{
         .io = io,
         .gpa = gpa,
         .root = root,
         .uid = uid,
-        .library = library,
         .library_text = library_text,
         .device_text = device_text,
         .out = out,
+        .log = log,
         .code_random = options.code_random,
     };
-
-    const in = try gpa.alloc(u8, msize);
-    defer gpa.free(in);
-    const reply = try gpa.alloc(u8, msize);
-    defer gpa.free(reply);
 
     const address: Io.net.IpAddress = if (options.listen_any) .{ .ip4 = .unspecified(options.port) } else .{ .ip4 = .loopback(options.port) };
     var listener = try address.listen(io, .{ .reuse_address = true });
     defer listener.deinit(io);
+    const port = listener.socket.address.getPort();
 
     if (options.pair) |peer| {
-        try pairPeer(&host, peer);
+        try pairPeer(&shared, peer);
         try log.print("zlktr serve: controller paired; its return connection can resume without another code\n", .{});
     }
 
-    try out.print("listening {s}:{d}\nlibrary {s}\nroot {s}\n", .{ if (options.listen_any) "0.0.0.0" else "127.0.0.1", options.port, &library_text, real });
+    try out.print("listening {s}:{d}\nlibrary {s}\nroot {s}\n", .{ if (options.listen_any) "0.0.0.0" else "127.0.0.1", port, &library_text, real });
     try out.flush();
     try log.print("zlktr serve: UNSEALED, development only; a pairing code is issued at a Tauth that finds none live\n", .{});
+    if (options.ready) |ready| {
+        ready.port = port;
+        ready.event.set(io);
+    }
 
     if (options.advertise) |a| {
-        const advertisement = try Advertisement.init(uid, listener.socket.address.getPort(), a.preferred_address orelse .{ 0, 0, 0, 0 }, options.name);
+        const advertisement = try Advertisement.init(uid, port, a.preferred_address orelse .{ 0, 0, 0, 0 }, options.name);
         const Result = union(enum) { discovery: anyerror!void, connections: anyerror!void };
         var results: [2]Result = undefined;
         var tasks: Io.Select(Result) = .init(io, &results);
         defer tasks.cancelDiscard();
         try tasks.concurrent(.discovery, Discovery.run, .{ io, &advertisement, a, log });
-        try tasks.concurrent(.connections, serveConnections, .{ io, &host, &listener, options, in, reply, log });
+        try tasks.concurrent(.connections, serveConnections, .{ &shared, &listener, options });
         switch (try tasks.await()) {
             .discovery => |result| try result,
             .connections => |result| try result,
         }
-    } else try serveConnections(io, &host, &listener, options, in, reply, log);
+    } else try serveConnections(&shared, &listener, options);
 }
 
-fn serveConnections(io: Io, host: *Host, listener: *Io.net.Server, options: Options, in: []u8, reply: []u8, log: *Log) anyerror!void {
-    const Machine = ninep.server.Server(Host, .{ .fids = 32, .pending = 3 });
-
+/// Accepts connections and gives each a task of its own, until the listener ends or the
+/// connections asked for have each been served to their end.
+fn serveConnections(shared: *Shared, listener: *Io.net.Server, options: Options) anyerror!void {
+    const io = shared.io;
+    var group: Io.Group = .init;
+    defer group.cancel(io);
     var served: u32 = 0;
     while (options.connections == null or served < options.connections.?) : (served += 1) {
         const stream = try listener.accept(io);
-        var transport: Transport = undefined;
-        transport.init(io, stream);
-        defer transport.close();
-        var machine: Machine = .init(msize);
-        defer {
-            machine.reset(host);
-            // Host resources are connection-local; reclaim even slots no longer
-            // named by a fid (the recovered readiness probes cover that case).
-            for (host.table, 0..) |s, i| if (s.used) host.clunk(@intCast(i));
+        if (options.accepted) |tune| tune(stream);
+        shared.mutex.lockUncancelable(io);
+        const room = shared.live < connections_most;
+        if (room) shared.live += 1;
+        shared.mutex.unlock(io);
+        if (!room) {
+            shared.log.print("zlktr serve: a connection is closed: {d} are being served\n", .{connections_most}) catch {};
+            stream.close(io);
+            continue;
         }
-        try log.print("zlktr serve: connection\n", .{});
-        while (true) {
-            const message = transport.readMessage(in, msize) catch |e| {
-                if (e == error.Canceled) return e;
-                break;
-            };
-            if (options.trace) try traceLine(log, "<-", message);
-            switch (machine.answer(host, message, reply)) {
-                .reply => |bytes| {
-                    if (options.trace) try traceLine(log, "->", bytes);
-                    transport.writeMessage(bytes) catch |e| {
-                        if (e == error.Canceled) return e;
-                        break;
-                    };
-                },
-                .pending => {}, // every answer is at once: files are read whole at open
-                .drop => break,
+        const one = Served.create(shared, stream, options.trace) catch null;
+        if (one) |made| {
+            if (group.concurrent(io, Served.run, .{made})) |_| continue else |_| {
+                shared.gpa.free(made.scratch);
+                shared.gpa.destroy(made);
             }
         }
-        try log.print("zlktr serve: connection closed\n", .{});
+        shared.mutex.lockUncancelable(io);
+        shared.live -= 1;
+        shared.mutex.unlock(io);
+        stream.close(io);
     }
-}
-
-fn traceLine(log: *Log, arrow: []const u8, bytes: []const u8) !void {
-    const t = if (bytes.len > 4) p.Type.fromNumber(bytes[4]) else null;
-    try log.print("zlktr serve: {s} {s} ({d} bytes)\n", .{ arrow, if (t) |k| @tagName(k) else "?", bytes.len });
+    try group.await(io);
 }

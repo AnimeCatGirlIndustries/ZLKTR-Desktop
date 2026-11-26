@@ -14,7 +14,7 @@ copies on this machine; `~/Projects/RAMBO` stops at 2026-08-15).
 | Outputs are small vtables in the manner of `std.mem.Allocator`; renderers are compile-time duck types | yes, for `Host` | no renderer in the core at all |
 | One owner of the core, fed by typed mailboxes on `std.Io.Queue`; the UI thread posts commands and reads published state | yes: xzii's rule too (one tagged union a queue) | a handful of mailboxes, not twenty |
 | The host resolves configuration once; nothing below it touches the file system | yes | |
-| `build/` split into one file a concern; `-Dnative-app=false` builds the core alone for CI | yes | |
+| `build/` split into one file a concern | yes | no native application exists yet, so there is no option for one |
 | The platform is chosen from the **build host** | no | chosen from the target (`target.result.os.tag`), so any host cross-builds the core and the command-line program for every target |
 | macOS is a Zig static library linked by a hand-kept Xcode project; the C header is written by hand and checked by name only | no | `zig build` makes the whole application bundle; if a Swift shell is chosen, the build calls `swiftc` and the header is generated from the Zig exports |
 | Each build variant makes its own copy of the core modules at a forced optimisation level | no | one module instance a build |

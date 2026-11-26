@@ -23,12 +23,14 @@ controller described in [controller.md](controller.md). Layering follows the des
 
 ```
 src/app/net/
-  Transport.zig    one TCP connection: read a whole message (7-byte header, then the rest),
-                   write a message or a header and its payload; the seal when it exists;
-                   deadlines. std.Io only
-  Client.zig       a connection to a device: version, auth (pair or resume), attach, then
-                   tagged requests; a small tag table; walk/open/read/write/clunk as calls
-  Server.zig       accept loop; one task per connection; drives core's connection machine
+  Wire.zig         a TCP stream's bytes for one of core's links (the seal, when it exists,
+                   is the link's). std.Io only
+  Remote.zig       a connection to a device: core's client link, its opening (pair or resume)
+                   and its requests, several outstanding; built
+  Server.zig       one task per connection over core's server link; a host answers later
+                   through it; built
+  Serve.zig        the folder served, each connection its own nodes, the disk asked by tasks;
+                   built. The tree below replaces its nodes when the library is served
   Tree.zig         the desktop's own tree: nodes over the local library (read-only to guests)
   Peers.zig        devices known this run: address, uid, kind, name, session key, libraries
   Snapshot.zig     the portable library.db served to guests, remade when the library changes

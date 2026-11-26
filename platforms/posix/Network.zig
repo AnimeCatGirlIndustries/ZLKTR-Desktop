@@ -110,6 +110,24 @@ fn decodeControl(packet: *Discovery.Datagram, bytes: []const u8) !void {
     }
 }
 
+/// A connection accepted: its replies sent as they are made, and a peer that vanished
+/// found out and let go. With no keep-alive a peer that goes without a word (a cable, a
+/// lid, a network left) holds its connection for ever. Probed after 10 s idle, every 5 s,
+/// given up after 3: about 25 s. What the system refuses is left as it was.
+pub fn accepted(stream: Io.net.Stream) void {
+    const fd = stream.socket.handle;
+    const set = struct {
+        fn int(socket: posix.socket_t, level: i32, name: u32, value: c_int) void {
+            posix.setsockopt(socket, level, name, std.mem.asBytes(&value)) catch {};
+        }
+    }.int;
+    set(fd, posix.IPPROTO.TCP, posix.TCP.NODELAY, 1);
+    set(fd, posix.SOL.SOCKET, posix.SO.KEEPALIVE, 1);
+    set(fd, posix.IPPROTO.TCP, if (builtin.os.tag == .linux) posix.TCP.KEEPIDLE else posix.TCP.KEEPALIVE, 10);
+    set(fd, posix.IPPROTO.TCP, posix.TCP.KEEPINTVL, 5);
+    set(fd, posix.IPPROTO.TCP, posix.TCP.KEEPCNT, 3);
+}
+
 var stopping: std.atomic.Value(bool) = .init(false);
 
 pub const Signals = struct {

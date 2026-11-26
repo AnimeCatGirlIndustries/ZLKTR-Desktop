@@ -5,23 +5,15 @@
 //! | `zig build`       | `zlktr`, the command-line program, for the target             |
 //! | `zig build test`  | the app's tests on the host (loopback only)                   |
 //!
-//! The platform is chosen from the target, never the build host. There is no native
-//! application yet; `-Dnative-app` is reserved for it.
+//! The platform is chosen from the target, never the build host.
 const std = @import("std");
 const core = @import("build/core.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    _ = b.option(bool, "native-app", "Build the platform's application (none exists yet)") orelse false;
 
     const zlktr_core = core.module(b, target, optimize);
-
-    // The loopback test needs zlktr-core's server machine (core plan step 16). Missing, it
-    // fails rather than skips, so a green run cannot hide that nothing was proven; a build
-    // against a core without it says so out loud with -Dwithout-server-machine.
-    const options = b.addOptions();
-    options.addOption(bool, "without_server_machine", b.option(bool, "without-server-machine", "Accept a zlktr-core with no server machine: the loopback test is then skipped, not failed") orelse false);
 
     const app = b.addModule("app", .{
         .root_source_file = b.path("src/app/root.zig"),
@@ -29,7 +21,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "zlktr_core", .module = zlktr_core },
-            .{ .name = "build_options", .module = options.createModule() },
         },
     });
 

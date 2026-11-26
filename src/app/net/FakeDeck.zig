@@ -1,16 +1,13 @@
 //! `zlktr fake-deck`: a stand-in for a controller's 9P server, on the host. It serves the
-//! tree the emulated deck serves in the first run (xzii 9P Streaming's `--remote`): `/device`
-//! as plain text and an empty `/lib/`, with a pairing code issued at start and printed.
-//! The deck's terms: msize 64 KiB, 32 fids, 3 pending slots. One connection at a time.
-//!
-//! It drives zlktr-core's server machine (`ninep/server.zig`, core plan step 16), which is
-//! on core's `ninep-machine` branch until it merges. Built against a core without it, the
-//! command says so. Later rungs (docs/streaming/plan.md, rung 4) add held writes and stalls.
-//! Unsealed: development only.
+//! tree the emulated deck serves in the first run: `/device` as plain text and an empty
+//! `/lib/`, with a pairing code issued at start and printed. The deck's terms: msize
+//! 64 KiB, 32 fids. Each connection is a task of its own (`Server.zig`) over zlktr-core's
+//! server link; every answer is the tree's, at once. Unsealed: development only.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
-const Transport = @import("Transport.zig");
+const Server = @import("Server.zig");
+const Log = @import("Log.zig");
 
 const ninep = core.ninep;
 const p = ninep.protocol;
@@ -18,10 +15,9 @@ const cpace = ninep.pairing;
 const Uid = core.ids.Uid;
 const MonoNs = core.units.MonoNs;
 
-/// Whether this build's zlktr-core carries the server machine.
-pub const available = @hasDecl(ninep, "server");
-
 pub const msize: u32 = 64 * 1024;
+const capacity: ninep.server.Capacity = .{ .fids = 32, .pending = 3 };
+pub const Conn = Server.Connection(Host, capacity, msize);
 
 const Tree = enum(u8) {
     root,
@@ -55,7 +51,9 @@ pub const Host = struct {
     device_text: []const u8,
     shown: ?cpace.Shown,
     /// Where a code issued at a `Tauth` is announced.
-    log: ?*Io.Writer = null,
+    log: ?*Log = null,
+    /// Every connection shares this host: pairing's state is held under its lock.
+    mutex: Io.Mutex = .init,
     sessions: [4]?struct { client: Uid, key: cpace.Key } = @splat(null),
 
     fn now(self: *Host) MonoNs {
@@ -110,17 +108,19 @@ pub const Host = struct {
 
     pub fn read(self: *Host, node: Tree, offset: u64, into: []u8, _: Token) Answer(u32) {
         var scratch: [512]u8 = undefined;
-        const content: []const u8 = switch (node) {
-            .device_open => self.device_text,
-            .root_open => directory(self, &scratch, &.{ .device, .lib }) orelse return .{ .refused = .out_of_memory },
+        const run: []const u8 = switch (node) {
+            .device_open => text: {
+                if (offset >= self.device_text.len) return .{ .done = 0 };
+                const at: usize = @intCast(offset);
+                break :text self.device_text[at..][0..@min(into.len, self.device_text.len - at)];
+            },
+            // a directory's entries are given whole or not at all
+            .root_open => ninep.codec.wholeStats(directory(self, &scratch, &.{ .device, .lib }) orelse return .{ .refused = .out_of_memory }, offset, into.len),
             .lib_open => "",
             else => return .{ .refused = .not_open },
         };
-        if (offset >= content.len) return .{ .done = 0 };
-        const at: usize = @intCast(offset);
-        const n = @min(into.len, content.len - at);
-        @memcpy(into[0..n], content[at..][0..n]);
-        return .{ .done = @intCast(n) };
+        @memcpy(into[0..run.len], run);
+        return .{ .done = @intCast(run.len) };
     }
 
     pub fn write(_: *Host, _: Tree, _: u64, _: []const u8, _: Token) Answer(u32) {
@@ -143,6 +143,8 @@ pub const Host = struct {
     pub fn pairing(self: *Host, client: Uid) ninep.server.Pairing {
         var random: [48]u8 = undefined;
         self.io.random(&random);
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
         // As the emulated deck does for development: a Tauth that finds no live code gets a
         // new one, announced in the log, since an accepted code is spent.
         const now_ns = self.now();
@@ -151,10 +153,7 @@ pub const Host = struct {
             var bits: [8]u8 = undefined;
             self.io.random(&bits);
             self.shown = cpace.Shown.issue(std.mem.readInt(u64, &bits, .little), now_ns);
-            if (self.log) |log| {
-                log.print("fake-deck: pairing code {s}\n", .{&self.shown.?.code}) catch {};
-                log.flush() catch {};
-            }
+            if (self.log) |log| log.print("fake-deck: pairing code {s}\n", .{&self.shown.?.code}) catch {};
         }
         var session: ?cpace.Key = null;
         for (self.sessions) |s| if (s) |known| {
@@ -170,6 +169,8 @@ pub const Host = struct {
     }
 
     pub fn keepSession(self: *Host, client: Uid, key: *const cpace.Key) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
         for (&self.sessions) |*s| {
             if (s.* == null or s.*.?.client == client) {
                 s.* = .{ .client = client, .key = key.* };
@@ -180,14 +181,12 @@ pub const Host = struct {
     }
 };
 
-const Token = if (available) ninep.server.Token else void;
-const Peer = if (available) ninep.server.Peer else void;
-fn Answer(comptime T: type) type {
-    return if (available) ninep.server.Answer(T) else void;
-}
-const Attached = if (available) ninep.server.Attached(Tree) else void;
-const Walked = if (available) ninep.server.Walked(Tree) else void;
-const Opened = if (available) ninep.server.Opened(Tree) else void;
+const Token = ninep.server.Token;
+const Peer = ninep.server.Peer;
+const Answer = ninep.server.Answer;
+const Attached = ninep.server.Attached(Tree);
+const Walked = ninep.server.Walked(Tree);
+const Opened = ninep.server.Opened(Tree);
 
 fn nameOf(node: Tree) []const u8 {
     return switch (node) {
@@ -223,43 +222,50 @@ fn directory(self: *Host, out: []u8, children: []const Tree) ?[]const u8 {
     var at: usize = 0;
     for (children) |child| {
         var text: [16]u8 = undefined;
-        const s = statOf(self, child, &text) orelse return null;
-        const size = p.stat_fixed_bytes - 2 + s.name.len;
-        if (at + 2 + size > out.len) return null;
-        var w = out[at..];
-        std.mem.writeInt(u16, w[0..2], @intCast(size), .little);
-        std.mem.writeInt(u16, w[2..4], s.type, .little);
-        std.mem.writeInt(u32, w[4..8], s.dev, .little);
-        w[8] = s.qid.type;
-        std.mem.writeInt(u32, w[9..13], s.qid.version, .little);
-        std.mem.writeInt(u64, w[13..21], s.qid.path, .little);
-        std.mem.writeInt(u32, w[21..25], s.mode, .little);
-        std.mem.writeInt(u32, w[25..29], s.atime, .little);
-        std.mem.writeInt(u32, w[29..33], s.mtime, .little);
-        std.mem.writeInt(u64, w[33..41], s.length, .little);
-        std.mem.writeInt(u16, w[41..43], @intCast(s.name.len), .little);
-        @memcpy(w[43..][0..s.name.len], s.name);
-        // uid, gid, muid: empty
-        @memset(w[43 + s.name.len ..][0..6], 0);
-        at += 2 + size;
+        const st = statOf(self, child, &text) orelse return null;
+        at += (ninep.codec.encodeStat(out[at..], st) catch return null).len;
     }
     return out[0..at];
 }
 
 pub const Options = struct {
+    /// 0 for any free port: `ready` says which.
     port: u16 = 5640,
     /// Print each request and reply's type.
     trace: bool = false,
-    /// Stop after this many connections; null serves until stopped. For tests.
+    /// Stop after this many connections, each served to its end; null serves until
+    /// stopped. For tests.
     connections: ?u32 = null,
     /// The random bits the code is made from; null draws them. For tests.
     code_random: ?u64 = null,
+    /// Set once it listens, with the port it has.
+    ready: ?*Ready = null,
 };
 
-/// Serves until the process is stopped, one connection at a time.
-pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log: *Io.Writer) !void {
-    if (!available) return error.NoServerMachine;
-    const Machine = ninep.server.Server(Host, .{ .fids = 32, .pending = 3 });
+pub const Ready = struct {
+    event: Io.Event = .unset,
+    port: u16 = 0,
+};
+
+/// One connection being served.
+const Served = struct {
+    gpa: std.mem.Allocator,
+    log: *Log,
+    conn: Conn,
+
+    fn run(self: *Served) void {
+        self.log.print("fake-deck: connection\n", .{}) catch {};
+        self.conn.run();
+        self.conn.stream.close(self.conn.io);
+        self.log.print("fake-deck: connection closed\n", .{}) catch {};
+        self.gpa.destroy(self);
+    }
+};
+
+/// Serves until the process is stopped.
+pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log_writer: *Io.Writer) !void {
+    var shared_log: Log = .{ .io = io, .writer = log_writer };
+    const log = &shared_log;
 
     var uid_bits: [8]u8 = undefined;
     io.random(&uid_bits);
@@ -274,49 +280,35 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log: *Io.Writer) 
     var host: Host = .{ .io = io, .uid = uid, .device_text = device_text, .shown = null, .log = log };
     host.shown = cpace.Shown.issue(code_random, host.now());
 
-    const in = try gpa.alloc(u8, msize);
-    defer gpa.free(in);
-    const out = try gpa.alloc(u8, msize);
-    defer gpa.free(out);
-
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(options.port) };
     var listener = try address.listen(io, .{ .reuse_address = true });
     defer listener.deinit(io);
+    const port = listener.socket.address.getPort();
 
-    try log.print("fake-deck: listening on 127.0.0.1:{d}, uid {x:0>16}\n", .{ options.port, uid.value() });
+    try log.print("fake-deck: listening on 127.0.0.1:{d}, uid {x:0>16}\n", .{ port, uid.value() });
     try log.print("fake-deck: pairing code {s} (one minute, three tries; a new one at a Tauth when none is live)\n", .{&host.shown.?.code});
     try log.print("fake-deck: UNSEALED, development only\n", .{});
-    try log.flush();
+    if (options.ready) |ready| {
+        ready.port = port;
+        ready.event.set(io);
+    }
 
+    var group: Io.Group = .init;
+    defer group.cancel(io);
     var served: u32 = 0;
     while (options.connections == null or served < options.connections.?) : (served += 1) {
         const stream = try listener.accept(io);
-        var transport: Transport = undefined;
-        transport.init(io, stream);
-        defer transport.close();
-        var machine: Machine = .init(msize);
-        try log.print("fake-deck: connection\n", .{});
-        try log.flush();
-        while (true) {
-            const message = transport.readMessage(in, msize) catch break;
-            if (options.trace) try traceLine(log, "<-", message);
-            switch (machine.answer(&host, message, out)) {
-                .reply => |bytes| {
-                    if (options.trace) try traceLine(log, "->", bytes);
-                    transport.writeMessage(bytes) catch break;
-                },
-                .pending => {}, // this host answers everything at once
-                .drop => break,
-            }
-        }
-        machine.reset(&host);
-        try log.print("fake-deck: connection closed\n", .{});
-        try log.flush();
+        const one = gpa.create(Served) catch {
+            stream.close(io);
+            continue;
+        };
+        one.gpa = gpa;
+        one.log = log;
+        one.conn.init(io, stream, &host, if (options.trace) log else null);
+        group.concurrent(io, Served.run, .{one}) catch {
+            stream.close(io);
+            gpa.destroy(one);
+        };
     }
-}
-
-fn traceLine(log: *Io.Writer, arrow: []const u8, bytes: []const u8) !void {
-    const t = if (bytes.len > 4) p.Type.fromNumber(bytes[4]) else null;
-    try log.print("fake-deck: {s} {s} ({d} bytes)\n", .{ arrow, if (t) |k| @tagName(k) else "?", bytes.len });
-    try log.flush();
+    try group.await(io);
 }

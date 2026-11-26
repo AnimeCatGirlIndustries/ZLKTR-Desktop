@@ -1,206 +1,238 @@
-//! Rung 2 of docs/streaming/plan.md: the desktop's client against the fake deck over
-//! loopback TCP: version, pairing, attach, a walk, a directory and a file read.
+//! The network path end to end, over loopback: a client link and a server link, each
+//! driven as the program drives it. Every server takes any free port.
 const std = @import("std");
 const core = @import("zlktr_core");
-const Transport = @import("Transport.zig");
-const Client = @import("Client.zig");
+const Wire = @import("Wire.zig");
+const Remote = @import("Remote.zig");
 const FakeDeck = @import("FakeDeck.zig");
 const Serve = @import("Serve.zig");
 const Discovery = @import("Discovery.zig");
 
 const testing = std.testing;
 const Io = std.Io;
+const ninep = core.ninep;
 
-const port: u16 = 56401;
 const code_random: u64 = 0x0123_4567_89AB_CDEF;
+const deck_msize = 64 * 1024;
 
-fn serveOnce(io: Io) void {
-    var discard: [256]u8 = undefined;
-    var w: Io.Writer = .fixed(&discard);
-    FakeDeck.serve(io, testing.allocator, .{ .port = port, .connections = 1, .code_random = code_random }, &w) catch {};
+fn connect(io: Io, port: u16) !Io.net.Stream {
+    return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
 }
 
-fn connect(io: Io) !Io.net.Stream {
-    const address: Io.net.IpAddress = .{ .ip4 = .loopback(port) };
-    var tries: u32 = 0;
-    while (true) : (tries += 1) {
-        return address.connect(io, .{ .mode = .stream }) catch |err| {
-            if (tries == 200) return err;
-            try io.sleep(.fromMilliseconds(10), .awake);
-            continue;
-        };
-    }
+/// A client paired by the code every test server shows, attached to the device's tree.
+fn paired(io: Io, port: u16, me: core.ids.Uid) !Remote {
+    var remote = try Remote.init(io, testing.allocator, try connect(io, port));
+    errdefer remote.deinit();
+    const code = ninep.pairing.codeFrom(code_random);
+    const session = try remote.open(me, "", .{ .code = &code }, @splat(0x55), deck_msize, null);
+    try testing.expectEqual(@as(u32, deck_msize), session.msize);
+    return remote;
 }
 
-test "pair with the fake deck, attach, list the root and read device" {
-    if (!FakeDeck.available) {
-        if (@import("build_options").without_server_machine) return error.SkipZigTest;
-        std.debug.print(
-            \\
-            \\this zlktr-core has no server machine (core plan step 16, branch ninep-machine), so the
-            \\loopback test cannot run. Build with -Dzlktr-core=<a checkout that has it>, or say
-            \\-Dwithout-server-machine to skip it knowingly.
-            \\
-        , .{});
-        return error.NoServerMachine;
-    }
-    const io = testing.io;
-    const server = try std.Thread.spawn(.{}, serveOnce, .{io});
-    defer server.join();
-
-    var transport: Transport = undefined;
-    transport.init(io, try connect(io));
-    defer transport.close();
-    const tx = try testing.allocator.alloc(u8, core.constants.ninep.msize_asked);
-    defer testing.allocator.free(tx);
-    const rx = try testing.allocator.alloc(u8, core.constants.ninep.msize_asked);
-    defer testing.allocator.free(rx);
-    var client: Client = .init(&transport, tx, rx);
-
-    try client.version();
-    try testing.expectEqual(FakeDeck.msize, client.msize);
-
-    const me: core.ids.Uid = .from(0x0A0B_0C0D_0E0F_1011);
-    // a wrong code costs a try and is refused
-    try testing.expectError(error.Refused, client.pair(me, "000000", @splat(0x33)));
-    try testing.expectEqualStrings("not_paired", client.refusal());
-
-    const code = core.ninep.pairing.codeFrom(code_random);
-    const paired = try client.pair(me, &code, @splat(0x44));
-    const root = try client.attach(me, paired.afid, "");
-
-    const dir = try client.walk(root, "");
-    _ = try client.open(dir, core.ninep.protocol.open_mode.read);
-    const listing = try client.readAll(dir, testing.allocator);
-    defer testing.allocator.free(listing);
+fn names(bytes: []const u8, into: [][]const u8) !usize {
     var at: usize = 0;
-    try testing.expectEqualStrings("device", (try Client.nextEntry(listing, &at)).?.name);
-    try testing.expectEqualStrings("lib", (try Client.nextEntry(listing, &at)).?.name);
-    try testing.expectEqual(@as(?Client.Entry, null), try Client.nextEntry(listing, &at));
-    try client.clunk(dir);
-
-    const device = try client.walk(root, "device");
-    _ = try client.open(device, core.ninep.protocol.open_mode.read);
-    const text = try client.readAll(device, testing.allocator);
-    defer testing.allocator.free(text);
-    try testing.expect(std.mem.startsWith(u8, text, "uid "));
-    try testing.expect(std.mem.indexOf(u8, text, "name fake-deck") != null);
-
-    try testing.expectError(error.Refused, client.walk(root, "nothing"));
-    try testing.expectEqualStrings("no_such_file", client.refusal());
-}
-
-const serve_port: u16 = 56402;
-
-fn serveFolderOnce(io: Io, root: []const u8) void {
-    var discard: [1024]u8 = undefined;
-    var w: Io.Writer = .fixed(&discard);
-    var l: Io.Writer = .fixed(&discard);
-    Serve.serve(io, testing.allocator, .{ .root = root, .port = serve_port, .connections = 1, .code_random = code_random }, &w, &l) catch |e| {
-        std.debug.print("serve failed: {s}\n", .{@errorName(e)});
-    };
-}
-
-test "zlktr serve: a deck-sized client pairs, finds the library, lists audio and reads a track whole" {
-    if (!Serve.available) {
-        if (@import("build_options").without_server_machine) return error.SkipZigTest;
-        return error.NoServerMachine;
-    }
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    // 300,000 bytes: several reads at a deck's 64 KiB
-    const track = try testing.allocator.alloc(u8, 300_000);
-    defer testing.allocator.free(track);
-    for (track, 0..) |*b, i| b.* = @truncate(i *% 2654435761 >> 7);
-    try tmp.dir.writeFile(io, .{ .sub_path = "track.wav", .data = track });
-    try tmp.dir.writeFile(io, .{ .sub_path = ".hidden", .data = "no" });
-    try tmp.dir.createDirPath(io, "crate");
-    try tmp.dir.writeFile(io, .{ .sub_path = "crate/b.wav", .data = "bb" });
-
-    var root_buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&root_buffer, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
-    const server = try std.Thread.spawn(.{}, serveFolderOnce, .{ io, root });
-    defer server.join();
-
-    var transport: Transport = undefined;
-    const address: Io.net.IpAddress = .{ .ip4 = .loopback(serve_port) };
-    var tries: u32 = 0;
-    const stream = while (true) : (tries += 1) {
-        break address.connect(io, .{ .mode = .stream }) catch |err| {
-            if (tries == 200) return err;
-            try io.sleep(.fromMilliseconds(10), .awake);
-            continue;
-        };
-    };
-    transport.init(io, stream);
-    defer transport.close();
-    const tx = try testing.allocator.alloc(u8, core.constants.ninep.msize_asked);
-    defer testing.allocator.free(tx);
-    const rx = try testing.allocator.alloc(u8, core.constants.ninep.msize_asked);
-    defer testing.allocator.free(rx);
-    var client: Client = .init(&transport, tx, rx);
-    client.ask = 64 * 1024;
-    try client.version();
-    try testing.expectEqual(@as(u32, 64 * 1024), client.msize);
-
-    const me: core.ids.Uid = .from(0x1213_1415_1617_1819);
-    const code = core.ninep.pairing.codeFrom(code_random);
-    const paired = try client.pair(me, &code, @splat(0x55));
-    const top = try client.attach(me, paired.afid, "");
-
-    const libs = try readAt(&client, top, "lib");
-    defer testing.allocator.free(libs);
-    var at: usize = 0;
-    const lib = (try Client.nextEntry(libs, &at)).?;
-    try testing.expect(lib.dir and lib.name.len == 16);
-
-    var path_buffer: [128]u8 = undefined;
-    const audio_path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio", .{lib.name});
-    const audio = try readAt(&client, top, audio_path);
-    defer testing.allocator.free(audio);
-    var names: [4][]const u8 = undefined;
     var count: usize = 0;
-    at = 0;
-    while (try Client.nextEntry(audio, &at)) |e| : (count += 1) names[count] = e.name;
-    try testing.expectEqual(@as(usize, 2), count); // .hidden is not served
-    std.mem.sort([]const u8, names[0..count], {}, struct {
+    while (try Remote.nextEntry(bytes, &at)) |e| : (count += 1) into[count] = e.name;
+    std.mem.sort([]const u8, into[0..count], {}, struct {
         fn lt(_: void, a: []const u8, b: []const u8) bool {
             return std.mem.lessThan(u8, a, b);
         }
     }.lt);
-    try testing.expectEqualStrings("crate", names[0]);
-    try testing.expectEqualStrings("track.wav", names[1]);
+    return count;
+}
 
-    var track_path_buffer: [128]u8 = undefined;
-    const track_path = try std.fmt.bufPrint(&track_path_buffer, "{s}/track.wav", .{audio_path});
-    const got = try readAt(&client, top, track_path);
+fn serveFake(io: Io, ready: *FakeDeck.Ready, connections: u32) void {
+    var buffer: [4096]u8 = undefined;
+    var w: Io.Writer = .fixed(&buffer);
+    FakeDeck.serve(io, testing.allocator, .{ .port = 0, .connections = connections, .code_random = code_random, .ready = ready }, &w) catch {};
+}
+
+test "pair with the fake deck, attach, list the root and read device" {
+    const io = testing.io;
+    var ready: FakeDeck.Ready = .{};
+    var server = try io.concurrent(serveFake, .{ io, &ready, 1 });
+    defer server.cancel(io);
+    try ready.event.wait(io);
+
+    var remote = try paired(io, ready.port, .from(0x0102_0304_0506_0708));
+    const listing = try remote.readPath("", testing.allocator);
+    defer testing.allocator.free(listing);
+    var found: [4][]const u8 = undefined;
+    try testing.expectEqual(@as(usize, 2), try names(listing, &found));
+    try testing.expectEqualStrings("device", found[0]);
+    try testing.expectEqualStrings("lib", found[1]);
+
+    const device = try remote.readPath("device", testing.allocator);
+    defer testing.allocator.free(device);
+    try testing.expect(std.mem.indexOf(u8, device, "kind controller\n") != null);
+
+    // a name the tree does not hold, and a write, are refused and the session goes on
+    try testing.expectError(error.Refused, remote.openPath("nope"));
+    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
+    try testing.expectError(error.Refused, remote.request(.{ .open = .{ .path = "device", .access = .write } }));
+    try testing.expectEqual(@as(?core.Refusal, .read_only), remote.refused);
+    const again = try remote.readPath("device", testing.allocator);
+    defer testing.allocator.free(again);
+    try testing.expectEqualSlices(u8, device, again);
+
+    remote.deinit();
+    server.await(io);
+}
+
+/// A folder served, and what its server wrote.
+const Folder = struct {
+    tmp: std.testing.TmpDir,
+    root_buffer: [128]u8 = undefined,
+    root: []const u8 = "",
+    ready: Serve.Ready = .{},
+    out_buffer: [2048]u8 = undefined,
+    log_buffer: [4096]u8 = undefined,
+    out: Io.Writer = undefined,
+    log: Io.Writer = undefined,
+
+    fn make(self: *Folder) !void {
+        self.* = .{ .tmp = testing.tmpDir(.{}) };
+        self.root = try std.fmt.bufPrint(&self.root_buffer, ".zig-cache/tmp/{s}", .{&self.tmp.sub_path});
+        self.out = .fixed(&self.out_buffer);
+        self.log = .fixed(&self.log_buffer);
+    }
+
+    fn serve(self: *Folder, io: Io, connections: u32) anyerror!void {
+        return Serve.serve(io, testing.allocator, .{ .root = self.root, .port = 0, .connections = connections, .code_random = code_random, .ready = &self.ready }, &self.out, &self.log);
+    }
+
+    /// The library's directory under the tree's root: `lib/<uid>/audio`.
+    fn audio(remote: *Remote, buffer: []u8) ![]const u8 {
+        const libs = try remote.readPath("lib", testing.allocator);
+        defer testing.allocator.free(libs);
+        var at: usize = 0;
+        const lib = (try Remote.nextEntry(libs, &at)).?;
+        try testing.expect(lib.dir and lib.name.len == 16);
+        return std.fmt.bufPrint(buffer, "lib/{s}/audio", .{lib.name});
+    }
+};
+
+fn pattern(i: usize) u8 {
+    return @truncate(i *% 2654435761 >> 7);
+}
+
+test "zlktr serve: a deck-sized client pairs, finds the library, lists audio and reads a track whole" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make();
+    defer folder.tmp.cleanup();
+    // 300,000 bytes: several reads at a deck's 64 KiB
+    const track = try testing.allocator.alloc(u8, 300_000);
+    defer testing.allocator.free(track);
+    for (track, 0..) |*b, i| b.* = pattern(i);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "track.wav", .data = track });
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = ".hidden", .data = "no" });
+    try folder.tmp.dir.createDirPath(io, "crate");
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/b.wav", .data = "bb" });
+
+    var server = try io.concurrent(Folder.serve, .{ &folder, io, 1 });
+    defer _ = server.cancel(io) catch {};
+    try folder.ready.event.wait(io);
+    var remote = try paired(io, folder.ready.port, .from(0x1213_1415_1617_1819));
+
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+    const listing = try remote.readPath(audio, testing.allocator);
+    defer testing.allocator.free(listing);
+    var found: [4][]const u8 = undefined;
+    try testing.expectEqual(@as(usize, 2), try names(listing, &found)); // .hidden is not served
+    try testing.expectEqualStrings("crate", found[0]);
+    try testing.expectEqualStrings("track.wav", found[1]);
+
+    var path_buffer: [128]u8 = undefined;
+    const track_path = try std.fmt.bufPrint(&path_buffer, "{s}/track.wav", .{audio});
+    const opened = try remote.openPath(track_path);
+    try testing.expectEqual(@as(u64, track.len), opened.bytes);
+    try testing.expect(!opened.directory);
+    const got = try remote.readAll(opened.file, testing.allocator);
     defer testing.allocator.free(got);
     try testing.expectEqualSlices(u8, track, got);
+    // a read at an offset is the file's bytes there, not a copy's
+    var middle: [1000]u8 = undefined;
+    try testing.expectEqual(@as(u32, 1000), (try remote.request(.{ .read = .{ .file = opened.file, .offset = 123_456, .into = &middle } })).read);
+    try testing.expectEqualSlices(u8, track[123_456..][0..1000], &middle);
+    try remote.close(opened.file);
 
     var nested_buffer: [128]u8 = undefined;
-    const got_b = try readAt(&client, top, try std.fmt.bufPrint(&nested_buffer, "{s}/crate/b.wav", .{audio_path}));
+    const got_b = try remote.readPath(try std.fmt.bufPrint(&nested_buffer, "{s}/crate/b.wav", .{audio}), testing.allocator);
     defer testing.allocator.free(got_b);
     try testing.expectEqualStrings("bb", got_b);
 
-    var hidden_buffer: [128]u8 = undefined;
-    // a walk of several names that stops short is an Rwalk with fewer qids, not an Rerror
-    try testing.expectError(error.Refused, client.walk(top, try std.fmt.bufPrint(&hidden_buffer, "{s}/.hidden", .{audio_path})));
-    try testing.expectEqualStrings("no such name: .hidden", client.refusal());
-    // a write is refused: the tree is read-only
-    const f = try client.walk(top, track_path);
-    try testing.expectError(error.Refused, client.open(f, core.ninep.protocol.open_mode.write));
-    try testing.expectEqualStrings("read_only", client.refusal());
+    // a dot name is not served, a file is no directory to walk through, and nothing is written
+    var refused_buffer: [128]u8 = undefined;
+    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/.hidden", .{audio})));
+    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
+    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/track.wav/x", .{audio})));
+    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/gone.wav", .{audio})));
+    try testing.expectError(error.Refused, remote.request(.{ .open = .{ .path = track_path, .access = .write } }));
+    try testing.expectEqual(@as(?core.Refusal, .read_only), remote.refused);
+
+    remote.deinit();
+    try server.await(io);
 }
 
-fn readAt(client: *Client, root: u32, path: []const u8) ![]u8 {
-    const f = try client.walk(root, path);
-    defer client.clunk(f) catch {};
-    _ = try client.open(f, core.ninep.protocol.open_mode.read);
-    return client.readAll(f, testing.allocator);
+test "zlktr serve: a second connection is served while the first is open and idle; requests outstanding together are each answered; no node is lost to opens refused" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make();
+    defer folder.tmp.cleanup();
+    const track = try testing.allocator.alloc(u8, 400_000);
+    defer testing.allocator.free(track);
+    for (track, 0..) |*b, i| b.* = pattern(i);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "track.wav", .data = track });
+
+    var server = try io.concurrent(Folder.serve, .{ &folder, io, 2 });
+    defer _ = server.cancel(io) catch {};
+    try folder.ready.event.wait(io);
+
+    // the first connection is opened and left with nothing asked
+    var idle = try paired(io, folder.ready.port, .from(0x1111));
+    // the second pairs and reads while the first is still there
+    var busy = try paired(io, folder.ready.port, .from(0x2222));
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&busy, &audio_buffer);
+    var path_buffer: [128]u8 = undefined;
+    const track_path = try std.fmt.bufPrint(&path_buffer, "{s}/track.wav", .{audio});
+
+    // more opens refused than a connection has nodes: each lets its node go
+    var gone_buffer: [128]u8 = undefined;
+    const gone = try std.fmt.bufPrint(&gone_buffer, "{s}/gone.wav", .{audio});
+    for (0..100) |_| try testing.expectError(error.Refused, busy.openPath(gone));
+
+    // four reads outstanding together, each of a different part of the file
+    const opened = try busy.openPath(track_path);
+    var parts: [4][50_000]u8 = undefined;
+    var tokens: [4]ninep.client.Token = undefined;
+    for (&tokens, 0..) |*t, i| t.* = busy.link.submit(.{ .read = .{ .file = opened.file, .offset = i * 100_000, .into = &parts[i] } }).token;
+    var answered: [4]bool = @splat(false);
+    for (0..4) |_| {
+        const done = (try busy.next()).done;
+        const which = for (tokens, 0..) |t, i| {
+            if (t.slot == done.token.slot and t.generation == done.token.generation) break i;
+        } else return error.TestUnexpectedResult;
+        try testing.expectEqual(@as(u32, 50_000), done.done.read);
+        answered[which] = true;
+    }
+    for (answered, 0..) |was, i| {
+        try testing.expect(was);
+        try testing.expectEqualSlices(u8, track[i * 100_000 ..][0..50_000], &parts[i]);
+    }
+
+    // and the first, idle all this time, is still served
+    const device = try idle.readPath("device", testing.allocator);
+    defer testing.allocator.free(device);
+    try testing.expect(std.mem.indexOf(u8, device, "kind desktop\n") != null);
+
+    busy.deinit();
+    idle.deinit();
+    try server.await(io);
 }
 
-const reciprocal_port: u16 = 56403;
 const controller_uid: core.ids.Uid = .from(0x1234);
 var discovery_opens: std.atomic.Value(u32) = .init(0);
 
@@ -230,75 +262,52 @@ fn waitForDiscoveryRetries(io: Io, target: u32) !void {
 
 /// A controller receives the desktop's code pairing, then uses the resulting
 /// identity and key to connect back twice. No second code is available.
-fn reciprocalController(io: Io, listener: *Io.net.Server, want: []const u8) !void {
+fn reciprocalController(io: Io, listener: *Io.net.Server, ready: *Serve.Ready, want: []const u8) !void {
     const now = Io.Clock.awake.now(io).nanoseconds;
     var host: FakeDeck.Host = .{
         .io = io,
         .uid = controller_uid,
         .device_text = "name synthetic controller\n",
-        .shown = core.ninep.pairing.Shown.issue(code_random, .from(@intCast(@max(now, 0)))),
+        .shown = ninep.pairing.Shown.issue(code_random, .from(@intCast(@max(now, 0)))),
     };
-    const Machine = core.ninep.server.Server(FakeDeck.Host, .{ .fids = 32, .pending = 3 });
-    var machine: Machine = .init(FakeDeck.msize);
-    defer machine.reset(&host);
-    const tx = try testing.allocator.alloc(u8, core.constants.ninep.msize_asked);
-    defer testing.allocator.free(tx);
-    const rx = try testing.allocator.alloc(u8, core.constants.ninep.msize_asked);
-    defer testing.allocator.free(rx);
     {
-        var transport: Transport = undefined;
-        transport.init(io, try listener.accept(io));
-        defer transport.close();
-        while (true) {
-            const request = transport.readMessage(rx, FakeDeck.msize) catch |e| {
-                if (e == error.Canceled) return e;
-                break;
-            };
-            switch (machine.answer(&host, request, tx)) {
-                .reply => |bytes| try transport.writeMessage(bytes),
-                else => return error.Unexpected,
-            }
-        }
+        const conn = try testing.allocator.create(FakeDeck.Conn);
+        defer testing.allocator.destroy(conn);
+        const stream = try listener.accept(io);
+        defer stream.close(io);
+        conn.init(io, stream, &host, null);
+        conn.run();
     }
     const session = host.sessions[0] orelse return error.NoRetainedSession;
+    try ready.event.wait(io);
     for (0..2) |round| {
-        var transport: Transport = undefined;
-        transport.init(io, try Io.net.IpAddress.connect(&.{ .ip4 = .loopback(reciprocal_port) }, io, .{ .mode = .stream }));
-        defer transport.close();
-        var client: Client = .init(&transport, tx, rx);
-        client.ask = 65536;
-        try client.version();
         if (round == 0) {
-            try testing.expectError(error.WrongPeer, client.@"resume"(controller_uid, .from(session.client.value() ^ 1), &session.key));
+            // a key the desktop does not hold for this controller is refused
             var wrong = session.key;
             wrong[0] ^= 1;
-            try testing.expectError(error.Refused, client.@"resume"(controller_uid, session.client, &wrong));
-            try testing.expectEqualStrings("not_paired", client.refusal());
+            var stranger = try Remote.init(io, testing.allocator, try connect(io, ready.port));
+            defer stranger.deinit();
+            try testing.expectError(error.Ended, stranger.open(controller_uid, "", .{ .session = &wrong }, @splat(0), deck_msize, null));
+            try testing.expectEqual(ninep.link.Ended{ .opening = .{ .refused = .not_paired } }, stranger.ended.?);
         }
-        const auth = try client.@"resume"(controller_uid, session.client, &session.key);
-        const root = try client.attach(controller_uid, auth, "");
+        var remote = try Remote.init(io, testing.allocator, try connect(io, ready.port));
+        defer remote.deinit();
+        const resumed = try remote.open(controller_uid, "", .{ .session = &session.key }, @splat(0), deck_msize, null);
+        // the server that answered is the one the key was made with
+        try testing.expectEqual(session.client, resumed.server);
         // Keep the authenticated connection open across discovery retries, then
         // read through it and resume again on the next connection.
         if (round == 0) try waitForDiscoveryRetries(io, @max(2, discovery_opens.load(.acquire) + 1));
-        const libs = try readAt(&client, root, "lib");
-        defer testing.allocator.free(libs);
-        var at: usize = 0;
-        const library = (try Client.nextEntry(libs, &at)).?;
+        var audio_buffer: [64]u8 = undefined;
+        const audio = try Folder.audio(&remote, &audio_buffer);
         var path_buffer: [128]u8 = undefined;
-        const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/selected.wav", .{library.name});
-        const actual = try readAt(&client, root, path);
+        const actual = try remote.readPath(try std.fmt.bufPrint(&path_buffer, "{s}/selected.wav", .{audio}), testing.allocator);
         defer testing.allocator.free(actual);
         try testing.expectEqualSlices(u8, want, actual);
-        try client.clunk(root);
-        try client.clunk(auth);
     }
 }
 
 test "discovery failures preserve active file access and retained reciprocal pairing across reconnects" {
-    if (!Serve.available) {
-        if (@import("build_options").without_server_machine) return error.SkipZigTest;
-        return error.NoServerMachine;
-    }
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -312,21 +321,24 @@ test "discovery failures preserve active file access and retained reciprocal pai
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var controller = try address.listen(io, .{});
     defer controller.deinit(io);
-    var peer = try io.concurrent(reciprocalController, .{ io, &controller, track });
+    var ready: Serve.Ready = .{};
+    var peer = try io.concurrent(reciprocalController, .{ io, &controller, &ready, track });
     defer peer.cancel(io) catch {};
     var out_buffer: [2048]u8 = undefined;
-    var log_buffer: [2048]u8 = undefined;
+    var log_buffer: [4096]u8 = undefined;
     var out: Io.Writer = .fixed(&out_buffer);
     var log: Io.Writer = .fixed(&log_buffer);
-    const code = core.ninep.pairing.codeFrom(code_random);
+    const code = ninep.pairing.codeFrom(code_random);
     discovery_opens.store(0, .release);
+    // the stranger's connection, and the controller's two
     var server = try io.concurrent(Serve.serve, .{ io, testing.allocator, Serve.Options{
         .root = path,
-        .port = reciprocal_port,
-        .connections = 2,
+        .port = 0,
+        .connections = 3,
         .listen_any = true,
         .advertise = .{ .interface = .fromSliceUnchecked("test0"), .current = currentTestInterface, .open = failingDiscovery, .receive = unusedReceive },
         .pair = .{ .address = controller.socket.address, .code = &code },
+        .ready = &ready,
     }, &out, &log });
     defer server.cancel(io) catch {};
     try peer.await(io);
@@ -338,23 +350,20 @@ test "discovery failures preserve active file access and retained reciprocal pai
     try testing.expect(std.mem.indexOf(u8, log.buffered(), "discovery announced") == null);
 }
 
-fn waitForMessage(transport: *Transport) Transport.Error!void {
-    var message: [128]u8 = undefined;
-    _ = try transport.readMessage(&message, message.len);
+fn waitForBytes(io: Io, stream: Io.net.Stream) Wire.Error!usize {
+    var bytes: [64]u8 = undefined;
+    return Wire.read(io, stream, &bytes);
 }
 
-test "canceling a transport with an idle peer preserves cancellation through the buffered reader" {
+test "a receive waiting on an idle peer is canceled, and says so" {
     const io = testing.io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{});
     defer listener.deinit(io);
-    const peer = try listener.socket.address.connect(io, .{ .mode = .stream });
-    defer peer.close(io);
-    var transport: Transport = undefined;
-    transport.init(io, try listener.accept(io));
-    defer transport.close();
-    var reading = try io.concurrent(waitForMessage, .{&transport});
-    defer reading.cancel(io) catch {};
+    const client = try connect(io, listener.socket.address.getPort());
+    defer client.close(io);
+    const accepted = try listener.accept(io);
+    defer accepted.close(io);
+    var reading = try io.concurrent(waitForBytes, .{ io, accepted });
     try testing.expectError(error.Canceled, reading.cancel(io));
-    try testing.expectError(error.Canceled, transport.writeMessage("cleanup must not block"));
 }

@@ -13,3 +13,5 @@ pub const Signals = struct {
         while (true) try io.sleep(.fromSeconds(60), .awake);
     }
 };
+
+pub fn accepted(_: std.Io.net.Stream) void {}

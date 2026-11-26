@@ -270,8 +270,14 @@ predates discovery. At a restart checkpoint, copy the tested executable to
 copy so subsequent worktree builds cannot alter the running executable.
 Restarting the process changes its UID and discards memory-only pairing keys.
 
-This remains an unsealed development server, with one connection at a time and
-whole-file reads on open. The earlier readiness probes were recovered unchanged
-from `/private/tmp/zlktr-ninep-readiness-20261125.iOA5HL` into `test/readiness/`.
-They have not been run in this branch and are not part of the normal test suite;
-their passing assertions characterize suspected defects, not readiness.
+This remains an unsealed development server. Since 2026-11-26 each connection is a
+task of its own (eight at once), a request is answered when its disk work finishes and in
+any order, and a file is read at the offset asked through its handle, never whole
+(zlktr-core's docs/ninep-plan.md, the remediation's R3). The readiness probes of
+2026-11-25 are gone with the defects they characterized: a walk in place losing a node
+(core's machine now tells the host), a fid outliving its attach's root (the roots are no
+table entry), a snapshot read against live metadata and two copies of one file (nothing
+is copied), truncation and remove-at-close taken at an open (refused). A file swapped
+for a link between its walk and its open is refused by its inode; a directory swapped
+for one below the root is still followed, which a no-follow open beneath the root would
+close.

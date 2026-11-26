@@ -32,10 +32,8 @@ const app = @import("app");
 const core = @import("zlktr_core");
 const platform_network = @import("platform_network");
 
-const Client = app.net.Client;
-const Transport = app.net.Transport;
+const Remote = app.net.Remote;
 const FakeDeck = app.net.FakeDeck;
-const open_mode = core.ninep.protocol.open_mode;
 
 const usage =
     \\usage:
@@ -208,11 +206,8 @@ pub fn main(init: std.process.Init) !u8 {
             .name = display_name,
             .pair = pair_options,
             .advertise = advertisement,
+            .accepted = platform_network.accepted,
         }, out, err) catch |e| {
-            if (e == error.NoServerMachine) {
-                try err.writeAll("zlktr: this build's zlktr-core has no server machine (core plan step 16)\n");
-                return 1;
-            }
             if (e == error.NoRoot) {
                 try err.print("zlktr: cannot open {s}\n", .{dir});
                 return 1;
@@ -224,13 +219,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     if (std.mem.eql(u8, command, "fake-deck")) {
-        FakeDeck.serve(io, init.gpa, .{ .port = port, .trace = trace }, err) catch |e| {
-            if (e == error.NoServerMachine) {
-                try err.writeAll("zlktr: this build's zlktr-core has no server machine (core plan step 16); build with -Dzlktr-core=<a checkout of its ninep-machine branch>\n");
-                return 1;
-            }
-            return e;
-        };
+        try FakeDeck.serve(io, init.gpa, .{ .port = port, .trace = trace }, err);
         return 0;
     }
 
@@ -240,12 +229,12 @@ pub fn main(init: std.process.Init) !u8 {
         return 2;
     }
 
-    var session: Session = undefined;
+    var session: Session = .{};
+    defer session.close();
     session.open(io, init.gpa, positional.items[0], code, msize, out, err) catch |e| {
         try err.print("zlktr: {s}\n", .{describe(e, &session)});
         return 1;
     };
-    defer session.close(init.gpa);
 
     const result = if (std.mem.eql(u8, command, "probe"))
         probe(&session, arena, out)
@@ -282,87 +271,108 @@ fn serveWithSignals(io: Io, gpa: std.mem.Allocator, options: app.net.Serve.Optio
     }
 }
 
-/// A paired, attached connection to one device.
+/// A paired, attached connection to one device: core's client link, driven from here.
 const Session = struct {
-    transport: Transport,
-    client: Client,
-    tx: []u8,
-    rx: []u8,
-    root: u32,
+    remote: ?Remote = null,
+    /// The code the proof points to: written before the device's challenge is answered.
+    typed: [code_digits]u8 = @splat('0'),
+    /// How the code is had, and why it could not be.
+    code: struct {
+        io: Io = undefined,
+        gpa: std.mem.Allocator = undefined,
+        source: CodeSource = .prompt,
+        before: ?[code_digits]u8 = null,
+        out: *Io.Writer = undefined,
+        failed: anyerror = error.NoCode,
+    } = .{},
 
     fn open(self: *Session, io: Io, gpa: std.mem.Allocator, where: []const u8, source: CodeSource, msize: ?u32, out: *Io.Writer, err: *Io.Writer) !void {
         const colon = std.mem.lastIndexOfScalar(u8, where, ':') orelse return error.BadAddress;
         const port = std.fmt.parseInt(u16, where[colon + 1 ..], 10) catch return error.BadAddress;
         const address = Io.net.IpAddress.resolve(io, where[0..colon], port) catch return error.BadAddress;
         const stream = try address.connect(io, .{ .mode = .stream });
-        self.transport.init(io, stream);
-        errdefer self.transport.close();
-        self.tx = try gpa.alloc(u8, core.constants.ninep.msize_asked);
-        errdefer gpa.free(self.tx);
-        self.rx = try gpa.alloc(u8, core.constants.ninep.msize_asked);
-        errdefer gpa.free(self.rx);
-        self.client = .init(&self.transport, self.tx, self.rx);
-        if (msize) |m| self.client.ask = m;
-
-        try self.client.version();
-        try err.print("zlktr: connected to {s}, msize {d}, UNSEALED (development only)\n", .{ where, self.client.msize });
-        try err.flush();
+        self.remote = Remote.init(io, gpa, stream) catch |e| {
+            stream.close(io);
+            return e;
+        };
+        const remote = &self.remote.?;
 
         var uid_bits: [8]u8 = undefined;
         io.random(&uid_bits);
         const me: core.ids.Uid = .from(std.mem.readInt(u64, &uid_bits, .little));
 
-        // a command's answer before Tauth, so the code issued at Tauth is told from an older one
-        var before_buffer: [6]u8 = undefined;
-        const before: ?[]const u8 = switch (source) {
-            .command => |cmd| if (try runForCode(io, gpa, cmd, &before_buffer)) |c| c else null,
-            else => null,
+        self.code = .{ .io = io, .gpa = gpa, .source = source, .out = out };
+        switch (source) {
+            .given => |c| {
+                if (c.len != code_digits) return error.NotACode;
+                @memcpy(&self.typed, c);
+            },
+            // a command's answer before Tauth, so the code issued at Tauth is told from an older one
+            .command => |cmd| {
+                var before: [code_digits]u8 = undefined;
+                if (try runForCode(io, gpa, cmd, &before)) |_| self.code.before = before;
+            },
+            .prompt => {},
+        }
+
+        var random: core.ninep.pairing.Random = undefined;
+        io.random(&random);
+        const asked = @min(msize orelse Remote.msize, Remote.msize);
+        const session = remote.open(me, "", .{ .code = &self.typed }, random, asked, .{ .context = self, .call = challenged }) catch |e| return switch (e) {
+            error.NoCode => self.code.failed,
+            else => e,
         };
+        try err.print("zlktr: connected to {s}, msize {d}, UNSEALED (development only)\n", .{ where, session.msize });
+        try err.print("zlktr: paired and attached as {s}\n", .{&Remote.uname(me)});
+        try err.flush();
+    }
 
-        const begun = try self.client.beginPair(me);
+    /// The device has taken the Tauth: a code it issues only then is shown now.
+    fn challenged(context: *anyopaque) bool {
+        const self: *Session = @ptrCast(@alignCast(context));
+        self.obtain() catch |e| {
+            self.code.failed = e;
+            return false;
+        };
+        return true;
+    }
 
-        var typed_buffer: [64]u8 = undefined;
-        const typed: []const u8 = switch (source) {
-            .given => |c| c,
-            .command => |cmd| blk: {
+    fn obtain(self: *Session) !void {
+        const io = self.code.io;
+        switch (self.code.source) {
+            .given => {},
+            .command => |cmd| {
                 // up to 2 s for a new code; then the latest, which may be one shown before
                 // Tauth and still live
-                var latest: ?[]const u8 = null;
+                var found = false;
                 var tries: u32 = 0;
                 while (tries < 10) : (tries += 1) {
-                    if (try runForCode(io, gpa, cmd, &typed_buffer)) |c| {
-                        latest = c;
-                        if (before == null or !std.mem.eql(u8, c, before.?)) break :blk c;
+                    var latest: [code_digits]u8 = undefined;
+                    if (try runForCode(io, self.code.gpa, cmd, &latest)) |_| {
+                        self.typed = latest;
+                        found = true;
+                        if (self.code.before == null or !std.mem.eql(u8, &latest, &self.code.before.?)) return;
                     }
                     try io.sleep(.fromMilliseconds(200), .awake);
                 }
-                break :blk latest orelse return error.NoCode;
+                if (!found) return error.NoCode;
             },
-            .prompt => blk: {
+            .prompt => {
+                const out = self.code.out;
                 try out.writeAll("pairing code shown on the device: ");
                 try out.flush();
                 var in_buffer: [64]u8 = undefined;
                 var stdin = Io.File.stdin().reader(io, &in_buffer);
                 const line = (stdin.interface.takeDelimiter('\n') catch return error.NoCode) orelse return error.NoCode;
                 const trimmed = std.mem.trim(u8, line, " \t\r");
-                if (trimmed.len > typed_buffer.len) return error.NoCode;
-                @memcpy(typed_buffer[0..trimmed.len], trimmed);
-                break :blk typed_buffer[0..trimmed.len];
+                if (trimmed.len != code_digits) return error.NotACode;
+                @memcpy(&self.typed, trimmed);
             },
-        };
-
-        var random: core.ninep.pairing.Random = undefined;
-        io.random(&random);
-        const paired = try self.client.finishPair(begun, me, typed, random);
-        self.root = try self.client.attach(me, paired.afid, "");
-        try err.print("zlktr: paired and attached as {s}\n", .{&Client.uname(me)});
-        try err.flush();
+        }
     }
 
-    fn close(self: *Session, gpa: std.mem.Allocator) void {
-        self.transport.close();
-        gpa.free(self.tx);
-        gpa.free(self.rx);
+    fn close(self: *Session) void {
+        if (self.remote) |*remote| remote.deinit();
     }
 };
 
@@ -387,23 +397,16 @@ fn runForCode(io: Io, gpa: std.mem.Allocator, cmd: []const u8, into: []u8) !?[]c
     return into[0..6];
 }
 
-fn readPath(s: *Session, arena: std.mem.Allocator, path: []const u8) ![]u8 {
-    const f = try s.client.walk(s.root, path);
-    defer s.client.clunk(f) catch {};
-    _ = try s.client.open(f, open_mode.read);
-    return s.client.readAll(f, arena);
-}
-
 fn list(s: *Session, arena: std.mem.Allocator, path: []const u8, out: *Io.Writer) !void {
-    const bytes = try readPath(s, arena, path);
+    const bytes = try s.remote.?.readPath(path, arena);
     var at: usize = 0;
-    while (try Client.nextEntry(bytes, &at)) |e| {
+    while (try Remote.nextEntry(bytes, &at)) |e| {
         try out.print("{s}{s}\t{d}\n", .{ e.name, if (e.dir) "/" else "", e.length });
     }
 }
 
 fn cat(s: *Session, arena: std.mem.Allocator, path: []const u8, out: *Io.Writer) !void {
-    try out.writeAll(try readPath(s, arena, path));
+    try out.writeAll(try s.remote.?.readPath(path, arena));
 }
 
 fn probe(s: *Session, arena: std.mem.Allocator, out: *Io.Writer) !void {
@@ -417,16 +420,37 @@ fn probe(s: *Session, arena: std.mem.Allocator, out: *Io.Writer) !void {
 
 fn describe(e: anyerror, s: *const Session) []const u8 {
     return switch (e) {
-        error.Refused => s.client.refusal(),
+        error.Refused => if (s.remote) |r| (if (r.refused) |why| why.word() else "refused, in a word this build does not know") else "refused",
+        error.Ended => if (s.remote) |r| (if (r.ended) |why| ended(why) else "the session ended") else "the session ended",
         error.BadAddress => "the address must be <ipv4 or ipv6>:<port>",
         error.NoCode => "no pairing code was given (or the code command never printed a new one)",
         error.CodeCommandFailed => "the code command could not be run",
         error.NotACode => "a pairing code is six digits",
-        error.NoCodeShown => "the device is showing no pairing code; ask it for one",
-        error.NotConfirmed => "the device did not confirm the code: it may not be the device that showed it",
         error.ConnectionRefused => "connection refused: is the device serving on that port?",
         error.Closed => "the device closed the connection",
         else => @errorName(e),
+    };
+}
+
+/// Why a session is over, in a person's words.
+fn ended(why: core.ninep.link.Ended) []const u8 {
+    return switch (why) {
+        .opening => |failed| switch (failed) {
+            .refused => |word| if (word) |w| w.word() else "refused, in a word this build does not know",
+            .version => "the device does not speak 9P2000 at a message size this build takes",
+            .no_code_shown => "the device is showing no pairing code; ask it for one",
+            .not_a_code => "a pairing code is six digits",
+            .bad_random => "this machine's random source gave nothing",
+            .impostor => "the device did not confirm the code: it may not be the device that showed it",
+            .ended => |end| @tagName(end),
+        },
+        .session => |end| switch (end) {
+            .closed => "the device closed the connection",
+            .malformed => "the device sent what is no 9P",
+            .unknown_tag => "the device answered a request that was not asked",
+            .late => "the device stopped answering",
+            .short_buffer => "a buffer of this program's is too short",
+        },
     };
 }
 

@@ -9,15 +9,15 @@ only**, because the seal (core plan step 15) does not exist yet.
 | Piece | File | Does |
 |---|---|---|
 | Build | `build.zig`, `build/core.zig` | finds zlktr-core by `-Dzlktr-core=PATH`, then `ZLKTR_CORE`, then beside the main checkout. One module instance per build |
-| Transport | `src/app/net/Transport.zig` | one TCP connection carrying whole 9P messages over `std.Io` |
-| Client | `src/app/net/Client.zig` | version; pairing through `Tauth` (CPace, core's); attach, walk, open, read, clunk. One request at a time |
-| Fake deck | `src/app/net/FakeDeck.zig` | core's server machine with a stand-in host: `/device` as text and an empty `/lib/`, a code printed at start; msize 64 KiB, 32 fids, 3 pending slots |
+| Wire | `src/app/net/Wire.zig` | a TCP stream's bytes for one of core's links: some received, all sent |
+| Remote | `src/app/net/Remote.zig` | a device reached as a client: core's client link (its opening, then its requests, several outstanding) driven by the calling task |
+| Server | `src/app/net/Server.zig` | one accepted connection: core's server link, a task a connection, a host's later answers through `complete` |
+| Serve | `src/app/net/Serve.zig` | the folder served: each connection its own nodes; a walk's stats, a stat, an open and a file's read each a task, answered when it finishes; a file read at the offset asked through its handle |
+| Fake deck | `src/app/net/FakeDeck.zig` | core's server link with a stand-in host: `/device` as text and an empty `/lib/`, a code printed at start; msize 64 KiB, 32 fids |
 | CLI | `src/cli/main.zig` | `zlktr fake-deck`, `probe`, `ls`, `cat` |
 | Test | `src/app/net/test.zig` | rung 2: the client against the fake deck over loopback. A wrong code is refused `not_paired`; then the right one pairs, attaches, lists `/`, and reads `device` |
 
-The server machine is on zlktr-core's `main` (core plan step 16). Built against a core
-without it, the loopback tests **fail** with that reason, so a green run never hides that
-nothing was proven. `-Dwithout-server-machine` skips them knowingly.
+The tests run over loopback on any free port, and take about a second.
 
 ## Run it on the host
 
