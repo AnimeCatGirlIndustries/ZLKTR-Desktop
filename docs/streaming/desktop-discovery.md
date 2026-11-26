@@ -122,8 +122,8 @@ codes. This branch makes no shared-core changes.
   announcements and a PTR query reply, checks the advertised identity against
   the 9P challenge, and observes a complete TTL-zero goodbye and clean shutdown
   with an idle TCP connection. This establishes native sending and host-side
-  multicast reception on the selected interface. Physical delivery to the XZ
-  and discovery-to-LOAD remain unverified.
+  multicast reception on the selected interface. The later physical trial below
+  establishes unit discovery, the authenticated return connection and LOAD.
 - Earlier runs failed with `HostUnreachable` at the first announcement. Both
   direct C `sendto` and `std.Io` failed in native diagnostic processes while a
   Python socket with the same interface and options sent successfully. A native
@@ -206,8 +206,8 @@ later PAIR/CANCEL was acknowledged. The desktop listened and announced, but
 the unit never opened the return connection and no network LOAD occurred.
 Source inspection found that Net did not wake an idle Disk after publishing
 peers, and Disk did not arm its idle peer-retry deadline. Their contribution to
-this physical stall remains unproven until matching advertisement
-reception/association is established.
+that window's stall was not isolated: matching advertisement reception and
+association were not observed during that window.
 Opening BROWSE changes Controls state only, so it cannot test that wakeup gap.
 
 The real test path was checked as direct host `en0` to unit `eth0`, with no
@@ -228,16 +228,39 @@ affected emulator binaries plus boot/root; the emulator run needed no retry.
 The staged candidate and unchanged bounded-trial wrapper match the hashes in
 XZ's `be707d2` handover. Core's source remains unchanged from `7dc9718`.
 Evidence is in the unit sitting's `idle-peer-*.log` and
-`idle-peer-verification.json`. Physical automatic return, advertisement
-association, browser navigation and selected-file LOAD still require a new
-coordinated trial.
+`idle-peer-verification.json`.
+
+The fourth physical trial started at 05:53:48 UTC with that candidate and a
+fresh desktop pairing prompt. The unit paired and reached authenticated
+`peer_present` about 96 ms later, without an intervening UI or LOAD request.
+The desktop logged the return connection. This establishes direct discovery,
+matching identity/key association and the automatic connection on the unit.
+
+Two distinct selected `lib/` files then loaded on lanes 0 and 1, with
+whole-track-resident milestones for both. Their logged frame counts and sample
+rates match the original served WAV headers, for durations of about 22.03 and
+22.36 seconds. The operator confirmed selected-track audible playback and
+loading another deck while the original track kept playing without issue.
+Encoder rotation and touching another file row both select correctly.
+NEXT reaches all three file pages and PREV returns to the first. A separate
+second-lane audible check, captured selection during an in-flight load and
+physical reconnect still need results. Eight completed loads across five
+distinct library files are recorded; every logged frame count/sample rate
+matches the served WAV header. Replacements began after prior loads completed,
+so they do not establish cancellation during an in-flight load. Normal cleanup
+at the 06:08:48 UTC deadline restored `/usr/bin/deck` with its original hash,
+removed the owned overrides, staging/RAM paths and captured wrapper log, and
+released the unit lease. No new activation followed. Evidence is in
+the unit sitting's `trial-20261126T0553Z-*` and the desktop run's
+`idle-fix-trial-observations.json`, `selected-load-check.json`,
+`all-load-check.json` and `session.azRDSp/`.
 
 This completes the current desktop MC5 polling and receive-metadata slice.
 Multiple-interface browsing, route-event monitoring, probing/conflict handling,
 QU/legacy replies, suppression and randomized response timing remain open.
 The four-record bundles and existing query response timing are preserved while
 core develops the shared cache and responder. Live physical address changes and
-discovery-to-LOAD remain unverified.
+recovery after actual connection loss remain unverified.
 
 ## Running the tested binary
 
