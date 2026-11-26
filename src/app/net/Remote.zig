@@ -155,8 +155,8 @@ pub fn close(self: *Remote, file: client.File) Error!void {
     _ = try self.request(.{ .close = file });
 }
 
-/// A file's bytes, or a directory's entries, whole: read from its start until a read gives
-/// nothing. The caller frees them.
+/// A file's bytes, or a directory's entries (`core.listing`), whole: read from its start
+/// until a read gives nothing. The caller frees them.
 pub fn readAll(self: *Remote, file: client.File, gpa: std.mem.Allocator) Error![]u8 {
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(gpa);
@@ -181,17 +181,6 @@ pub fn readPath(self: *Remote, path: []const u8, gpa: std.mem.Allocator) Error![
     errdefer gpa.free(bytes);
     try self.close(opened.file);
     return bytes;
-}
-
-/// One entry of a directory's bytes.
-pub const Entry = struct { name: []const u8, dir: bool, length: u64 };
-
-/// The next entry of `bytes` from `at`, which is moved past it; null at the end.
-pub fn nextEntry(bytes: []const u8, at: *usize) error{Malformed}!?Entry {
-    if (at.* == bytes.len) return null;
-    const decoded = ninep.codec.decodeStat(bytes[at.*..]) catch return error.Malformed;
-    at.* += decoded.len;
-    return .{ .name = decoded.stat.name, .dir = decoded.stat.qid.type & ninep.protocol.qid_type.dir != 0, .length = decoded.stat.length };
 }
 
 /// A uid as `Tauth` and `Tattach` carry it: 16 hexadecimal digits.

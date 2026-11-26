@@ -32,7 +32,7 @@ fn paired(io: Io, port: u16, me: core.ids.Uid) !Remote {
 fn names(bytes: []const u8, into: [][]const u8) !usize {
     var at: usize = 0;
     var count: usize = 0;
-    while (try Remote.nextEntry(bytes, &at)) |e| : (count += 1) into[count] = e.name;
+    while (try core.listing.next(bytes, &at)) |e| : (count += 1) into[count] = e.name;
     std.mem.sort([]const u8, into[0..count], {}, struct {
         fn lt(_: void, a: []const u8, b: []const u8) bool {
             return std.mem.lessThan(u8, a, b);
@@ -106,8 +106,8 @@ const Folder = struct {
         const libs = try remote.readPath("lib", testing.allocator);
         defer testing.allocator.free(libs);
         var at: usize = 0;
-        const lib = (try Remote.nextEntry(libs, &at)).?;
-        try testing.expect(lib.dir and lib.name.len == 16);
+        const lib = (try core.listing.next(libs, &at)).?;
+        try testing.expect(lib.directory and lib.name.len == 16);
         return std.fmt.bufPrint(buffer, "lib/{s}/audio", .{lib.name});
     }
 };

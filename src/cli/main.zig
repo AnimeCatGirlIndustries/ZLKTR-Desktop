@@ -400,8 +400,8 @@ fn runForCode(io: Io, gpa: std.mem.Allocator, cmd: []const u8, into: []u8) !?[]c
 fn list(s: *Session, arena: std.mem.Allocator, path: []const u8, out: *Io.Writer) !void {
     const bytes = try s.remote.?.readPath(path, arena);
     var at: usize = 0;
-    while (try Remote.nextEntry(bytes, &at)) |e| {
-        try out.print("{s}{s}\t{d}\n", .{ e.name, if (e.dir) "/" else "", e.length });
+    while (try core.listing.next(bytes, &at)) |e| {
+        try out.print("{s}{s}\t{d}\n", .{ e.name, if (e.directory) "/" else "", e.bytes });
     }
 }
 
