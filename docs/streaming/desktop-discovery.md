@@ -158,6 +158,27 @@ The preceding `terminal.nY9H72` run in the same sitting records announcement
 send failures and retries. The check starts its own temporary server, so it
 does not require the user's library server to be running.
 
+The first physical RAM trial of XZ implementation `383b829` stopped at the
+PAIR control. The operator could switch tabs by touch, but touching PAIR did
+nothing. Fresh network state had no published pairing snapshot; controls kept
+pairing unavailable until reading one, while the network thread published one
+only after a pairing change. The drawing path nevertheless labelled PAIR ready
+from its publication pointer. XZ owns the initial-state publication fix and a
+fresh-start integration regression. No valid code, reciprocal pairing, browser
+navigation or network LOAD was reached in this trial. A local cached-track log
+entry is not network playback evidence.
+
+The unit had both a link-local and an assigned private LAN address. Its route
+to the desktop used the assigned LAN address; multicast used the link-local
+source on the same Ethernet interface. The single-address display obscured
+that distinction, and the operator initially tried the connection-status row
+as an action. These are separate UI findings; no network settings were changed.
+The trial ended through its normal cleanup, with the installed executable path
+and original hash verified, overrides and owned RAM files absent, and the unit
+lease released. Evidence is in
+`<projects>/xz-vault/sittings/20261125-ninep-browser/trial-20261126T0419Z-*` and
+`<projects>/xz-vault/runs/zlktr-desktop/20261125-unit-pairing/trial-observations.json`.
+
 This completes the current desktop MC5 polling and receive-metadata slice.
 Multiple-interface browsing, route-event monitoring, probing/conflict handling,
 QU/legacy replies, suppression and randomized response timing remain open.
