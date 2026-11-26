@@ -1,6 +1,6 @@
 """Run the desktop advertisement against a current XZ discovery decoder.
 
-    python3 tools/check-discovery-peer.py --xz /path/to/zlktr-xz
+    uv run tools/check-discovery-peer.py --xz /path/to/zlktr-xz
 
 The peer is imported from its checkout without writing to it. The test filter
 selects only this contract; it does not build or run the XZ hardware subsystems.

@@ -113,7 +113,7 @@ codes. This branch makes no shared-core changes.
 - Cancellation test and a real process check: an idle TCP peer no longer keeps
   the process alive after SIGTERM. Stream reader/writer errors retain their
   underlying cancellation cause.
-- `python3 tools/check-discovery-peer.py --xz /path/to/ninep-browser`: the
+- `uv run tools/check-discovery-peer.py --xz /path/to/ninep-browser`: the
   current XZ decoder recognizes the desktop advertisement and removes it on the
   TTL-zero goodbye. The check imports the peer's source without writing to it.
 - A Linux x86_64-musl cross-build passed; Linux runtime behavior is untested.
