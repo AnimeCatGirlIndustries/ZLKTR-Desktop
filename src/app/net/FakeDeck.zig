@@ -160,10 +160,12 @@ pub const Host = struct {
         return self.pairs.forServer(self.uid, client, now_ns, random);
     }
 
-    pub fn keepSession(self: *Host, client: Uid, key: *const cpace.Key) void {
+    /// What a connection's response by the code came to, applied to the code itself under
+    /// the lock every connection shares.
+    pub fn judged(self: *Host, j: ninep.server.Judged) bool {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        self.pairs.keep(client, key, self.now());
+        return self.pairs.judged(j);
     }
 };
 

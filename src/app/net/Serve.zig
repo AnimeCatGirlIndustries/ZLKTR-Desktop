@@ -142,10 +142,21 @@ pub const Shared = struct {
         return self.pairs.forServer(self.uid, client, t, random);
     }
 
-    pub fn keepSession(self: *Shared, client: Uid, key: *const cpace.Key) void {
+    /// What a connection's response by the code came to, applied to the code itself under
+    /// the lock every connection shares: a try taken, or the code spent and its key kept.
+    /// False when an acceptance does not stand, the code having changed since the offer.
+    fn judged(self: *Shared, j: server.Judged) bool {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        self.pairs.keep(client, key, self.now());
+        return self.pairs.judged(j);
+    }
+
+    /// A key this server was given when it paired outward, as a client: kept for the peer
+    /// to resume into this server with.
+    pub fn keepSession(self: *Shared, peer: Uid, key: *const cpace.Key) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.pairs.keep(peer, key);
     }
 };
 
@@ -503,8 +514,8 @@ pub const Host = struct {
         return self.shared.pairing(client);
     }
 
-    pub fn keepSession(self: *Host, client: Uid, key: *const cpace.Key) void {
-        self.shared.keepSession(client, key);
+    pub fn judged(self: *Host, j: server.Judged) bool {
+        return self.shared.judged(j);
     }
 
     // ---- the tasks
