@@ -29,7 +29,7 @@ came from:
 | A1 | Attaching to a controller needs a code shown on the controller and typed on the desktop. The exchange is CPace with confirmation both ways (core `pairing.zig`). The desktop checks the controller's confirmation before it sends `Tattach` | Colin (D4) |
 | A2 | When the controller attaches to the desktop, the **desktop** shows the code: a dialog that lasts one minute, allows three tries, and appears only when a person asks for it. A request from the network never puts a code on the screen | Colin; core ninep.md |
 | A3 | Session keys live in memory only, on both sides. A connection that drops and comes back resumes with the key (kind 3) and needs no code. **A controller that restarted needs a new code**, and the desktop says so plainly instead of failing repeatedly | Colin; Deck |
-| A4 | Every connection runs inside the seal from `Tattach` on, LAN included: ChaCha20-Poly1305 under keys from the pairing or the resume. Until the seal exists (core plan step 15), a build flag marks connections as unsealed, and that is for development only | Colin (recorded in core O30, 2026-11-22) |
+| A4 | Every connection runs inside the seal from `Tattach` on, LAN included: ChaCha20-Poly1305 under keys from the pairing or the resume. Built (core O42, H3); there is no unsealed mode (Colin, K5) | Colin (recorded in core O30, 2026-11-22) |
 | A5 | The desktop never sends a library's private signing key, `root.host_ref`, or a path outside a library's roots over any connection | Core; schema.md |
 | A6 | Random bytes for pairing come from the OS (`std.crypto.random`). The same `BadRandom` handling as core | Core |
 

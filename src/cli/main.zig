@@ -1,6 +1,6 @@
 //! `zlktr`: the desktop's command-line program. Every target, no window.
 //!
-//!     zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--code NNNNNN] [--trace]
+//!     zlktr serve --root DIR [--port N] [--listen-any] [--code NNNNNN] [--trace]
 //!                                                   serve DIR read-only as /lib/<uid>/audio
 //!         [--advertise INTERFACE_OR_LOCAL_IPV4] [--name NAME]
 //!         [--pair PEER:PORT [--pair-code NNNNNN]]
@@ -25,7 +25,8 @@
 //! --msize N asks for N bytes at Tversion (a deck asks 65536).
 //!
 //! A pairing key lives in memory only and a code is spent once accepted, so each
-//! invocation pairs anew. Connections are unsealed: development only, until the seal exists.
+//! invocation pairs anew. Every connection is sealed from Tattach on (zlktr-core's link); there
+//! is no unsealed mode.
 const std = @import("std");
 const Io = std.Io;
 const app = @import("app");
@@ -37,7 +38,7 @@ const FakeDeck = app.net.FakeDeck;
 
 const usage =
     \\usage:
-    \\  zlktr serve --root DIR [--port N] [--listen-any --i-know-it-is-unsealed] [--code NNNNNN] [--trace]
+    \\  zlktr serve --root DIR [--port N] [--listen-any] [--code NNNNNN] [--trace]
     \\      [--advertise INTERFACE_OR_LOCAL_IPV4] [--name NAME] [--pair PEER:PORT [--pair-code NNNNNN]]
     \\  zlktr fake-deck [--port N] [--trace]
     \\  zlktr probe <addr:port> [--code NNNNNN | --code-command CMD]
@@ -70,7 +71,6 @@ pub fn main(init: std.process.Init) !u8 {
     var port: u16 = 5640;
     var trace = false;
     var listen_any = false;
-    var unsealed_ok = false;
     var root: ?[]const u8 = null;
     var msize: ?u32 = null;
     var advertise: ?[]const u8 = null;
@@ -104,7 +104,8 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, a, "--listen-any")) {
             listen_any = true;
         } else if (std.mem.eql(u8, a, "--i-know-it-is-unsealed")) {
-            unsealed_ok = true;
+            // accepted so older scripts still start; the seal made it meaningless
+            try err.writeAll("zlktr: --i-know-it-is-unsealed is no longer needed: every connection is sealed\n");
         } else if (std.mem.eql(u8, a, "--trace")) {
             trace = true;
         } else if (std.mem.eql(u8, a, "--advertise") and i + 1 < args.len) {
@@ -132,19 +133,13 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         }
         if (advertise != null and !listen_any) {
-            try err.writeAll("zlktr: --advertise needs --listen-any and --i-know-it-is-unsealed\n");
+            try err.writeAll("zlktr: --advertise needs --listen-any\n");
             return 2;
         }
         const dir = root orelse {
             try err.writeAll("zlktr: serve wants --root DIR\n");
             return 2;
         };
-        if (listen_any and !unsealed_ok) {
-            // until the seal exists (core plan step 15), everything served crosses the
-            // network in the clear, pairing or not
-            try err.writeAll("zlktr: --listen-any would serve this folder UNSEALED to the whole network, readable by anyone on it. Add --i-know-it-is-unsealed to do it anyway (development only)\n");
-            return 2;
-        }
         var code_random: ?u64 = null;
         switch (code) {
             .prompt => {},
@@ -322,7 +317,7 @@ const Session = struct {
             error.NoCode => self.code.failed,
             else => e,
         };
-        try err.print("zlktr: connected to {s}, msize {d}, UNSEALED (development only)\n", .{ where, session.msize });
+        try err.print("zlktr: connected to {s}, msize {d}, sealed\n", .{ where, session.msize });
         try err.print("zlktr: paired and attached as {s}\n", .{&Remote.uname(me)});
         try err.flush();
     }

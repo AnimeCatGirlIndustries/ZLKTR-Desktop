@@ -2,7 +2,7 @@
 //! tree the emulated deck serves in the first run: `/device` as plain text and an empty
 //! `/lib/`, with a pairing code issued at start and printed. The deck's terms: msize
 //! 64 KiB, 32 fids. Each connection is a task of its own (`Server.zig`) over zlktr-core's
-//! server link; every answer is the tree's, at once. Unsealed: development only.
+//! server link; every answer is the tree's, at once. Sealed from `Tattach` on, as every link is.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
@@ -287,7 +287,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log_writer: *Io.W
 
     try log.print("fake-deck: listening on 127.0.0.1:{d}, uid {x:0>16}\n", .{ port, uid.value() });
     try log.print("fake-deck: pairing code {s} (one minute, three tries; a new one at a Tauth when none is live)\n", .{&host.shown.?.code});
-    try log.print("fake-deck: UNSEALED, development only\n", .{});
+    try log.print("fake-deck: sealed from Tattach on\n", .{});
     if (options.ready) |ready| {
         ready.port = port;
         ready.event.set(io);

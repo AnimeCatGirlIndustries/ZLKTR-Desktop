@@ -13,7 +13,7 @@
 //! served.
 //!
 //! A pairing code is issued at an unknown peer's `Tauth` and printed as
-//! `pairing code NNNNNN`. Unsealed: development only.
+//! `pairing code NNNNNN`. Sealed from `Tattach` on by zlktr-core's link.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
@@ -816,7 +816,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
 
     try out.print("listening {s}:{d}\nlibrary {s}\nroot {s}\n", .{ if (options.listen_any) "0.0.0.0" else "127.0.0.1", port, &library_text, real });
     try out.flush();
-    try log.print("zlktr serve: UNSEALED, development only; a pairing code is issued at a Tauth that finds none live\n", .{});
+    try log.print("zlktr serve: sealed from Tattach on; a pairing code is issued at a Tauth that finds none live\n", .{});
     if (options.ready) |ready| {
         ready.port = port;
         ready.event.set(io);

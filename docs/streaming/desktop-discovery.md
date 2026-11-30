@@ -23,7 +23,7 @@ address in place of the controller's real address:
 ```sh
 zig build
 zig-out/bin/zlktr serve --root /path/to/audio --port 5640 \
-  --listen-any --i-know-it-is-unsealed \
+  --listen-any \
   --advertise en0 --name Studio --pair 192.0.2.30:564
 ```
 
@@ -270,7 +270,7 @@ predates discovery. At a restart checkpoint, copy the tested executable to
 copy so subsequent worktree builds cannot alter the running executable.
 Restarting the process changes its UID and discards memory-only pairing keys.
 
-This remains an unsealed development server. Since 2026-11-26 each connection is a
+Connections are sealed from `Tattach` on (zlktr-core's H3). Since 2026-11-26 each connection is a
 task of its own (eight at once), a request is answered when its disk work finishes and in
 any order, and a file is read at the offset asked through its handle, never whole
 (zlktr-core's docs/ninep-plan.md, the remediation's R3). The readiness probes of
