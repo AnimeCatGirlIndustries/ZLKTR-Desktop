@@ -125,7 +125,7 @@ pub fn main(init: std.process.Init) !u8 {
             try err.writeAll("zlktr: unknown serve argument, missing option value, or --pair-code without --pair\n");
             return 2;
         }
-        if (!app.net.Advertisement.validName(display_name)) {
+        if (!core.discovery.nameOk(display_name)) {
             try err.writeAll("zlktr: --name wants 1 to 32 UTF-8 bytes with no control characters\n");
             return 2;
         }

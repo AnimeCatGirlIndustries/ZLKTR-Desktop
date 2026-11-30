@@ -19,7 +19,6 @@ const Io = std.Io;
 const core = @import("zlktr_core");
 const Server = @import("Server.zig");
 const Remote = @import("Remote.zig");
-const Advertisement = @import("Advertisement.zig");
 const Discovery = @import("Discovery.zig");
 const Log = @import("Log.zig");
 
@@ -755,7 +754,7 @@ const Served = struct {
 
 /// Serves until the process is stopped.
 pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, log_writer: *Io.Writer) !void {
-    if (!Advertisement.validName(options.name)) return error.BadName;
+    if (!core.discovery.nameOk(options.name)) return error.BadName;
     if (options.advertise != null and !options.listen_any) return error.AdvertisementNeedsNetwork;
     var shared_log: Log = .{ .io = io, .writer = log_writer };
     const log = &shared_log;
@@ -808,12 +807,12 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
     }
 
     if (options.advertise) |a| {
-        const advertisement = try Advertisement.init(uid, port, a.preferred_address orelse .{ 0, 0, 0, 0 }, options.name);
         const Result = union(enum) { discovery: anyerror!void, connections: anyerror!void };
         var results: [2]Result = undefined;
         var tasks: Io.Select(Result) = .init(io, &results);
         defer tasks.cancelDiscard();
-        try tasks.concurrent(.discovery, Discovery.run, .{ io, &advertisement, a, log });
+        const announced: Discovery.Announced = .{ .uid = uid, .kind = .desktop, .name = options.name, .host_prefix = "desktop", .port = port };
+        try tasks.concurrent(.discovery, Discovery.run, .{ io, announced, a, log });
         try tasks.concurrent(.connections, serveConnections, .{ &shared, &listener, options });
         switch (try tasks.await()) {
             .discovery => |result| try result,
