@@ -1,5 +1,14 @@
 # Desktop discovery and reciprocal pairing
 
+**Since 2026-11-30 the records are zlktr-core's.** `src/app/net/Discovery.zig` drives
+`core.discovery`, the machine the deck runs, and `Advertisement.zig` is gone: the
+announcements, answers and the browse for `_zlktr._tcp` are core's, and the desktop keeps
+its socket, interface checks, answer hold, retry and log. `zlktr serve --advertise` now
+also hears decks, and logs each as `heard deck "<name>" <uid> at <address>:<port>`, the
+address `--pair` wants. IPv4 only, as the deck announces today; both families are agreed in
+core's docs/spec/discovery.md and come when the deck's IPv6 does. What follows is the
+branch's record from before that change.
+
 Work on branch `ninep-resume`, based on `main` at `4f5f601`. The worktree is
 `<desktop>/.tmp/ninep-resume`. This continues the XZ browser branch's integration
 requirements without changing the running desktop server or the controller.

@@ -64,7 +64,9 @@ test "pair with the fake deck, attach, list the root and read device" {
 
     const device = try remote.readPath("device", testing.allocator);
     defer testing.allocator.free(device);
-    try testing.expect(std.mem.indexOf(u8, device, "kind controller\n") != null);
+    const said = (try core.model.device.Device.decode(device)).device;
+    try testing.expectEqual(@as(?core.model.enums.DeviceKind, .xdj_xz), said.kind);
+    try testing.expectEqualStrings("fake-deck", said.name);
 
     // a name the tree does not hold, and a write, are refused and the session goes on
     try testing.expectError(error.Refused, remote.openPath("nope"));
@@ -226,7 +228,11 @@ test "zlktr serve: a second connection is served while the first is open and idl
     // and the first, idle all this time, is still served
     const device = try idle.readPath("device", testing.allocator);
     defer testing.allocator.free(device);
-    try testing.expect(std.mem.indexOf(u8, device, "kind desktop\n") != null);
+    const said = (try core.model.device.Device.decode(device)).device;
+    try testing.expectEqual(@as(?core.model.enums.DeviceKind, .desktop), said.kind);
+    try testing.expectEqualStrings("zlktr serve", said.program);
+    // this connection is one of the eight: the record says what is left now
+    try testing.expect(said.connections_free < Serve.connections_most);
 
     busy.deinit();
     idle.deinit();
@@ -275,7 +281,7 @@ fn reciprocalController(io: Io, listener: *Io.net.Server, ready: *Serve.Ready, w
     var host: FakeDeck.Host = .{
         .io = io,
         .uid = controller_uid,
-        .device_text = "name synthetic controller\n",
+        .device_record = "synthetic controller",
     };
     host.pairs.pair(code_random, .from(@intCast(@max(now, 0))));
     {

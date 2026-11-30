@@ -405,7 +405,14 @@ fn probe(s: *Session, arena: std.mem.Allocator, out: *Io.Writer) !void {
     try out.writeAll("== /\n");
     try list(s, arena, "", out);
     try out.writeAll("== /device\n");
-    try cat(s, arena, "device", out);
+    const record = try s.remote.?.readPath("device", arena);
+    const d = (core.model.device.Device.decode(record) catch {
+        try out.writeAll("(not a Device record)\n");
+        return;
+    }).device;
+    try out.print("uid {x:0>16}\nkind {s}\nname {s}\nprogram {s}\ntree {d}\nschema {d}\nconnections free {d}\n", .{
+        d.uid.value(), if (d.kind) |k| @tagName(k) else "unknown", d.name, d.program, d.tree_version, d.schema_version, d.connections_free,
+    });
     try out.writeAll("== /lib\n");
     try list(s, arena, "lib", out);
 }

@@ -1,5 +1,5 @@
 //! `zlktr fake-deck`: a stand-in for a controller's 9P server, on the host. It serves the
-//! tree the emulated deck serves in the first run: `/device` as plain text and an empty
+//! tree the emulated deck serves in the first run: `/device` as core's `Device` record and an empty
 //! `/lib/`, with a pairing code issued at start and printed. The deck's terms: msize
 //! 64 KiB, 32 fids. Each connection is a task of its own (`Server.zig`) over zlktr-core's
 //! server link; every answer is the tree's, at once. Sealed from `Tattach` on, as every link is.
@@ -48,7 +48,8 @@ pub const Host = struct {
 
     io: Io,
     uid: Uid,
-    device_text: []const u8,
+    /// The `device` file: core's `Device` record, as a deck's.
+    device_record: []const u8,
     /// Where a code issued at a `Tauth` is announced.
     log: ?*Log = null,
     /// Every connection shares this host: pairing's state is held under its lock.
@@ -110,9 +111,9 @@ pub const Host = struct {
         var scratch: [512]u8 = undefined;
         const run: []const u8 = switch (node) {
             .device_open => text: {
-                if (offset >= self.device_text.len) return .{ .done = 0 };
+                if (offset >= self.device_record.len) return .{ .done = 0 };
                 const at: usize = @intCast(offset);
-                break :text self.device_text[at..][0..@min(into.len, self.device_text.len - at)];
+                break :text self.device_record[at..][0..@min(into.len, self.device_record.len - at)];
             },
             // a directory's entries are given whole or not at all
             .root_open => ninep.codec.wholeStats(directory(self, &scratch, &.{ .device, .lib }) orelse return .{ .refused = .out_of_memory }, offset, into.len),
@@ -194,7 +195,7 @@ fn statOf(self: *Host, node: Tree, text: []u8) ?p.Stat {
         .mode = if (dir) p.dm.dir | 0o555 else 0o444,
         .atime = 0,
         .mtime = 0,
-        .length = if (dir) 0 else self.device_text.len,
+        .length = if (dir) 0 else self.device_record.len,
         .name = text[0..name.len],
         .uid = "",
         .gid = "",
@@ -259,10 +260,10 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log_writer: *Io.W
     io.random(&code_bits);
     const code_random = options.code_random orelse std.mem.readInt(u64, &code_bits, .little);
 
-    var device_buffer: [256]u8 = undefined;
-    const device_text = try std.fmt.bufPrint(&device_buffer, "uid {x:0>16}\nkind controller\nname fake-deck\nprogram zlktr fake-deck\ntree 0\n", .{uid.value()});
+    var device_buffer: [128]u8 = undefined;
+    const device_record = try fakeDevice(uid).encode(&device_buffer);
 
-    var host: Host = .{ .io = io, .uid = uid, .device_text = device_text, .log = log };
+    var host: Host = .{ .io = io, .uid = uid, .device_record = device_record, .log = log };
     host.pairs.pair(code_random, host.now());
     const first_code = host.pairs.code().?;
 
@@ -297,4 +298,20 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log_writer: *Io.W
         };
     }
     try group.await(io);
+}
+
+/// What the stand-in says of itself: a deck's kind, as the emulated deck's tree gives it.
+pub fn fakeDevice(uid: Uid) core.model.device.Device {
+    return .{
+        .uid = uid,
+        .kind = .xdj_xz,
+        .name = "fake-deck",
+        .program = "zlktr fake-deck",
+        .tree_version = 0,
+        .schema_version = 0,
+        .batch_rows = 0,
+        .changes_rows = 0,
+        .write_ahead_ms = 0,
+        .connections_free = 1,
+    };
 }

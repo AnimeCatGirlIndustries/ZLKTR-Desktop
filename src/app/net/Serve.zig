@@ -40,6 +40,8 @@ const slots = 64;
 const path_max = 1024;
 /// Connections served at once; one more is closed as it is accepted.
 pub const connections_most = 8;
+/// The `device` record's room: its fixed fields, a name of 32 bytes and the program.
+const device_most = 128;
 
 pub const Options = struct {
     root: []const u8,
@@ -82,7 +84,8 @@ pub const Shared = struct {
     root: Io.Dir,
     uid: Uid,
     library_text: [16]u8,
-    device_text: []const u8,
+    /// The name the `device` record gives: the one discovery announces.
+    name: []const u8,
     out: *Io.Writer,
     log: *Log,
     code_random: ?u64,
@@ -91,6 +94,28 @@ pub const Shared = struct {
     pairs: ninep.pairs.Pairs(4) = .{},
     /// Connections being served.
     live: u32 = 0,
+
+    /// The tree's `device` file: core's `Device` record, made when asked so that it says
+    /// the connections this server would take now (docs/spec/tree.md, `device`). The tree
+    /// versions nothing yet and takes no rows, as the deck's says.
+    fn device(self: *Shared, buffer: []u8) []const u8 {
+        self.mutex.lockUncancelable(self.io);
+        const free: u8 = @intCast(connections_most -| self.live);
+        self.mutex.unlock(self.io);
+        const d: core.model.device.Device = .{
+            .uid = self.uid,
+            .kind = .desktop,
+            .name = self.name,
+            .program = "zlktr serve",
+            .tree_version = 0,
+            .schema_version = 0,
+            .batch_rows = 0,
+            .changes_rows = 0,
+            .write_ahead_ms = 0,
+            .connections_free = free,
+        };
+        return d.encode(buffer) catch unreachable; // `device_most` holds a name of 32 bytes and the program
+    }
 
     fn now(self: *Shared) MonoNs {
         const ns = Io.Clock.awake.now(self.io).nanoseconds;
@@ -282,7 +307,10 @@ pub const Host = struct {
             .mode = if (dir) p.dm.dir | 0o555 else 0o444,
             .atime = 0,
             .mtime = 0,
-            .length = if (dir) 0 else self.shared.device_text.len,
+            .length = if (dir) 0 else blk: {
+                var record: [device_most]u8 = undefined;
+                break :blk self.shared.device(&record).len;
+            },
             .name = text[0..name.len],
             .uid = "",
             .gid = "",
@@ -422,7 +450,8 @@ pub const Host = struct {
         var fixed: [512]u8 = undefined;
         const listing: []const u8 = switch (s.kind) {
             .device => {
-                const text = self.shared.device_text;
+                var record: [device_most]u8 = undefined;
+                const text = self.shared.device(&record);
                 if (offset >= text.len) return .{ .done = 0 };
                 const at: usize = @intCast(offset);
                 const n = @min(into.len, text.len - at);
@@ -773,16 +802,13 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, 
     var library_text: [16]u8 = undefined;
     _ = std.fmt.bufPrint(&library_text, "{x:0>16}", .{library.value()}) catch unreachable;
 
-    var device_buffer: [256]u8 = undefined;
-    const device_text = try std.fmt.bufPrint(&device_buffer, "uid {x:0>16}\nkind desktop\nname {s}\nprogram zlktr serve\ntree 0\n", .{ uid.value(), options.name });
-
     var shared: Shared = .{
         .io = io,
         .gpa = gpa,
         .root = root,
         .uid = uid,
         .library_text = library_text,
-        .device_text = device_text,
+        .name = options.name,
         .out = out,
         .log = log,
         .code_random = options.code_random,

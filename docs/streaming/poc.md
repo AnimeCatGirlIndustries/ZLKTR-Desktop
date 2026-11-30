@@ -46,6 +46,10 @@ tree 0
 == /lib
 ```
 
+Since 2026-11-30 `/device` is zlktr-core's `Device` record (docs/spec/tree.md), as the
+deck's own is, and `probe` decodes it: the fake deck says `kind xdj_xz`, and `serve` says
+`kind desktop` with the connections it would take now (`connections free`).
+
 A code is spent once accepted and the key lives in memory only, so each `zlktr` invocation
 needs a fresh code. That is the design (D4). A long-running desktop will hold the key and
 resume.
