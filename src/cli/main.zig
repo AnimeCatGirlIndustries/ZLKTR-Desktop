@@ -103,9 +103,6 @@ pub fn main(init: std.process.Init) !u8 {
             };
         } else if (std.mem.eql(u8, a, "--listen-any")) {
             listen_any = true;
-        } else if (std.mem.eql(u8, a, "--i-know-it-is-unsealed")) {
-            // accepted so older scripts still start; the seal made it meaningless
-            try err.writeAll("zlktr: --i-know-it-is-unsealed is no longer needed: every connection is sealed\n");
         } else if (std.mem.eql(u8, a, "--trace")) {
             trace = true;
         } else if (std.mem.eql(u8, a, "--advertise") and i + 1 < args.len) {

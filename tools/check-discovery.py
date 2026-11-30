@@ -105,7 +105,7 @@ def main():
             with (args.evidence / "server.stdout.log").open("xb") as out, (args.evidence / "server.stderr.log").open("xb") as err:
                 process = subprocess.Popen([
                     str(args.binary.resolve()), "serve", "--root", root, "--port", str(port),
-                    "--listen-any", "--i-know-it-is-unsealed", "--advertise", args.interface,
+                    "--listen-any", "--advertise", args.interface,
                     "--name", name,
                 ], stdout=out, stderr=err)
                 try:

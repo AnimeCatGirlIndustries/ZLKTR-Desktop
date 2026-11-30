@@ -68,7 +68,7 @@ zig build
 | Pairing | a code issued at a `Tauth` that finds none live, printed to stdout as `pairing code NNNNNN` |
 | Reads | a file is read whole into memory at `Topen`, so every `Tread` is answered from RAM, inside the deck's 500 ms |
 | Not served | names that begin with a dot; symbolic links; anything outside the folder. Writes, creates, removes and `Twstat` are refused `read_only` |
-| Listening | 127.0.0.1 by default. The emulator's QEMU runs natively, so the guest reaches it as 10.0.2.2. `--listen-any` listens on every interface; sealed, it needs no other flag (`--i-know-it-is-unsealed` is accepted and ignored, with a note) |
+| Listening | 127.0.0.1 by default. The emulator's QEMU runs natively, so the guest reaches it as 10.0.2.2. `--listen-any` listens on every interface. There is no unsealed flag |
 | A code known in advance | `--code NNNNNN` fixes every code serve issues to those six digits, so a test (the deck's peer volume) can be given it before it connects; core's opening needs the code when it starts. A code is still issued only at a `Tauth` that finds none live, and again after one lapses. Development only: a known code is no secret |
 | Connections | one at a time; a drop returns to accept |
 | Messages | up to 1 MiB offered; a deck's 64 KiB ask is what is agreed |
