@@ -49,12 +49,12 @@ pub const Host = struct {
     io: Io,
     uid: Uid,
     device_text: []const u8,
-    shown: ?cpace.Shown,
     /// Where a code issued at a `Tauth` is announced.
     log: ?*Log = null,
     /// Every connection shares this host: pairing's state is held under its lock.
     mutex: Io.Mutex = .init,
-    sessions: [4]?struct { client: Uid, key: cpace.Key } = @splat(null),
+    /// The code shown and the keys kept, under `mutex`: zlktr-core's table.
+    pairs: ninep.pairs.Pairs(4) = .{},
 
     fn now(self: *Host) MonoNs {
         const ns = Io.Clock.awake.now(self.io).nanoseconds;
@@ -148,36 +148,21 @@ pub const Host = struct {
         // As the emulated deck does for development: a Tauth that finds no live code gets a
         // new one, announced in the log, since an accepted code is spent.
         const now_ns = self.now();
-        const live = if (self.shown) |s| s.tries_left > 0 and now_ns.value() < s.expires.value() else false;
-        if (!live) {
+        self.pairs.settle(now_ns);
+        if (!self.pairs.showing()) {
             var bits: [8]u8 = undefined;
             self.io.random(&bits);
-            self.shown = cpace.Shown.issue(std.mem.readInt(u64, &bits, .little), now_ns);
-            if (self.log) |log| log.print("fake-deck: pairing code {s}\n", .{&self.shown.?.code}) catch {};
+            self.pairs.pair(std.mem.readInt(u64, &bits, .little), now_ns);
+            const code = self.pairs.code().?;
+            if (self.log) |log| log.print("fake-deck: pairing code {s}\n", .{&code}) catch {};
         }
-        var session: ?cpace.Key = null;
-        for (self.sessions) |s| if (s) |known| {
-            if (known.client == client) session = known.key;
-        };
-        return .{
-            .server = self.uid,
-            .shown = if (self.shown) |*s| s else null,
-            .session = session,
-            .now = now_ns,
-            .random = random,
-        };
+        return self.pairs.forServer(self.uid, client, now_ns, random);
     }
 
     pub fn keepSession(self: *Host, client: Uid, key: *const cpace.Key) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        for (&self.sessions) |*s| {
-            if (s.* == null or s.*.?.client == client) {
-                s.* = .{ .client = client, .key = key.* };
-                return;
-            }
-        }
-        self.sessions[0] = .{ .client = client, .key = key.* };
+        self.pairs.keep(client, key, self.now());
     }
 };
 
@@ -277,8 +262,9 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log_writer: *Io.W
     var device_buffer: [256]u8 = undefined;
     const device_text = try std.fmt.bufPrint(&device_buffer, "uid {x:0>16}\nkind controller\nname fake-deck\nprogram zlktr fake-deck\ntree 0\n", .{uid.value()});
 
-    var host: Host = .{ .io = io, .uid = uid, .device_text = device_text, .shown = null, .log = log };
-    host.shown = cpace.Shown.issue(code_random, host.now());
+    var host: Host = .{ .io = io, .uid = uid, .device_text = device_text, .log = log };
+    host.pairs.pair(code_random, host.now());
+    const first_code = host.pairs.code().?;
 
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(options.port) };
     var listener = try address.listen(io, .{ .reuse_address = true });
@@ -286,7 +272,7 @@ pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, log_writer: *Io.W
     const port = listener.socket.address.getPort();
 
     try log.print("fake-deck: listening on 127.0.0.1:{d}, uid {x:0>16}\n", .{ port, uid.value() });
-    try log.print("fake-deck: pairing code {s} (one minute, three tries; a new one at a Tauth when none is live)\n", .{&host.shown.?.code});
+    try log.print("fake-deck: pairing code {s} (one minute, three tries; a new one at a Tauth when none is live)\n", .{&first_code});
     try log.print("fake-deck: sealed from Tattach on\n", .{});
     if (options.ready) |ready| {
         ready.port = port;

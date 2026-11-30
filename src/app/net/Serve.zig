@@ -88,8 +88,8 @@ pub const Shared = struct {
     log: *Log,
     code_random: ?u64,
     mutex: Io.Mutex = .init,
-    shown: ?cpace.Shown = null,
-    sessions: [4]?struct { client: Uid, key: cpace.Key } = @splat(null),
+    /// The code shown and the keys kept, under `mutex`: zlktr-core's table.
+    pairs: ninep.pairs.Pairs(4) = .{},
     /// Connections being served.
     live: u32 = 0,
 
@@ -106,37 +106,22 @@ pub const Shared = struct {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         const t = self.now();
-        var session: ?cpace.Key = null;
-        for (self.sessions) |s| if (s) |known| {
-            if (known.client == client) session = known.key;
-        };
-        const live_code = if (self.shown) |s| s.tries_left > 0 and t.value() < s.expires.value() else false;
-        if (!live_code and session == null) {
+        self.pairs.settle(t);
+        if (!self.pairs.showing() and self.pairs.keyFor(client) == null) {
             var bits: [8]u8 = undefined;
             self.io.random(&bits);
-            self.shown = cpace.Shown.issue(self.code_random orelse std.mem.readInt(u64, &bits, .little), t);
-            self.out.print("pairing code {s}\n", .{&self.shown.?.code}) catch {};
+            self.pairs.pair(self.code_random orelse std.mem.readInt(u64, &bits, .little), t);
+            const code = self.pairs.code().?;
+            self.out.print("pairing code {s}\n", .{&code}) catch {};
             self.out.flush() catch {};
         }
-        return .{
-            .server = self.uid,
-            .shown = if (self.shown) |*s| s else null,
-            .session = session,
-            .now = t,
-            .random = random,
-        };
+        return self.pairs.forServer(self.uid, client, t, random);
     }
 
     pub fn keepSession(self: *Shared, client: Uid, key: *const cpace.Key) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        for (&self.sessions) |*s| {
-            if (s.* == null or s.*.?.client == client) {
-                s.* = .{ .client = client, .key = key.* };
-                return;
-            }
-        }
-        self.sessions[0] = .{ .client = client, .key = key.* };
+        self.pairs.keep(client, key, self.now());
     }
 };
 

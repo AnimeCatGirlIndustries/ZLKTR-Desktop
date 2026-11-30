@@ -276,8 +276,8 @@ fn reciprocalController(io: Io, listener: *Io.net.Server, ready: *Serve.Ready, w
         .io = io,
         .uid = controller_uid,
         .device_text = "name synthetic controller\n",
-        .shown = ninep.pairing.Shown.issue(code_random, .from(@intCast(@max(now, 0)))),
     };
+    host.pairs.pair(code_random, .from(@intCast(@max(now, 0))));
     {
         const conn = try testing.allocator.create(FakeDeck.Conn);
         defer testing.allocator.destroy(conn);
@@ -286,7 +286,7 @@ fn reciprocalController(io: Io, listener: *Io.net.Server, ready: *Serve.Ready, w
         conn.init(io, stream, &host, null);
         conn.run();
     }
-    const session = host.sessions[0] orelse return error.NoRetainedSession;
+    const session = host.pairs.kept[0] orelse return error.NoRetainedSession;
     try ready.event.wait(io);
     for (0..2) |round| {
         if (round == 0) {
