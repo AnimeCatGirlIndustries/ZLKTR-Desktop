@@ -252,6 +252,14 @@ fn unusedReceive(_: Io, _: Io.net.Socket, _: []u8, _: Io.Timeout) !Discovery.Dat
     return error.UnexpectedReceive;
 }
 
+/// A resume makes a fresh exchange (core O42, H1), so its random bytes are a scalar:
+/// all zeros mask to zero and the opening fails `bad_random`, as only a failed source would.
+fn freshRandom(io: Io) ninep.pairing.Random {
+    var random: ninep.pairing.Random = undefined;
+    io.random(&random);
+    return random;
+}
+
 fn waitForDiscoveryRetries(io: Io, target: u32) !void {
     for (0..500) |_| {
         if (discovery_opens.load(.acquire) >= target) return;
@@ -287,12 +295,12 @@ fn reciprocalController(io: Io, listener: *Io.net.Server, ready: *Serve.Ready, w
             wrong[0] ^= 1;
             var stranger = try Remote.init(io, testing.allocator, try connect(io, ready.port));
             defer stranger.deinit();
-            try testing.expectError(error.Ended, stranger.open(controller_uid, "", .{ .session = &wrong }, @splat(0), deck_msize, null));
+            try testing.expectError(error.Ended, stranger.open(controller_uid, "", .{ .session = &wrong }, freshRandom(io), deck_msize, null));
             try testing.expectEqual(ninep.link.Ended{ .opening = .{ .refused = .not_paired } }, stranger.ended.?);
         }
         var remote = try Remote.init(io, testing.allocator, try connect(io, ready.port));
         defer remote.deinit();
-        const resumed = try remote.open(controller_uid, "", .{ .session = &session.key }, @splat(0), deck_msize, null);
+        const resumed = try remote.open(controller_uid, "", .{ .session = &session.key }, freshRandom(io), deck_msize, null);
         // the server that answered is the one the key was made with
         try testing.expectEqual(session.client, resumed.server);
         // Keep the authenticated connection open across discovery retries, then
