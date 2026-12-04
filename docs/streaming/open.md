@@ -5,13 +5,7 @@ then gives the answer.
 
 ## For Colin
 
-| | Question | What is known | Recommended |
-|---|---|---|---|
-| G3 | **Pairing at every gig.** A controller keeps nothing across a restart or power cycle, so the DJ types a code every time the deck is switched on before the desktop can push or back up | by design: the unit has nowhere it stores a peer's secret. 9P Streaming's lock section already lists, as open, a library's signing key standing in for the code (the desktop that prepared a stick holds its private half) | Accept the code for the first build. Plan the signing-key proof next, so a DJ's own desktop reaches a deck holding their own stick with no code. **The venue's desktop, an unattended machine that locks controllers, puts the same pressure on D4; you have not settled whether pairing may be stored** (zlktr-desktop) |
-| G11 | **A desktop library is too large for the controller to browse** | the deck holds a remote `library.db` in 64 MiB, about 30,000 tracks; libraries are sized for 43,669 (container-plan.md) | The desktop serves a **deck view**: a snapshot of the playlists the DJ marks for decks, not the whole library. The snapshot is the desktop's to make, so this costs the deck nothing |
-| B1 | What a backup holds | Library/Disk's view: the stick's plays and sessions as rows, merged; a consistent `library.db`; `deck.conf`. The deck keeps no logs on a stick | Those three, plus a listing of audio on the stick the local library lacks, for the DJ to pull. Optionally also `/run/deck.exit` and `/run/deck.stats` for diagnostics, if the deck serves them |
-| T9 | Is the network meant for preparing whole drives? | 11.9 MiB/s at best; 1,000 tracks is about 20 to 30 min in a lull and **nothing during play on main**. A stick in the computer is many times faster | Prepare drives in the computer; the network carries top-ups and backups |
-| D5 | May the desktop load a track onto a deck with nobody at the deck? | the desktop's findings, unchanged | yes, for a paired device; refused on a locked or heard deck; a setting turns it off |
+Nothing waits on him from this set. His answers of 2026-12-03 are below.
 
 ## Issues found
 
@@ -25,6 +19,26 @@ then gives the answer.
 | G17 | The desktop's `std.Io` at Zig 0.17.1: its networking is unexercised here | the whole transport rests on it | step 1a proves it first, on loopback |
 | G18 | macOS Local Network privacy and the firewall | without `NSLocalNetworkUsageDescription` and `NSBonjourServices`, connections to the deck fail silently on recent macOS. Incoming connections prompt the firewall | X2. The command-line program needs the same check |
 | G19 | What `state` and `events` say for a desktop, which has no decks | `DeviceState` waits on xzii's deck kinds (O3) | the library, job and fault events first; the deck record later |
+
+## Decided by Colin (2026-12-03)
+
+His words, then what each means for this set.
+
+| | Was | Colin | So |
+|---|---|---|---|
+| G3 | Pairing at every gig: a controller keeps no key across a restart | "Yes, pairing is fine for now. I want to focus on just that as a dedicated session. Not now though." | A code each time a controller restarts, for now. Stored pairing, a library's key in place of a code, and the venue's desktop are a dedicated session's, later. Nothing here changes |
+| G11 | A desktop library too large for a controller to browse (a remote `library.db` held in 64 MiB, about 30,000 tracks) | "yes, I was also thinking a columnar data store a la polars. Then the playlists just have the references to the tracks. The library data like playlists, history, filters, etc could be in sqlite. Then stream of whatever the columnar store is for the track itself." | The desktop serves a **deck view**, the playlists marked for decks, not the whole library. And a direction for the library's form: **library data** (playlists, history, filters, sessions) in SQLite; **track data** in a columnar store, which playlists reference by track and which is streamed over 9P like any file. That is a design to write (C1, below). It meets the container question (core O10) |
+| B1 | What a backup holds | "yes, the optional ones I'm on the fence about. Call it something like snapshot then." | A **snapshot** holds the stick's plays and sessions as rows merged into the local library, a consistent copy of its `library.db`, its `deck.conf`, and a listing of audio the local library lacks. The optional parts (`/run/deck.exit`, `/run/deck.stats`) are not in it. The word "snapshot" is also core's for a library's portable copy (server.md, and S2 here), so the two are to be named apart, or made one (C3) |
+| T9 | Preparing whole drives over the network | "both. idea is the sync say a playlist and it would just copy over those tracks. Though yes, the drive in the computer is _many_ times faster, and syncing this way should obviously be supported in exactly the same way." | One sync, two paths: syncing a playlist copies its tracks, whether the drive is mounted on the computer or sits in a controller on the network. **Same operation, same rules, same result**; only the transport differs. The computer path is many times faster |
+| D5 | May the desktop load a track onto a deck with nobody at the deck | "Yes, agreed on the shape of it too. We should have a /dev like 9p tree that exposes the api." | Yes: for a paired device, refused on a locked or heard deck, and a setting turns it off. And the API is a **`/dev`-like 9P tree**: a controller's decks and controls as files, as Plan 9's `/dev` is. That reshapes the tree's `ctl` and `state` (C2) |
+
+## Open design, from those answers
+
+| | Question | Where it is decided |
+|---|---|---|
+| C1 | The columnar track store: the format (Arrow IPC, Parquet, or columns of our own), what a track's columns are (waveforms, beat grid, analysis, cue points?), one file a track or one a library, and how a deck reads a column at an offset with no decoder it cannot afford on the A9 | zlktr-core with the desktop and zlktr-xz; it replaces or reshapes O10's `assets.db` |
+| C2 | The `/dev`-like tree: which files a deck exposes (for example `dev/deck/<n>/load`, `dev/deck/<n>/position`, `dev/deck/<n>/events`) in place of one `ctl` and one `state`, and whether the desktop serves the same shape | zlktr-core's `tree.md`, with zlktr-xz |
+| C3 | One name for "snapshot": the backup of a stick, and the portable `library.db` a device serves | zlktr-core's `sync.md` and `tree.md` |
 
 ## Settled between sessions (2026-11-22)
 

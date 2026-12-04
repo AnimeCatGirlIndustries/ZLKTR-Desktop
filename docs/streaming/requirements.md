@@ -46,7 +46,7 @@ came from:
 | T6 | A transfer resumes by file. A file is whole or absent, so an interrupted push restarts at the first file not committed. Restarting needs no state on the deck beyond what `query match` and the library's rows say | sync.md |
 | T7 | A file is never pushed to a stick that will not take it: one with the wrong rate, an unsupported format, or too long (the deck's own refusals). The desktop checks before it sends, using the same core functions the deck uses | proposed |
 | T8 | A top-up of N tracks pushes, for each track, its audio file(s) and their `commit`, then its assets, then its rows (track, file, points, grid, list membership), in that order. Assets are written to `lib/<uid>/asset/<kind>/<key>`, and one `commit` carries every asset written since the last, up to Library Database's cap, so a track's assets land in one transaction (G5). Until the asset node exists, a pushed track plays with a waveform the deck fills in as it reads | Library/Disk (2026-11-22); waits on O10 |
-| T9 | Preparing a drive in bulk is done with the drive mounted on the computer, not over the network. The network path is for top-ups and for a drive that stays in the controller | proposed: the link is 11.9 MiB/s at best against USB 3 at hundreds |
+| T9 | Syncing a playlist to a drive copies its tracks, and it is **one operation with two paths**: the drive mounted on the computer, or the drive in a controller on the network. Same rules, same result, only the transport differs. The computer path is many times faster (USB 3 against the link's 11.9 MiB/s), and both are supported | Colin, 2026-12-03 |
 
 ## R: rows and sync
 
@@ -62,7 +62,7 @@ came from:
 
 | | Requirement | Source |
 |---|---|---|
-| B1 | A backup leaves the desktop holding everything on a stick in a controller that cannot be made again: its plays and sessions as rows, merged into the local library; a consistent copy of its `library.db`; its `deck.conf`. **Recommended, Colin to confirm** | Library/Disk |
+| B1 | A **snapshot** (Colin's word for a backup) leaves the desktop holding everything on a stick in a controller that cannot be made again: its plays and sessions as rows, merged into the local library; a consistent copy of its `library.db`; its `deck.conf`; and a listing of audio the local library lacks. `/run/deck.exit` and `/run/deck.stats` are not in it: he is on the fence | Colin, 2026-12-03 |
 | B2 | The `library.db` copy is read through `lib/<uid>/library.db` and is consistent: SQLite's change counter is read before and after the copy, and a copy that straddled a commit is started again (at most N tries). The deck does not lock the file for this | Deck (streaming-plan.md "A consistent copy") |
 | B3 | Backups are kept per library uid and per backup, with a retention setting. A backup copy is never opened for writing and never merged | proposed |
 | B4 | A backup may run while decks play. The deck serves its reads after the lanes' pages and the reads do not stall a stick. The desktop sets no deadline on a backup read shorter than 30 s | Deck |
@@ -86,7 +86,7 @@ came from:
 | | Requirement | Source |
 |---|---|---|
 | C1 | The desktop holds one outstanding read on `events` for each controller it is connected to. On `resync` it reads `state` again | api.md |
-| C2 | `ctl load` from the desktop is allowed only on a paired controller, is refused on a locked or heard deck by the deck's own rules, and can be turned off by a setting | api.md; **D5 open** |
+| C2 | A load from the desktop is allowed only on a paired controller, is refused on a locked or heard deck by the deck's own rules, and can be turned off by a setting. It is made through a `/dev`-like 9P tree that exposes the deck's API as files (open.md, C2), not a single `ctl` | Colin, 2026-12-03 (D5) |
 | C3 | `ctl eject` is offered after a push or a backup. It succeeds when the stick may be pulled | api.md |
 
 ## F: faults
