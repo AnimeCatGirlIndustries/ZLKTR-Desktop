@@ -1,0 +1,21 @@
+//! What the application asks of its platform: the few things `std.Io` cannot answer
+//! (docs/spec/shell.md, The contract). A shell makes one and hands it to the application.
+//! A member is added with its first caller.
+const std = @import("std");
+const Io = std.Io;
+const Discovery = @import("net/Discovery.zig");
+
+context: *anyopaque,
+/// Something was published or said. Called from any task; returns at once. The shell
+/// reads on its own thread.
+wake: *const fn (context: *anyopaque) void,
+/// The directory the application's own files are kept in.
+data: Io.Dir,
+network: Network,
+
+pub const Network = struct {
+    /// Discovery's sockets and interface facts for an interface named by a person.
+    advertisement: *const fn (io: Io, interface: []const u8) anyerror!Discovery.Options,
+    /// The options of a connection just accepted.
+    accepted: ?*const fn (stream: Io.net.Stream) void,
+};

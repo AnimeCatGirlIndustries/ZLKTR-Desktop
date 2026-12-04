@@ -1,4 +1,5 @@
-//! Serialize complete lines from the connection and discovery tasks.
+//! Whole lines from concurrent tasks, one at a time: the trace of 9P messages, and what
+//! the headless shell writes.
 const std = @import("std");
 const Io = std.Io;
 const Log = @This();

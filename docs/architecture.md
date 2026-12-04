@@ -1,15 +1,15 @@
 # Architecture
 
-**Proposed**, but for the network code, which is built ([spec/net.md](spec/net.md)). What
-is built today is one portable module (`src/app`, the network only) driven by a
-command-line program (`src/cli`) that [the plan](plan.md) replaces with the application
-described here.
+Built: the application's owner with its commands, published state and events
+([spec/app.md](spec/app.md)), the network ([spec/net.md](spec/net.md)), and the headless
+shell ([spec/shell.md](spec/shell.md)). **Proposed**: the macOS shell, the library and
+playback. What is built and what is next is [plan.md](plan.md)'s to say.
 
 ## What the application is for
 
 | Aim | State |
 |---|---|
-| A controller on the local network pairs with this computer, browses what it serves and plays from it | built, as a served folder |
+| A controller on the local network pairs with this computer, browses what it serves and plays from it | built, as a served folder, with no window yet |
 | The DJ's library lives on this computer: files found, read, kept in one database, browsed | proposed; the database is core's and not yet built there |
 | A drive is prepared here and opened by a controller with no further work | proposed |
 | Changes and plays made at a controller come back and merge | proposed |

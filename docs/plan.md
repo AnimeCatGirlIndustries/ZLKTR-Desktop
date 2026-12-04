@@ -8,8 +8,8 @@ in "Shows it works" has been seen; a passing test is not a run on the unit.
 | | Step | Makes | Removes | Shows it works | Waits on | State |
 |---|---|---|---|---|---|---|
 | 1 | The documents | this set | the earlier specs, the streaming set, the findings; `test/discovery-peer.zig` and `tools/check-discovery-peer.py`, which named a file deleted earlier | `zig build test` | | done |
-| 2 | The application, headless | `src/main.zig`; `App`, `Command`, `State`, `Host`, `Store` over today's `net`; `platforms/headless`; the uid kept; devices heard published; this computer's code issued on request; pairing with a device heard | `src/cli`; `platforms/unsupported`; `FakeDeck` as shipped code (the tests keep a controller of their own) | the tests, driving commands and reading sections; `tools/check-discovery.py` against the headless shell | | next |
-| 3 | The macOS shell | `platforms/macos`; `build/macos.zig`; `ZLKTR.app` with This Computer, Devices and the pairing sheets; `core.lock` | | `zlktr --smoke`; the bridge's type check; both architectures build; **on the unit: a controller on `zlktr-xz`'s main pairs with the application, connects back, browses and plays from it** | 2; a sitting at the unit | |
+| 2 | The application, headless | `src/main.zig`; `App`, `Command`, `State`, `Host`, `Store` over the network code; `platforms/headless`; the uid kept; devices heard published; this computer's code issued on request; pairing with a device heard or at an address; a device's tree listed and fetched | `src/cli`; `FakeDeck` as shipped code (the tests keep a controller of their own); every printed line of the network's, now a report | the tests, driving commands and reading sections and events ([spec/app.md](spec/app.md), [spec/shell.md](spec/shell.md)) | | done, but for a run as a process: `tools/check-discovery.py` against the headless shell, and a controller against it |
+| 3 | The macOS shell | `platforms/macos`; `build/macos.zig`; `ZLKTR.app` with This Computer, Devices and the pairing sheets; `core.lock` | | `zlktr --smoke`; the bridge's type check; both architectures build; **on the unit: a controller on `zlktr-xz`'s main pairs with the application, connects back, browses and plays from it** | 2; a sitting at the unit | next |
 | 4 | Roots and the scan | `src/app/library`: roots, the scan job, the files table in memory; roots served to a controller; folders dropped on the window | the single shared folder | a real folder of several thousand files scanned and cancelled; the table scrolls while a scan runs; a controller plays from a root | 3 | |
 | 5 | Signing | a Developer ID build, hardened, notarised | | a signed bundle announces and serves on a second computer | a team identity | |
 | 6 | The local library | this build's `zlktr_library` (threads and the write-ahead log on); a service thread a library; import; the tracks table over `page`; lists | the files table in memory | 43,669 tracks imported and browsed by every sort; a second scan changes nothing | core's L2, L6, L7, L11, L12, L13, L14; the columnar track store's design, where it changes the tables | |
@@ -27,13 +27,13 @@ onward are ordered by what they wait on, not by the desktop's choice.
 The one thing another project depends on is the wire: a controller pairs with this
 computer, finds it by its announcement, resumes into its server and reads
 `lib/<library>/audio`. Nothing in `zlktr-xz` or core runs or imports a desktop file. A
-person starts `zlktr serve` by hand for a sitting at the unit; from step 3 they open the
-application, and where there is no window they run the headless shell.
+person starts the headless shell by hand for a sitting at the unit (`ZLKTR_DATA=DIR zlktr`,
+then `share`, `announce` and `pair` as lines); from step 3 they open the application.
 
-Procedures outside this repository use the command-line program today, and `src/cli` is
-deleted only when each has its replacement and its owner has been told the new command:
+Procedures outside this repository used the command-line program. Each has its
+replacement in the headless shell, and its owner is told the new command:
 
-| Used for | By | After step 2 |
+| Used for | By | Now |
 |---|---|---|
 | Serving a folder, announced, paired with a controller | a sitting at the unit (`zlktr-xz` `docs/unit.md`) | the headless shell's `share`, `announce`, `pair`; the window from step 3 |
 | A pairing code known before connecting | core's 9P checks; `tools/check-discovery.py` | not carried: `show_code` issues one on request and an event gives its digits, which a script reads. In this repository's own tests the code's random bits are the test's |

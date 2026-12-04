@@ -1,18 +1,20 @@
 //! Discovery on one interface: zlktr-core's machine (`core.discovery`) for the records,
 //! the answers, the announcements and the browse, the same machine the deck runs; and
 //! here, what is the desktop's: the socket and its join, the interface and its address,
-//! the check of a datagram's interface, the delay before an answer, the retry after a
-//! failed attempt, and the log. A multicast failure must not discard the 9P listener,
+//! the check of a datagram's interface, the delay before an answer, and the retry after a
+//! failed attempt. What happens is reported (`Report.zig`), never printed. A multicast
+//! failure must not discard the 9P listener,
 //! identity, retained keys or an active stream. IPv4 only for now: the deck announces and
 //! listens over IPv4 alone today (zlktr-core docs/spec/discovery.md).
 const std = @import("std");
 const Io = std.Io;
-const Log = @import("Log.zig");
+const Report = @import("Report.zig");
 const core = @import("zlktr_core");
 const mdns = core.mdns;
 
 /// The deck's own shape (zlktr-xz config.net): eight devices kept, a question a minute.
-pub const Machine = core.discovery.Discovery(.{ .peers = 8, .browse_every_s = 60 });
+pub const peers = 8;
+pub const Machine = core.discovery.Discovery(.{ .peers = peers, .browse_every_s = 60 });
 pub const Announced = core.discovery.Announced;
 pub const Peer = core.discovery.Peer;
 
@@ -64,7 +66,7 @@ const poll_ns = std.time.ns_per_s;
 /// 20 to 120 ms when shared records are answered), and answers go at most one a second.
 const answer_hold_ns = 50 * std.time.ns_per_ms;
 const answer_gap_ns = std.time.ns_per_s;
-const Stage = enum { selecting, opening, announcing, checking_interface, receiving, replying };
+pub const Stage = enum { selecting, opening, announcing, checking_interface, receiving, replying };
 
 const Retry = struct {
     seconds: u8 = 1,
@@ -107,27 +109,26 @@ const Sockets = struct {
     }
 };
 
-/// Announces `announced` on the selected interface and logs the devices heard, until
-/// cancelled. Only a cancellation or a log that cannot be written ends it.
-pub fn run(io: Io, announced: Announced, options: Options, log: *Log) !void {
+/// Announces `announced` on the selected interface and reports the devices heard, until
+/// cancelled. Only a cancellation ends it; `announced.name` is one `nameOk` takes.
+pub fn run(io: Io, announced: Announced, options: Options, sink: Report.Sink) Io.Cancelable!void {
     // The machine holds its decode storage; it lives in this task's frame for its life.
-    var machine = try Machine.init(announced);
-    return supervise(io, &machine, options.preferred_address, Sockets{ .options = options }, log);
+    var machine = Machine.init(announced) catch unreachable;
+    return supervise(io, &machine, options.preferred_address, Sockets{ .options = options }, sink);
 }
 
-fn supervise(io: Io, machine: *Machine, initial_address: ?[4]u8, network: anytype, log: *Log) !void {
+fn supervise(io: Io, machine: *Machine, initial_address: ?[4]u8, network: anytype, sink: Report.Sink) Io.Cancelable!void {
     var retry: Retry = .{};
     var preferred = initial_address;
     while (true) {
         var stage: Stage = .selecting;
         var announced: ?i96 = null;
-        attempt(io, machine, &preferred, network, log, &stage, &announced) catch |err| {
-            // Writer failures can wrap a consumed I/O cancellation. Never
-            // swallow them and then wait indefinitely for a second cancellation.
-            if (err == error.Canceled or err == error.WriteFailed) return err;
+        attempt(io, machine, &preferred, network, sink, &stage, &announced) catch |err| {
+            // A cancellation is passed on, never swallowed: a second one would not come.
+            if (err == error.Canceled) return error.Canceled;
             const healthy_ns = if (announced) |at| network.now(io) - at else 0;
             const seconds = retry.failed(healthy_ns);
-            try log.print("zlktr serve: discovery unavailable ({s}: {s}); retry in {d}s; 9P remains available\n", .{ @tagName(stage), @errorName(err), seconds });
+            sink.tell(.{ .discovery = .{ .retrying = .{ .stage = stage, .why = err, .seconds = seconds } } });
             try network.sleep(io, @as(i96, seconds) * std.time.ns_per_s);
         };
     }
@@ -143,7 +144,7 @@ fn machineNs(t: i96) u64 {
     return @intCast(@max(t, 0));
 }
 
-fn attempt(io: Io, machine: *Machine, preferred: *?[4]u8, network: anytype, log: *Log, stage: *Stage, announced: *?i96) !void {
+fn attempt(io: Io, machine: *Machine, preferred: *?[4]u8, network: anytype, sink: Report.Sink, stage: *Stage, announced: *?i96) !void {
     const selected = (try network.current(io, preferred.*)) orelse return error.InterfaceUnavailable;
     preferred.* = selected.address;
     stage.* = .opening;
@@ -153,7 +154,7 @@ fn attempt(io: Io, machine: *Machine, preferred: *?[4]u8, network: anytype, log:
     // The devices heard belong to this link: let go when the attempt ends, after the goodbye.
     defer {
         machine.addressesAre(.{}, machineNs(network.now(io)));
-        if (machine.changed()) publish(machine, log);
+        if (machine.changed()) publish(machine, sink);
     }
     var out: [mdns.datagram_most]u8 = undefined;
     // Goodbye runs before close on failure or cancellation, and only after a
@@ -201,10 +202,10 @@ fn attempt(io: Io, machine: *Machine, preferred: *?[4]u8, network: anytype, log:
             if (!said) {
                 said = true;
                 announced.* = now;
-                try log.print("zlktr serve: discovery announced _zlktr._tcp on the selected interface\n", .{});
+                sink.tell(.{ .discovery = .{ .announced = selected } });
             }
         }
-        if (machine.changed()) publish(machine, log);
+        if (machine.changed()) publish(machine, sink);
         var deadline = next_check;
         if (machine.due()) |due| {
             var at: i96 = due.at_ns;
@@ -223,16 +224,11 @@ fn attempt(io: Io, machine: *Machine, preferred: *?[4]u8, network: anytype, log:
     }
 }
 
-/// The devices heard, as the log shows them, so a deck's address need not be looked up.
-fn publish(machine: *const Machine, log: *Log) void {
-    var count: usize = 0;
-    for (machine.table()) |slot| if (slot) |p| {
-        count += 1;
-        var where: [24]u8 = undefined;
-        const address = if (p.address4) |a| std.fmt.bufPrint(&where, "{d}.{d}.{d}.{d}:{d}", .{ a[0], a[1], a[2], a[3], p.port }) catch "?" else "(IPv6 only)";
-        log.print("zlktr serve: heard {s} \"{s}\" {x:0>16} at {s}\n", .{ @tagName(p.kind), p.nameText(), p.uid.value(), address }) catch {};
-    };
-    if (count == 0) log.print("zlktr serve: no devices heard\n", .{}) catch {};
+/// The devices heard now, told whole.
+fn publish(machine: *const Machine, sink: Report.Sink) void {
+    var table: Report.Devices = @splat(null);
+    for (machine.table(), 0..) |slot, i| table[i] = slot;
+    sink.tell(.{ .devices = table });
 }
 
 test "discovery retry grows to 30 seconds and only resets after sustained health" {
@@ -285,19 +281,19 @@ test "discovery retries open, send and receive failures, then withdraws before c
     };
     const io = std.testing.io;
     var machine = try Machine.init(test_announced);
-    var bytes: [1024]u8 = undefined;
-    var writer: Io.Writer = .fixed(&bytes);
-    var log: Log = .{ .io = io, .writer = &writer };
+    var said: Recorder = .{};
     var fake: Fake = .{};
-    try std.testing.expectError(error.Canceled, supervise(io, &machine, null, &fake, &log));
+    try std.testing.expectError(error.Canceled, supervise(io, &machine, null, &fake, said.sink()));
     try std.testing.expectEqual(@as(usize, 4), fake.opens);
     try std.testing.expectEqual(@as(usize, 3), fake.closes);
     try std.testing.expectEqual(@as(usize, 2), fake.goodbyes);
     try std.testing.expect(!fake.live);
-    for ([_][]const u8{ "opening: JoinFailed", "announcing: HostUnreachable", "receiving: NetworkDown", "retry in 4s" }) |line| {
-        try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), line) != null);
-    }
+    try std.testing.expect(said.retried(.opening, error.JoinFailed, 1));
+    try std.testing.expect(said.retried(.announcing, error.HostUnreachable, 2));
+    try std.testing.expect(said.retried(.receiving, error.NetworkDown, 4));
 }
+
+const Recorder = @import("testing.zig").Recorder;
 
 const test_interface: Interface = .{ .name = .fromSliceUnchecked("test0"), .index = 7, .address = .{ 192, 0, 2, 20 } };
 const test_announced: Announced = .{ .uid = .from(0x42), .kind = .desktop, .name = "Studio", .host_prefix = "desktop", .port = 5640 };
@@ -423,11 +419,9 @@ test "address changes cancel pending replies; idle link loss and rejoin rebuild 
     };
     const io = std.testing.io;
     var machine = try Machine.init(test_announced);
-    var bytes: [2048]u8 = undefined;
-    var writer: Io.Writer = .fixed(&bytes);
-    var log: Log = .{ .io = io, .writer = &writer };
+    var said: Recorder = .{};
     var fake: Fake = .{};
-    try std.testing.expectError(error.Canceled, supervise(io, &machine, test_interface.address, &fake, &log));
+    try std.testing.expectError(error.Canceled, supervise(io, &machine, test_interface.address, &fake, said.sink()));
     try std.testing.expectEqual(@as(usize, 3), fake.opens);
     try std.testing.expectEqual(fake.opens, fake.closes);
     // One announcement a socket: each attempt ends before the machine's second, a second
@@ -435,9 +429,9 @@ test "address changes cancel pending replies; idle link loss and rejoin rebuild 
     try std.testing.expectEqual([3]u8{ 1, 1, 1 }, fake.announcements);
     try std.testing.expect(!fake.live);
     try std.testing.expectEqual(@as(u32, 8), fake.selected[2].index);
-    for ([_][]const u8{ "checking_interface: InterfaceChanged", "checking_interface: InterfaceUnavailable", "selecting: InterfaceUnavailable" }) |line| {
-        try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), line) != null);
-    }
+    try std.testing.expect(said.retried(.checking_interface, error.InterfaceChanged, null));
+    try std.testing.expect(said.retried(.checking_interface, error.InterfaceUnavailable, null));
+    try std.testing.expect(said.retried(.selecting, error.InterfaceUnavailable, null));
 }
 
 test "the desktop's announcement holds its PTR, SRV, TXT and A as the deck reads them; its goodbye expires all four" {
@@ -463,7 +457,7 @@ test "the desktop's announcement holds its PTR, SRV, TXT and A as the deck reads
     try t.expectError(error.BadName, Machine.init(.{ .uid = .from(1), .kind = .desktop, .name = "bad\nname", .host_prefix = "desktop", .port = 5640 }));
 }
 
-test "a deck's question is answered after the hold, and a deck's announcement is heard and logged" {
+test "a deck's question is answered after the hold, and a deck's announcement is heard and reported" {
     const Fake = struct {
         ns: i96 = 0,
         receives: usize = 0,
@@ -526,12 +520,14 @@ test "a deck's question is answered after the hold, and a deck's announcement is
     var deck = try Machine.init(.{ .uid = .from(0x77), .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = 564 });
     deck.addressesAre(.{ .v4 = .{ 192, 0, 2, 30 } }, 0);
     var machine = try Machine.init(test_announced);
-    var bytes: [2048]u8 = undefined;
-    var writer: Io.Writer = .fixed(&bytes);
-    var log: Log = .{ .io = io, .writer = &writer };
+    var said: Recorder = .{};
     var fake: Fake = .{ .deck = &deck };
-    try t.expectError(error.Canceled, supervise(io, &machine, null, &fake, &log));
+    try t.expectError(error.Canceled, supervise(io, &machine, null, &fake, said.sink()));
     try t.expectEqual(@as(usize, 1), fake.answers);
     try t.expect(fake.answered_at - fake.heard_at >= answer_hold_ns);
-    try t.expect(std.mem.indexOf(u8, writer.buffered(), "heard deck \"XZ\" 0000000000000077 at 192.0.2.30:564") != null);
+    const heard = said.device(.from(0x77)).?;
+    try t.expectEqual(core.discovery.Kind.deck, heard.kind);
+    try t.expectEqualStrings("XZ", heard.nameText());
+    try t.expectEqual([4]u8{ 192, 0, 2, 30 }, heard.address4.?);
+    try t.expectEqual(@as(u16, 564), heard.port);
 }

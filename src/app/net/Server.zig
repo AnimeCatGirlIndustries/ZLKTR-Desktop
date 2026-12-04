@@ -1,5 +1,5 @@
 //! One accepted connection of a 9P server: zlktr-core's server link over a TCP stream, the
-//! same for `serve` and the fake deck. The connection's task receives; a host that answers
+//! same for this computer's server and the tests' controller. The connection's task receives; a host that answers
 //! a request later does its work in tasks of its own and calls `complete`; whoever makes a
 //! reply ready sends it. One lock a connection holds the link: nothing a connection waits
 //! for (its socket, a host's disk) is waited for by another connection.

@@ -1,0 +1,362 @@
+//! The application driven as a shell drives it: commands posted, published state read,
+//! events taken. Over loopback, with core's machines for the other device.
+const std = @import("std");
+const core = @import("zlktr_core");
+const App = @import("App.zig");
+const Command = @import("Command.zig").Command;
+const State = @import("State.zig");
+const Host = @import("Host.zig");
+const Store = @import("Store.zig");
+const Discovery = @import("net/Discovery.zig");
+const Remote = @import("net/Remote.zig");
+const T = @import("net/testing.zig");
+
+const testing = std.testing;
+const Io = std.Io;
+const ninep = core.ninep;
+
+/// A shell for a test: it counts wakes, and reads what a shell reads.
+const Shell = struct {
+    io: Io,
+    data: std.testing.TmpDir,
+    network: Host.Network,
+    wakes: std.atomic.Value(u32) = .init(0),
+    app: *App = undefined,
+    owner: Io.Future(Io.Cancelable!void) = undefined,
+    /// Every event taken so far, a line each.
+    said: std.ArrayList(u8) = .empty,
+    last_event: u32 = 0,
+
+    /// A data directory of its own, asking for any free port.
+    fn make(io: Io, network: Host.Network) !Shell {
+        var shell: Shell = .{ .io = io, .data = testing.tmpDir(.{}), .network = network };
+        try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = "port = 0\n" });
+        return shell;
+    }
+
+    fn close(self: *Shell) void {
+        self.said.deinit(testing.allocator);
+        self.data.cleanup();
+    }
+
+    fn woke(context: *anyopaque) void {
+        const self: *Shell = @ptrCast(@alignCast(context));
+        _ = self.wakes.fetchAdd(1, .monotonic);
+    }
+
+    /// The application started over this shell's data.
+    fn start(self: *Shell) !void {
+        self.app = try testing.allocator.create(App);
+        self.app.init(self.io, testing.allocator, .{ .context = self, .wake = woke, .data = self.data.dir, .network = self.network }, .{ .loopback = true });
+        self.owner = try self.io.concurrent(App.run, .{self.app});
+    }
+
+    fn stop(self: *Shell) void {
+        self.owner.cancel(self.io) catch {};
+        testing.allocator.destroy(self.app);
+    }
+
+    fn post(self: *Shell, line: []const u8) !void {
+        try testing.expect(self.app.post(try Command.parse(line)));
+    }
+
+    /// A section, read until a read does not meet a write.
+    fn read(self: *Shell, comptime section: []const u8) @FieldType(@FieldType(State, section), "value") {
+        var value: @FieldType(@FieldType(State, section), "value") = undefined;
+        while (@field(self.app.state, section).read(&value) == null) std.atomic.spinLoopHint();
+        return value;
+    }
+
+    fn devices(self: *Shell, into: *[State.devices_most]State.Device) []State.Device {
+        while (true) if (self.app.state.devices.read(into)) |got| return into[0..got.len];
+    }
+
+    fn drain(self: *Shell) !void {
+        var event: State.Event = undefined;
+        while (self.app.state.events.pop(&event)) {
+            // every event arrives, in order: none was lost to a full ring
+            try testing.expectEqual(self.last_event + 1, event.number);
+            self.last_event = event.number;
+            try self.said.appendSlice(testing.allocator, event.slice());
+            try self.said.append(testing.allocator, '\n');
+        }
+    }
+
+    fn has(self: *Shell, text: []const u8) !bool {
+        try self.drain();
+        return std.mem.indexOf(u8, self.said.items, text) != null;
+    }
+
+    /// Waits, up to five seconds, for an event that holds `text`.
+    fn hear(self: *Shell, text: []const u8) !void {
+        for (0..500) |_| {
+            if (try self.has(text)) return;
+            try self.io.sleep(.fromMilliseconds(10), .awake);
+        }
+        std.debug.print("never said \"{s}\"; said:\n{s}", .{ text, self.said.items });
+        return error.NeverSaid;
+    }
+
+    /// The text after `before` on the first line that holds it, up to the line's end or
+    /// the next space.
+    fn word(self: *Shell, before: []const u8) []const u8 {
+        const at = std.mem.indexOf(u8, self.said.items, before).? + before.len;
+        const end = std.mem.indexOfAnyPos(u8, self.said.items, at, " \n:") orelse self.said.items.len;
+        return self.said.items[at..end];
+    }
+};
+
+fn noDiscovery(_: Io, _: []const u8) anyerror!Discovery.Options {
+    return error.NoDiscoveryInThisTest;
+}
+
+const quiet: Host.Network = .{ .advertisement = noDiscovery, .accepted = null };
+
+fn connect(io: Io, port: u16) !Io.net.Stream {
+    return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
+}
+
+fn freshRandom(io: Io) ninep.pairing.Random {
+    var random: ninep.pairing.Random = undefined;
+    io.random(&random);
+    return random;
+}
+
+/// A folder of the test's, and its path as a command takes it.
+const Music = struct {
+    tmp: std.testing.TmpDir,
+    path_buffer: [1024]u8 = undefined,
+    path: []const u8 = "",
+
+    fn make() Music {
+        return .{ .tmp = testing.tmpDir(.{}) };
+    }
+
+    fn real(self: *Music, io: Io) ![]const u8 {
+        self.path = self.path_buffer[0..try self.tmp.dir.realPath(io, &self.path_buffer)];
+        return self.path;
+    }
+};
+
+test "commands change what is published, and what is kept outlasts the application" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    const folder = try music.real(io);
+
+    try shell.start();
+    try shell.hear("listening on 127.0.0.1:");
+    const first = shell.read("this");
+    try testing.expect(first.uid != 0 and first.port != 0);
+    try testing.expectEqualStrings(Store.default_name, first.name.slice());
+    try testing.expectEqual(@as(usize, 0), shell.read("share").folder.len);
+    try testing.expect(shell.wakes.load(.monotonic) != 0);
+
+    try shell.post("name Studio Mac");
+    var line_buffer: [1100]u8 = undefined;
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "share {s}", .{folder}));
+    try shell.hear("sharing ");
+    try testing.expectEqualStrings("Studio Mac", shell.read("this").name.slice());
+    const shared = shell.read("share");
+    try testing.expectEqualStrings(folder, shared.folder.slice());
+    try testing.expect(!std.mem.eql(u8, &shared.library, "0000000000000000"));
+
+    // a folder that is not there is refused in words, and the share stands
+    try shell.post("share /no/such/folder/anywhere");
+    try shell.hear("cannot share /no/such/folder/anywhere");
+    try testing.expectEqualStrings(folder, shell.read("share").folder.slice());
+    shell.stop();
+
+    // a second run over the same data is the same device, with the same name and share
+    shell.said.clearRetainingCapacity();
+    shell.last_event = 0;
+    try shell.start();
+    defer shell.stop();
+    try shell.hear("sharing ");
+    const second = shell.read("this");
+    try testing.expectEqual(first.uid, second.uid);
+    try testing.expectEqualStrings("Studio Mac", second.name.slice());
+    try testing.expectEqualStrings(folder, shell.read("share").folder.slice());
+    try testing.expectEqualSlices(u8, &shared.library, &shell.read("share").library);
+
+    try shell.post("share");
+    try shell.hear("sharing nothing");
+    try testing.expectEqual(@as(usize, 0), shell.read("share").folder.len);
+}
+
+test "a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    const track = try testing.allocator.alloc(u8, 200_000);
+    defer testing.allocator.free(track);
+    for (track, 0..) |*b, i| b.* = @truncate(i *% 131);
+    try music.tmp.dir.writeFile(io, .{ .sub_path = "track.wav", .data = track });
+
+    try shell.start();
+    defer shell.stop();
+    var line_buffer: [1100]u8 = undefined;
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "share {s}", .{try music.real(io)}));
+    try shell.hear("sharing ");
+    const port = shell.read("this").port;
+    try testing.expect(shell.read("pairing").code == null);
+
+    // a device that asks with no code shown gets none
+    {
+        var stranger = try Remote.init(io, testing.allocator, try connect(io, port));
+        defer stranger.deinit();
+        try testing.expectError(error.Ended, stranger.open(.from(0x99), "", .{ .code = "000000" }, freshRandom(io), T.controller_msize, null));
+        try testing.expectEqual(ninep.link.Ended{ .opening = .no_code_shown }, stranger.ended.?);
+    }
+    try testing.expect(shell.read("pairing").code == null);
+
+    try shell.post("show_code");
+    try shell.hear("shown: a minute");
+    const pairing = shell.read("pairing");
+    const code = pairing.code.?;
+    try testing.expect(pairing.seconds_left > 50 and pairing.tries_left == 3);
+    // the event gives the same digits, for a script to read
+    try testing.expectEqualStrings(&code, shell.word("code "));
+
+    var remote = try Remote.init(io, testing.allocator, try connect(io, port));
+    defer remote.deinit();
+    _ = try remote.open(.from(0xA7), "", .{ .code = &code }, freshRandom(io), T.controller_msize, null);
+    var path_buffer: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/track.wav", .{&shell.read("share").library});
+    const got = try remote.readPath(path, testing.allocator);
+    defer testing.allocator.free(got);
+    try testing.expectEqualSlices(u8, track, got);
+
+    try shell.hear("attached, sealed: 00000000000000a7 by the code shown");
+    try shell.hear("code spent: 00000000000000a7 paired by it");
+    try testing.expect(shell.read("pairing").code == null);
+    try testing.expectEqual(@as(u8, 1), shell.read("share").connections);
+
+    // a code withdrawn is said, and is gone
+    try shell.post("show_code");
+    try shell.hear("shown: a minute");
+    try shell.post("hide_code");
+    try shell.hear("code withdrawn");
+    try testing.expect(shell.read("pairing").code == null);
+}
+
+const controller_uid: core.ids.Uid = .from(0x1234);
+var discovery_opens: std.atomic.Value(u32) = .init(0);
+
+fn currentTestInterface(_: Io, name: Io.net.Interface.Name, _: ?[4]u8) !?Discovery.Interface {
+    // A replacement address between failed attempts must not replace the device's
+    // identity or the already-authenticated 9P connection.
+    const suffix: u8 = 20 + @as(u8, @intCast(discovery_opens.load(.acquire) & 1));
+    return .{ .name = name, .index = 7, .address = .{ 192, 0, 2, suffix } };
+}
+
+fn failingDiscovery(_: Io, _: Discovery.Interface) !Io.net.Socket {
+    _ = discovery_opens.fetchAdd(1, .release);
+    return error.TestDiscoveryUnavailable;
+}
+
+fn unusedReceive(_: Io, _: Io.net.Socket, _: []u8, _: Io.Timeout) !Discovery.Datagram {
+    return error.UnexpectedReceive;
+}
+
+fn failingAdvertisement(_: Io, interface: []const u8) anyerror!Discovery.Options {
+    return .{ .interface = try .fromSlice(interface), .current = currentTestInterface, .open = failingDiscovery, .receive = unusedReceive };
+}
+
+/// A controller's server: the pairing the application makes with it, then the
+/// connections the application opens to list and fetch.
+fn controller(io: Io, listener: *Io.net.Server, host: *T.Host, connections: usize) !void {
+    for (0..connections) |_| try T.serveOne(io, listener, host);
+}
+
+test "the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched" {
+    const io = testing.io;
+    var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null });
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    const track = try testing.allocator.alloc(u8, 150_000);
+    defer testing.allocator.free(track);
+    for (track, 0..) |*b, i| b.* = @truncate(i *% 131);
+    try music.tmp.dir.writeFile(io, .{ .sub_path = "selected.wav", .data = track });
+
+    // the controller: a server of its own, showing a code a person asked it for
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var listener = try address.listen(io, .{});
+    defer listener.deinit(io);
+    var record_buffer: [128]u8 = undefined;
+    const record = try T.device(controller_uid).encode(&record_buffer);
+    var host: T.Host = .{ .io = io, .uid = controller_uid, .device_record = record };
+    const code_random: u64 = 0x0123_4567_89AB_CDEF;
+    host.pairs.pair(code_random, .from(@intCast(@max(Io.Clock.awake.now(io).nanoseconds, 0))));
+    var serving = try io.concurrent(controller, .{ io, &listener, &host, 3 });
+    defer _ = serving.cancel(io) catch {};
+
+    discovery_opens.store(0, .release);
+    try shell.start();
+    defer shell.stop();
+    var line_buffer: [1100]u8 = undefined;
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "share {s}", .{try music.real(io)}));
+    try shell.post("announce test0");
+    try shell.hear("discovery unavailable (opening: TestDiscoveryUnavailable); again in 1 s");
+
+    // pairing outward, by the controller's address and the digits it shows
+    const code = ninep.pairing.codeFrom(code_random);
+    const controller_port = listener.socket.address.getPort();
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "pair 127.0.0.1:{d} {s}", .{ controller_port, &code }));
+    try shell.hear("paired with 0000000000001234");
+    const session = host.pairs.kept[0] orelse return error.NoRetainedSession;
+    var table: [State.devices_most]State.Device = undefined;
+    const known = shell.devices(&table);
+    try testing.expectEqual(@as(usize, 1), known.len);
+    try testing.expectEqual(controller_uid.value(), known[0].uid);
+    try testing.expect(known[0].paired and !known[0].heard);
+    try testing.expectEqual(controller_port, known[0].port);
+    // no code of this computer's was shown for any of it
+    try testing.expect(!try shell.has("shown: a minute"));
+
+    // the controller connects back: a key the application does not hold is refused
+    const port = shell.read("this").port;
+    {
+        var wrong = session.key;
+        wrong[0] ^= 1;
+        var stranger = try Remote.init(io, testing.allocator, try connect(io, port));
+        defer stranger.deinit();
+        try testing.expectError(error.Ended, stranger.open(controller_uid, "", .{ .session = &wrong }, freshRandom(io), T.controller_msize, null));
+        try testing.expectEqual(ninep.link.Ended{ .opening = .{ .refused = .not_paired } }, stranger.ended.?);
+    }
+    // and its own key resumes, twice, with file access held across discovery's retries
+    var path_buffer: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/selected.wav", .{&shell.read("share").library});
+    for (0..2) |round| {
+        var remote = try Remote.init(io, testing.allocator, try connect(io, port));
+        defer remote.deinit();
+        const resumed = try remote.open(controller_uid, "", .{ .session = &session.key }, freshRandom(io), T.controller_msize, null);
+        try testing.expectEqual(shell.read("this").uid, resumed.server.value());
+        if (round == 0) try shell.hear("again in 2 s");
+        const actual = try remote.readPath(path, testing.allocator);
+        defer testing.allocator.free(actual);
+        try testing.expectEqualSlices(u8, track, actual);
+    }
+    try shell.hear("attached, sealed: 0000000000001234 by its key");
+    try testing.expect(discovery_opens.load(.acquire) >= 2);
+    try testing.expect(!try shell.has("announced on"));
+
+    // the application's own client: the controller's root listed, its record fetched
+    try shell.post("list 0000000000001234");
+    try shell.hear("listed 0000000000001234 /: 2 entries");
+    try testing.expect(try shell.has("  device\t"));
+    try testing.expect(try shell.has("  lib/\t"));
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "fetch 127.0.0.1:{d} device", .{controller_port}));
+    var expected: [96]u8 = undefined;
+    try shell.hear(try std.fmt.bufPrint(&expected, "fetched 0000000000001234 /device: {d} bytes, hash {x:0>16}", .{ record.len, std.hash.XxHash64.hash(0, record) }));
+    try serving.await(io);
+
+    // a device no key is held for is refused in words
+    try shell.post("list 00000000000000ff");
+    try shell.hear("list refused: that device is not known");
+}

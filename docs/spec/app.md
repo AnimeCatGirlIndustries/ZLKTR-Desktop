@@ -1,120 +1,140 @@
 # The application
 
-**Proposed.** `src/app` today holds the network only ([net.md](net.md)); its state is
-inside one call, `Serve.serve`, started by the command-line program. This is the module
-as [plan](../plan.md) step 2 makes it.
-
-## Purpose
-
 Everything the desktop does that is not drawing and not a platform's interface, as one
 module with one way in and one way out: a shell posts **commands** and reads **published
-state**. A test drives it exactly as a shell does.
+state** and **events**. A test drives it exactly as a shell does.
+
+Source: `src/main.zig`, `src/app/`.
 
 ## Parts
 
-```
-src/main.zig        the entry for every target: makes std.Io, the allocator and the Host,
-                    starts the owner, runs the shell, stops the owner when the shell returns
-src/app/
-  root.zig          the map
-  App.zig           the owner: its mailbox, its state, what it starts and stops
-  Command.zig       what a shell may ask
-  State.zig         the sections a shell may read
-  Host.zig          what the application asks of its platform
-  Store.zig         the application's own small file: identity and what is shared
-  net/              the network (net.md)
-  library/          roots, the scan, the jobs (library.md)
-```
+| File | Is |
+|---|---|
+| `src/main.zig` | the entry for every target: `std.Io` and the allocator from the process, the shell the build chose, the owner started, the shell run on this thread, the owner stopped |
+| `src/app/root.zig` | the map: what a shell may name |
+| `App.zig` | the owner: its mailbox, its state, what it starts and stops |
+| `Command.zig` | what a shell may ask, and each command's one line of text |
+| `State.zig` | the sections and events a shell may read |
+| `Host.zig` | what the application asks of its platform ([shell.md](shell.md)) |
+| `Store.zig` | the application's own small file |
+| `net/` | the network ([net.md](net.md)) |
 
 ## The owner
 
-`App.run` is one task. It takes one message at a time from its mailbox (a `std.Io.Queue`),
-changes the application's state, publishes the sections that changed, and calls
-`Host.wake`. Nothing else writes that state.
+`App.run` is one task. It takes one message at a time from its mailbox (a `std.Io.Queue`
+of 256), changes the application's state, publishes the sections that differ from what was
+last published, says what happened as events, and calls `Host.wake` once if anything
+moved. Nothing else writes that state.
 
 | Message | From |
 |---|---|
 | a `Command` | a shell, by `App.post` |
-| an event: a connection opened or closed, a device heard or gone, pairing's outcome, an interface changed, a job's progress or end | the tasks the owner started |
+| a report: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard | the network's tasks ([net.md](net.md), `Report.zig`) |
+| a pairing that stood; a line to say; a second passed | tasks the owner started |
 
 | Rule | |
 |---|---|
-| `App.post` copies the command and returns | a path or a name in it is the application's from then on |
-| A full mailbox refuses the command, and the shell is told | a command is never dropped unseen |
-| The owner never waits on a socket, a disk or SQLite | it starts a task, or hands an op to a library's service, and takes the result as a message |
-| What the owner starts it stops | closing the application cancels every task and waits for each |
+| `App.post` copies the command and returns at once | a command holds its text inside itself. False when the mailbox is full: the shell says the command was not taken |
+| The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one | it opens the shared folder and writes its own store itself, and waits on nothing else |
+| A task's message waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
+| What the owner starts it stops | when its task is cancelled the mailbox is closed, every task cancelled and waited for, the listener and the folder closed |
 
 ## Commands
 
-The set grows with the plan; each is added with the code that carries it out, never
-before. Step 2's:
+Each has one form as a line, which the headless shell reads; a window makes the value.
 
-| Command | Carries | Does |
-|---|---|---|
-| `name` | text of 1 to 32 bytes | the name this computer announces and its `device` record gives |
-| `share` | a folder's path, or none | the folder served at `lib/<library>/audio`; none stops serving it |
-| `announce` | an interface's name, or none | the interface discovery runs on; none stops announcing |
-| `pair` | a device heard, by its uid, or an address and port; the six digits it shows | pairs with that device as its client and keeps the key, under its uid, for its connection back |
-| `show_code` | | issues this computer's own code, for a device that asks to attach: a minute, three tries |
-| `hide_code` | | withdraws it |
-| `forget` | a device's uid | lets its key go |
-| `list` | a device; a path in its tree | opens a session to it (by the key held) and publishes that directory's entries |
-| `fetch` | a device; a file's path | reads the file whole and publishes its length and core's content hash of it |
-| `trace` | on or off | each 9P message's type and size is added to the events |
+| Line | Does |
+|---|---|
+| `name TEXT` | the name this computer announces and its `device` record gives: 1 to 32 bytes, no control characters. Discovery is started again under it |
+| `share FOLDER`, or `share` | the folder served at `lib/<library>/audio`; alone, nothing is shared. Every connection is closed first, so the folder changes under none. A folder that cannot be opened is said, and the share stands |
+| `port N` | the TCP port served on; 0 for any free one. Serving and discovery are started again on it |
+| `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name or one of its addresses; alone, discovery stops |
+| `pair DEVICE DIGITS` | pairs with a device as its client, by the six digits it shows, and keeps the key for its connection back. One pairing at a time |
+| `show_code` | issues this computer's own code, for a device that asks to attach: a minute, three tries |
+| `hide_code` | withdraws it |
+| `list DEVICE [PATH]` | a directory of a paired device's tree: an event an entry, then how many |
+| `fetch DEVICE PATH` | a file of a paired device's tree read whole, front to back: an event gives its length and core's content hash (XxHash64, seed 0) |
+| `trace on`, `trace off` | each 9P message's type and size, a line each on the process's log, for connections accepted from then on |
+
+`DEVICE` is a uid of 16 hex digits, or `ADDRESS:PORT`. `pair` takes either: a uid is
+reached where discovery heard it. `list` and `fetch` take a device a key is held for, by
+its uid or by the address it was paired at.
 
 `list` and `fetch` are the application's client side, which browsing a controller's drive
-is built on later; at step 2 they prove a server, this computer's own or a controller's,
-before another device meets it.
-
-Later steps add, each in its own spec: roots and the scan ([library.md](library.md)), a
-view's sort and window, edits, drives, syncing a list, a snapshot, loading onto a
-controller's deck ([net.md](net.md)), the player ([audio.md](audio.md)).
+is built on later; here they prove a server, this computer's own or a controller's, before
+another device meets it.
 
 ## Published state
 
-Each section is a value with a generation. Sections of fixed size are core's
-`rt.Published` and `rt.PublishedList`: one writer, a reader that copies in one attempt and
-tries again on its next turn if it met a write.
+Sections are core's `rt.Published` and `rt.PublishedList`: the owner is the one writer; a
+shell copies a section out in one attempt and reads again on its next turn if it met a
+write. Every section is published once at the start.
 
 | Section | Holds |
 |---|---|
-| `self` | uid, name, the port listened on, the interface and address announced, and discovery's standing: announced, or retrying with the stage and the error |
-| `share` | the folder, its library's name in the tree, connections being served |
-| `devices` | each device heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held, whether it is connected, the last refusal as core's word |
-| `pairing` | this computer's code while one is shown, with its seconds and tries left; an outward pairing's standing: idle, connecting, waiting, done, or failed with why |
-| `listing` | the directory last listed, or the file last fetched, and of which device |
-| `events` | the last things that happened, numbered in order: the address and port listened on; a connection accepted; a device paired or resumed, by its uid; a connection sealed; a session's end and why, as core's link says it: as a client, the opening's failure or the session's end (closed, malformed, an unknown tag, late, a short buffer); as a server, that the connection was dropped; a code issued, spent or lapsed. No address of another device is in an event |
-| `said` | the last command refused and why, as a word a shell shows |
+| `this` | uid, name, the port listened on (0 while not listening), the interface asked for, the address announced, and discovery's standing: off, announced, retrying |
+| `share` | the folder's real path (empty for none), its library's name in the tree, connections being served |
+| `devices` | up to 16 devices heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held. A device neither heard nor paired is let go |
+| `pairing` | this computer's code while one is shown, with its seconds and tries left; whether a pairing with another device is under way |
 
-A refusal is always one of core's `Refusal` words or a word of the application's own
-listed in `State.zig`; a shell shows it in plain language and shows an unknown word as it
-is.
+## Events
+
+What happened, in the application's own words, numbered from 1: a shell shows the text as
+it is and decides nothing from it. Core's `rt.Ring` of 256, 512 bytes each; the owner
+pushes and the one shell pops. An event that finds the ring full is lost, and its number
+is then missing.
+
+| Said | When |
+|---|---|
+| `listening on ADDRESS:PORT`; `cannot listen on port N: WHY` | at the start and at `port` |
+| `sharing FOLDER as lib/LIBRARY/audio`; `sharing nothing`; `cannot share FOLDER: WHY` | at the start and at `share` |
+| `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
+| `attached, sealed: UID by the code shown` or `by its key` | a client attached; every attached connection is sealed |
+| `code DIGITS shown: a minute, 3 tries`; `code spent: UID paired by it`; `code lapsed`; `code ended: its tries were spent`; `code withdrawn` | this computer's code |
+| `paired with UID`; `pairing failed: WHY` | a pairing with another device |
+| `announced on INTERFACE at ADDRESS`; `discovery unavailable (STAGE: WHY); again in N s; serving is untouched` | discovery |
+| `heard KIND "NAME" UID at ADDRESS:PORT`; `UID is no longer heard` | the devices heard |
+| `listed UID /PATH: N entries`, after a line an entry; `fetched UID /PATH: N bytes, hash H`; `list failed: WHY`; `fetch failed: WHY` | the client side |
+| `... refused: WHY` | a command that could not be carried out |
+
+A session's end is said only as far as core's link gives it: as a client, in the failure's
+own words (the device showed no code, did not confirm it, closed, sent what is no 9P,
+stopped answering); as a server, that the connection closed.
 
 ## What is kept between runs
 
-`Store.zig` reads and writes one text file in the directory `Host` gives, a `key = value`
-line each: this computer's uid, its name, the folder shared, the interface announced.
+`Store.zig` reads and writes `desktop.conf` in the directory `Host.data` gives: a
+`key = value` line each, written whole beside itself and then put in place.
 
 | Kept | Not kept |
 |---|---|
-| The uid, drawn once | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
-| The name, the share, the interface | a code |
+| `uid`, drawn at the first run | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
+| `name`, `port` (5640 until set), `share`, `interface` | a code |
 
-When the local library exists its roots are rows of its `root` table, and the store keeps
-only what is this installation's and not the library's.
+A file that is not there, or a line that is not understood, leaves its default: the
+application starts either way.
 
 ## Tests
 
-`zig build test` drives the module in one process: an `App` over a `Host` whose `wake`
-counts, commands posted, sections read. A controller is stood in for by core's server and
-client machines over loopback (the tests' own `Controller`, which replaces
-`src/app/net/FakeDeck.zig` and is imported by tests alone).
+`zig build test`, on the host, loopback only.
+
+| Test | Shows |
+|---|---|
+| `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `share`; a refusal in words; the same uid, name and share at a second run |
+| a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
+| the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`; a wrong key refused; serving through discovery's retries |
+| `Command.zig`: each command's line; a line that is no command says why | the text form |
+| `Store.zig`: what is saved is what is loaded; a line that is not understood changes nothing | the store |
+
+The controller in these is the tests' own (`src/app/net/testing.zig`): core's server
+machine over loopback, imported by tests alone.
 
 ## Open
 
 | |
 |---|
-| The module as described; today's is `net` alone |
-| The mailbox's size, and whether a job's progress shares it or has a published section of its own |
-| The form of a long list's window: fixed with core's browse op and its capped copy ([library.md](library.md)) |
-| Why a served connection was dropped: core's server link gives no reason today, so an event can say only that it was |
+| No command lets a key go: core's pairs table has no way to drop one |
+| Why a served connection ended: core's server link gives no reason, so an event can say only that it closed |
+| The devices section holds IPv4 addresses only, as discovery does |
+| A long list's window (the tracks) is not here: fixed with core's browse op and its capped copy ([library.md](library.md)) |
+| Roots and the scan, drives, syncing a list, a snapshot, loading onto a controller's deck, the player: each a later step ([plan](../plan.md)) |

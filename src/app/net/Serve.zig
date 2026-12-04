@@ -1,8 +1,9 @@
-//! `zlktr serve`: the desktop serving a folder of audio to controllers over 9P, read-only.
+//! This computer serving a folder of audio to controllers over 9P, read-only
+//! (docs/spec/net.md).
 //!
-//!     /device                         text: uid, kind, name, program, tree version
-//!     /lib/                           one library
-//!     /lib/<uid>/audio/<path>         the folder's files and folders, read-only
+//!     /device                         core's Device record: uid, kind, name, program
+//!     /lib/                           one library, while a folder is shared
+//!     /lib/<library>/audio/<path>     the folder's files and folders, read-only
 //!
 //! Every connection is a task of its own (`Server.zig`) over zlktr-core's server link, with
 //! its own fids and nodes. Nothing that touches the disk is done while a request is being
@@ -12,14 +13,13 @@
 //! memory. A folder's entries are held while it is open. Dot names and links are not
 //! served.
 //!
-//! A pairing code is issued at an unknown peer's `Tauth` and printed as
-//! `pairing code NNNNNN`. Sealed from `Tattach` on by zlktr-core's link.
+//! A code is shown only when asked for (`Shared.showCode`), never by a `Tauth`. Sealed from
+//! `Tattach` on by zlktr-core's link. What happens is reported (`Report.zig`).
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
 const Server = @import("Server.zig");
-const Remote = @import("Remote.zig");
-const Discovery = @import("Discovery.zig");
+const Report = @import("Report.zig");
 const Log = @import("Log.zig");
 
 const ninep = core.ninep;
@@ -43,76 +43,65 @@ pub const connections_most = 8;
 /// The `device` record's room: its fixed fields, a name of 32 bytes and the program.
 const device_most = 128;
 
-pub const Options = struct {
-    root: []const u8,
-    /// 0 for any free port: `ready` says which.
-    port: u16 = 5640,
-    /// Listen on every interface, not only loopback.
-    listen_any: bool = false,
-    trace: bool = false,
-    /// Stop after this many connections, each served to its end; null serves until
-    /// stopped. For tests.
-    connections: ?u32 = null,
-    /// The random bits every code is made from; null draws them. For tests.
-    code_random: ?u64 = null,
-    name: []const u8 = "zlktr desktop",
-    /// Pair as this server's identity, retaining the key for the peer's connection back.
-    pair: ?PairOptions = null,
-    /// Discovery owns and retries its sockets without restarting this server.
-    advertise: ?Discovery.Options = null,
-    /// Called for each connection accepted: the platform's socket options (keep-alive, so
-    /// a peer that vanished is let go).
-    accepted: ?*const fn (Io.net.Stream) void = null,
-    /// Set once the server listens, with the port it has.
-    ready: ?*Ready = null,
-};
-
-pub const Ready = struct {
-    event: Io.Event = .unset,
-    port: u16 = 0,
-};
-
-pub const PairOptions = struct {
-    address: Io.net.IpAddress,
-    code: []const u8,
-};
-
 /// What every connection shares: the folder, this device, and pairing's state under a lock.
+/// Placed once by whoever serves, and not moved while `run` is running.
 pub const Shared = struct {
     io: Io,
     gpa: std.mem.Allocator,
-    root: Io.Dir,
     uid: Uid,
-    library_text: [16]u8,
-    /// The name the `device` record gives: the one discovery announces.
-    name: []const u8,
-    out: *Io.Writer,
-    log: *Log,
-    code_random: ?u64,
+    sink: Report.Sink,
+    /// The folder served, and its library's name in the tree; none while nothing is
+    /// shared. Changed by `share` only, while `run` is not running.
+    root: ?Io.Dir = null,
+    library_text: [16]u8 = @splat('0'),
+    /// Each accepted connection's socket options: the platform's.
+    accepted: ?*const fn (Io.net.Stream) void = null,
+    /// Where each message's type is said for a connection accepted while `tracing`.
+    trace: ?*Log = null,
+    tracing: std.atomic.Value(bool) = .init(false),
     mutex: Io.Mutex = .init,
+    /// The name the `device` record gives, under `mutex`: the one discovery announces.
+    name_bytes: [core.discovery.name_most]u8 = undefined,
+    name_len: u8 = 0,
     /// The code shown and the keys kept, under `mutex`: zlktr-core's table.
     pairs: ninep.pairs.Pairs(4) = .{},
     /// Connections being served.
     live: u32 = 0,
+
+    /// The folder to serve from the next `run` on, or none. `real` is its real path: the
+    /// library's name is made from it, so a deck pointed at a folder keeps the same path
+    /// across restarts.
+    pub fn share(self: *Shared, root: ?Io.Dir, real: []const u8) void {
+        self.root = root;
+        const library: Uid = .from(std.hash.XxHash64.hash(0, real));
+        _ = std.fmt.bufPrint(&self.library_text, "{x:0>16}", .{library.value()}) catch unreachable;
+    }
+
+    /// `name` is one `core.discovery.nameOk` takes.
+    pub fn setName(self: *Shared, name: []const u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        @memcpy(self.name_bytes[0..name.len], name);
+        self.name_len = @intCast(name.len);
+    }
 
     /// The tree's `device` file: core's `Device` record, made when asked so that it says
     /// the connections this server would take now (docs/spec/tree.md, `device`). The tree
     /// versions nothing yet and takes no rows, as the deck's says.
     fn device(self: *Shared, buffer: []u8) []const u8 {
         self.mutex.lockUncancelable(self.io);
-        const free: u8 = @intCast(connections_most -| self.live);
-        self.mutex.unlock(self.io);
+        defer self.mutex.unlock(self.io);
         const d: core.model.device.Device = .{
             .uid = self.uid,
             .kind = .desktop,
-            .name = self.name,
-            .program = "zlktr serve",
+            .name = self.name_bytes[0..self.name_len],
+            .program = "zlktr",
             .tree_version = 0,
             .schema_version = 0,
             .batch_rows = 0,
             .changes_rows = 0,
             .write_ahead_ms = 0,
-            .connections_free = free,
+            .connections_free = @intCast(connections_most -| self.live),
         };
         return d.encode(buffer) catch unreachable; // `device_most` holds a name of 32 bytes and the program
     }
@@ -122,8 +111,8 @@ pub const Shared = struct {
         return .from(@intCast(@max(ns, 0)));
     }
 
-    /// What pairing needs for one client: a code issued, and printed, when none is live
-    /// and no key is held for the client.
+    /// What pairing needs for one client: the code shown, if a person asked for one, and
+    /// the key kept for the client.
     fn pairing(self: *Shared, client: Uid) server.Pairing {
         var random: [48]u8 = undefined;
         self.io.random(&random);
@@ -131,14 +120,6 @@ pub const Shared = struct {
         defer self.mutex.unlock(self.io);
         const t = self.now();
         self.pairs.settle(t);
-        if (!self.pairs.showing() and self.pairs.keyFor(client) == null) {
-            var bits: [8]u8 = undefined;
-            self.io.random(&bits);
-            self.pairs.pair(self.code_random orelse std.mem.readInt(u64, &bits, .little), t);
-            const code = self.pairs.code().?;
-            self.out.print("pairing code {s}\n", .{&code}) catch {};
-            self.out.flush() catch {};
-        }
         return self.pairs.forServer(self.uid, client, t, random);
     }
 
@@ -147,8 +128,48 @@ pub const Shared = struct {
     /// False when an acceptance does not stand, the code having changed since the offer.
     fn judged(self: *Shared, j: server.Judged) bool {
         self.mutex.lockUncancelable(self.io);
+        const stands = self.pairs.judged(j);
+        self.mutex.unlock(self.io);
+        self.sink.tell(.pairing);
+        return stands;
+    }
+
+    /// A person asked for a code: a new one from `random`, replacing any shown.
+    pub fn showCode(self: *Shared, random: u64) void {
+        self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        return self.pairs.judged(j);
+        self.pairs.pair(random, self.now());
+    }
+
+    /// A person withdrew the code shown, if one is.
+    pub fn cancelCode(self: *Shared) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.pairs.cancel(self.now());
+    }
+
+    /// What a screen draws of pairing now, with the code's minute and tries settled, and
+    /// the clock its `until` is on.
+    pub fn pairingView(self: *Shared) struct { view: ninep.pairs.View, now: MonoNs } {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const t = self.now();
+        self.pairs.settle(t);
+        return .{ .view = self.pairs.view, .now = t };
+    }
+
+    /// Connections being served now.
+    pub fn connections(self: *Shared) u32 {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.live;
+    }
+
+    /// A copy of the key kept for a device, if one is.
+    pub fn keyFor(self: *Shared, peer: Uid) ?cpace.Key {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.pairs.keyFor(peer);
     }
 
     /// A key this server was given when it paired outward, as a client: kept for the peer
@@ -333,7 +354,7 @@ pub const Host = struct {
     fn fixedListing(self: *Host, kind: Kind, buffer: []u8) []const u8 {
         const children: []const Kind = switch (kind) {
             .root => &.{ .device, .lib },
-            .lib => &.{.library},
+            .lib => if (self.shared.root != null) &.{.library} else &.{},
             .library => &.{.audio},
             .device, .audio => &.{},
         };
@@ -373,7 +394,7 @@ pub const Host = struct {
             } else if (std.mem.eql(u8, name, "lib")) {
                 at.kind = .lib;
             } else return false,
-            .lib => if (std.mem.eql(u8, name, &self.shared.library_text)) {
+            .lib => if (self.shared.root != null and std.mem.eql(u8, name, &self.shared.library_text)) {
                 at.kind = .library;
             } else return false,
             .library => if (std.mem.eql(u8, name, "audio")) {
@@ -394,10 +415,12 @@ pub const Host = struct {
 
     // ---- the host's functions, called with the connection's lock held
 
-    pub fn attach(self: *Host, aname: []const u8, _: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
-        if (aname.len == 0) return .{ .done = .{ .node = tree_root, .qid = fixedQid(.root) } };
-        if (!std.mem.eql(u8, aname, &self.shared.library_text)) return .{ .refused = .no_such_library };
-        return .{ .done = .{ .node = library_root, .qid = fixedQid(.library) } };
+    pub fn attach(self: *Host, aname: []const u8, peer: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
+        const library = aname.len != 0;
+        if (library and (self.shared.root == null or !std.mem.eql(u8, aname, &self.shared.library_text))) return .{ .refused = .no_such_library };
+        self.shared.sink.tell(.{ .attached = .{ .client = peer.client, .proved = peer.proved } });
+        if (library) return .{ .done = .{ .node = library_root, .qid = fixedQid(.library) } };
+        return .{ .done = .{ .node = tree_root, .qid = fixedQid(.root) } };
     }
 
     pub fn walk(self: *Host, root: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, token: server.Token) server.Answer(server.Walked(Node)) {
@@ -476,9 +499,9 @@ pub const Host = struct {
                 return if (self.start(index, token, node, .{ .read = .{ .offset = offset, .into = into } })) .pending else .{ .refused = .busy };
             },
         };
-        const run = ninep.codec.wholeStats(listing, offset, into.len);
-        @memcpy(into[0..run.len], run);
-        return .{ .done = @intCast(run.len) };
+        const entries = ninep.codec.wholeStats(listing, offset, into.len);
+        @memcpy(into[0..entries.len], entries);
+        return .{ .done = @intCast(entries.len) };
     }
 
     pub fn write(_: *Host, _: Node, _: u64, _: []const u8, _: server.Token) server.Answer(u32) {
@@ -631,7 +654,7 @@ pub const Host = struct {
 
     /// A file or a folder under the root, never through a link; null for anything else.
     fn statNoFollow(self: *Host, rel: []const u8) ?Io.File.Stat {
-        const st = self.shared.root.statFile(self.shared.io, rel, .{ .follow_symlinks = false }) catch return null;
+        const st = self.shared.root.?.statFile(self.shared.io, rel, .{ .follow_symlinks = false }) catch return null;
         if (st.kind != .file and st.kind != .directory) return null;
         return st;
     }
@@ -640,7 +663,7 @@ pub const Host = struct {
     fn facts(self: *Host, s: *const Slot) ?Io.File.Stat {
         const io = self.shared.io;
         if (s.file) |f| return f.stat(io) catch null;
-        if (s.path_len == 0) return self.shared.root.stat(io) catch null;
+        if (s.path_len == 0) return self.shared.root.?.stat(io) catch null;
         return self.statNoFollow(s.rel());
     }
 
@@ -676,7 +699,7 @@ pub const Host = struct {
             return;
         };
         if (before.kind != .file) return;
-        const file = self.shared.root.openFile(io, s.rel(), .{}) catch return;
+        const file = self.shared.root.?.openFile(io, s.rel(), .{}) catch return;
         const after = file.stat(io) catch {
             file.close(io);
             return;
@@ -693,7 +716,7 @@ pub const Host = struct {
     fn list(self: *Host, s: *const Slot) ![]u8 {
         const io = self.shared.io;
         const gpa = self.shared.gpa;
-        var dir = try self.shared.root.openDir(io, if (s.path_len == 0) "." else s.rel(), .{ .iterate = true, .follow_symlinks = false });
+        var dir = try self.shared.root.?.openDir(io, if (s.path_len == 0) "." else s.rel(), .{ .iterate = true, .follow_symlinks = false });
         defer dir.close(io);
         var bytes: std.ArrayList(u8) = .empty;
         errdefer bytes.deinit(gpa);
@@ -748,17 +771,6 @@ fn statFrom(st: Io.File.Stat, name: []const u8, qid_path: u64) p.Stat {
     };
 }
 
-/// Pair with a controller under the running server's uid: the controller shows the code.
-/// Both then hold one key, so the controller resumes into this server with no code.
-pub fn pairPeer(shared: *Shared, options: PairOptions) !void {
-    var remote = try Remote.init(shared.io, shared.gpa, try options.address.connect(shared.io, .{ .mode = .stream }));
-    defer remote.deinit();
-    var random: [32]u8 = undefined;
-    shared.io.random(&random);
-    const session = try remote.open(shared.uid, "", .{ .code = options.code }, random, Remote.msize, null);
-    shared.keepSession(session.server, &session.key);
-}
-
 /// One connection being served: its link, its tree, and the memory of both.
 const Served = struct {
     shared: *Shared,
@@ -766,12 +778,12 @@ const Served = struct {
     host: Host,
     scratch: []u8,
 
-    fn create(shared: *Shared, stream: Io.net.Stream, trace: bool) !*Served {
+    fn create(shared: *Shared, stream: Io.net.Stream) !*Served {
         const self = try shared.gpa.create(Served);
         errdefer shared.gpa.destroy(self);
         self.scratch = try shared.gpa.alloc(u8, Host.scratch_bytes);
         self.shared = shared;
-        self.conn.init(shared.io, stream, &self.host, if (trace) shared.log else null);
+        self.conn.init(shared.io, stream, &self.host, if (shared.tracing.load(.monotonic)) shared.trace else null);
         self.host.init(shared, &self.conn, self.scratch);
         return self;
     }
@@ -779,7 +791,7 @@ const Served = struct {
     /// The connection's task, to its end.
     fn run(self: *Served) void {
         const shared = self.shared;
-        shared.log.print("zlktr serve: connection\n", .{}) catch {};
+        shared.sink.tell(.{ .connection = .accepted });
         self.conn.run();
         self.host.deinit();
         self.conn.stream.close(shared.io);
@@ -788,96 +800,34 @@ const Served = struct {
         shared.mutex.lockUncancelable(shared.io);
         shared.live -= 1;
         shared.mutex.unlock(shared.io);
-        shared.log.print("zlktr serve: connection closed\n", .{}) catch {};
+        shared.sink.tell(.{ .connection = .closed });
     }
 };
 
-/// Serves until the process is stopped.
-pub fn serve(io: Io, gpa: std.mem.Allocator, options: Options, out: *Io.Writer, log_writer: *Io.Writer) !void {
-    if (!core.discovery.nameOk(options.name)) return error.BadName;
-    if (options.advertise != null and !options.listen_any) return error.AdvertisementNeedsNetwork;
-    var shared_log: Log = .{ .io = io, .writer = log_writer };
-    const log = &shared_log;
-
-    var root = Io.Dir.cwd().openDir(io, options.root, .{ .iterate = true }) catch return error.NoRoot;
-    defer root.close(io);
-    var real_buffer: [4096]u8 = undefined;
-    const real_len = root.realPath(io, &real_buffer) catch return error.NoRoot;
-    const real = real_buffer[0..real_len];
-
-    var uid_bits: [8]u8 = undefined;
-    io.random(&uid_bits);
-    const uid: Uid = .from(std.mem.readInt(u64, &uid_bits, .little));
-    // stable for a folder, so a deck pointed at it keeps the same path across restarts
-    const library: Uid = .from(std.hash.XxHash64.hash(0, real));
-    var library_text: [16]u8 = undefined;
-    _ = std.fmt.bufPrint(&library_text, "{x:0>16}", .{library.value()}) catch unreachable;
-
-    var shared: Shared = .{
-        .io = io,
-        .gpa = gpa,
-        .root = root,
-        .uid = uid,
-        .library_text = library_text,
-        .name = options.name,
-        .out = out,
-        .log = log,
-        .code_random = options.code_random,
-    };
-
-    const address: Io.net.IpAddress = if (options.listen_any) .{ .ip4 = .unspecified(options.port) } else .{ .ip4 = .loopback(options.port) };
-    var listener = try address.listen(io, .{ .reuse_address = true });
-    defer listener.deinit(io);
-    const port = listener.socket.address.getPort();
-
-    if (options.pair) |peer| {
-        try pairPeer(&shared, peer);
-        try log.print("zlktr serve: controller paired; its return connection can resume without another code\n", .{});
-    }
-
-    try out.print("listening {s}:{d}\nlibrary {s}\nroot {s}\n", .{ if (options.listen_any) "0.0.0.0" else "127.0.0.1", port, &library_text, real });
-    try out.flush();
-    try log.print("zlktr serve: sealed from Tattach on; a pairing code is issued at a Tauth that finds none live\n", .{});
-    if (options.ready) |ready| {
-        ready.port = port;
-        ready.event.set(io);
-    }
-
-    if (options.advertise) |a| {
-        const Result = union(enum) { discovery: anyerror!void, connections: anyerror!void };
-        var results: [2]Result = undefined;
-        var tasks: Io.Select(Result) = .init(io, &results);
-        defer tasks.cancelDiscard();
-        const announced: Discovery.Announced = .{ .uid = uid, .kind = .desktop, .name = options.name, .host_prefix = "desktop", .port = port };
-        try tasks.concurrent(.discovery, Discovery.run, .{ io, announced, a, log });
-        try tasks.concurrent(.connections, serveConnections, .{ &shared, &listener, options });
-        switch (try tasks.await()) {
-            .discovery => |result| try result,
-            .connections => |result| try result,
-        }
-    } else try serveConnections(&shared, &listener, options);
-}
-
-/// Accepts connections and gives each a task of its own, until the listener ends or the
-/// connections asked for have each been served to their end.
-fn serveConnections(shared: *Shared, listener: *Io.net.Server, options: Options) anyerror!void {
+/// Accepts connections on `listener` and gives each a task of its own, until cancelled;
+/// every connection is then closed and waited for.
+pub fn run(shared: *Shared, listener: *Io.net.Server) Io.Cancelable!void {
     const io = shared.io;
     var group: Io.Group = .init;
     defer group.cancel(io);
-    var served: u32 = 0;
-    while (options.connections == null or served < options.connections.?) : (served += 1) {
-        const stream = try listener.accept(io);
-        if (options.accepted) |tune| tune(stream);
+    while (true) {
+        const stream = listener.accept(io) catch |e| {
+            if (e == error.Canceled) return error.Canceled;
+            // a connection that failed as it was taken: the listener is still good
+            try io.sleep(.fromMilliseconds(100), .awake);
+            continue;
+        };
+        if (shared.accepted) |tune| tune(stream);
         shared.mutex.lockUncancelable(io);
         const room = shared.live < connections_most;
         if (room) shared.live += 1;
         shared.mutex.unlock(io);
         if (!room) {
-            shared.log.print("zlktr serve: a connection is closed: {d} are being served\n", .{connections_most}) catch {};
+            shared.sink.tell(.{ .connection = .turned_away });
             stream.close(io);
             continue;
         }
-        const one = Served.create(shared, stream, options.trace) catch null;
+        const one = Served.create(shared, stream) catch null;
         if (one) |made| {
             if (group.concurrent(io, Served.run, .{made})) |_| continue else |_| {
                 shared.gpa.free(made.scratch);
@@ -889,5 +839,4 @@ fn serveConnections(shared: *Shared, listener: *Io.net.Server, options: Options)
         shared.mutex.unlock(io);
         stream.close(io);
     }
-    try group.await(io);
 }

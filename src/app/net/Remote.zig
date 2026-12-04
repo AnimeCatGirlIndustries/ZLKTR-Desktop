@@ -3,7 +3,7 @@
 //! file moves the stream's bytes and waits for what the caller asked.
 //!
 //! Several requests may be outstanding: `submit` them on `link` and take `next` until each
-//! is done. `request` is the one-at-a-time form the command line uses.
+//! is done. `request` is the one-at-a-time form.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");

@@ -1,0 +1,108 @@
+//! What the application keeps between runs, in one text file in the directory its host
+//! gives: this computer's uid, its name, the port, the folder shared and the interface
+//! announced (docs/spec/app.md, What is kept between runs). One `key = value` a line; `#`
+//! starts a comment. A pairing key is never kept.
+const std = @import("std");
+const Io = std.Io;
+const core = @import("zlktr_core");
+const State = @import("State.zig");
+
+pub const file_name = "desktop.conf";
+const new_name = file_name ++ ".new";
+const bytes_most = 4096;
+
+pub const default_name = "zlktr desktop";
+pub const default_port: u16 = 5640;
+
+pub const Kept = struct {
+    /// Drawn once, at the first run.
+    uid: ?core.ids.Uid = null,
+    name: State.Name = State.Name.of(default_name).?,
+    port: u16 = default_port,
+    share: ?State.Path = null,
+    interface: ?State.Interface = null,
+};
+
+/// What the file holds. A file that is not there, or a line that is not understood, leaves
+/// what it would have set at its default: the application starts either way.
+pub fn load(io: Io, dir: Io.Dir) Kept {
+    var buffer: [bytes_most]u8 = undefined;
+    const bytes = dir.readFile(io, file_name, &buffer) catch return .{};
+    return parse(bytes);
+}
+
+fn parse(bytes: []const u8) Kept {
+    var kept: Kept = .{};
+    var lines = std.mem.splitScalar(u8, bytes, '\n');
+    while (lines.next()) |line| {
+        const text = std.mem.trim(u8, line, " \t\r");
+        if (text.len == 0 or text[0] == '#') continue;
+        const equals = std.mem.indexOfScalar(u8, text, '=') orelse continue;
+        const key = std.mem.trim(u8, text[0..equals], " \t");
+        const value = std.mem.trim(u8, text[equals + 1 ..], " \t");
+        if (std.mem.eql(u8, key, "uid")) {
+            if (std.fmt.parseInt(u64, value, 16)) |uid| kept.uid = .from(uid) else |_| {}
+        } else if (std.mem.eql(u8, key, "name")) {
+            if (core.discovery.nameOk(value)) kept.name = State.Name.of(value).?;
+        } else if (std.mem.eql(u8, key, "port")) {
+            if (std.fmt.parseInt(u16, value, 10)) |port| kept.port = port else |_| {}
+        } else if (std.mem.eql(u8, key, "share")) {
+            if (value.len != 0) kept.share = State.Path.of(value);
+        } else if (std.mem.eql(u8, key, "interface")) {
+            if (value.len != 0) kept.interface = State.Interface.of(value);
+        }
+    }
+    return kept;
+}
+
+fn format(kept: *const Kept, buffer: *[bytes_most]u8) []const u8 {
+    var w: Io.Writer = .fixed(buffer);
+    if (kept.uid) |uid| w.print("uid = {x:0>16}\n", .{uid.value()}) catch unreachable;
+    w.print("name = {s}\nport = {d}\n", .{ kept.name.slice(), kept.port }) catch unreachable;
+    if (kept.share) |share| w.print("share = {s}\n", .{share.slice()}) catch unreachable;
+    if (kept.interface) |interface| w.print("interface = {s}\n", .{interface.slice()}) catch unreachable;
+    return w.buffered();
+}
+
+/// The file written whole beside itself, then put in its place: a reader finds the old
+/// file or the new, never half of one.
+pub fn save(io: Io, dir: Io.Dir, kept: *const Kept) !void {
+    var buffer: [bytes_most]u8 = undefined;
+    try dir.writeFile(io, .{ .sub_path = new_name, .data = format(kept, &buffer) });
+    try dir.rename(new_name, dir, file_name, io);
+}
+
+test "what is saved is what is loaded" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    // nothing there: the defaults, and no uid
+    const fresh = load(t.io, tmp.dir);
+    try t.expect(fresh.uid == null and fresh.share == null and fresh.interface == null);
+    try t.expectEqualStrings(default_name, fresh.name.slice());
+    try t.expectEqual(default_port, fresh.port);
+
+    const kept: Kept = .{
+        .uid = .from(0x0123_4567_89ab_cdef),
+        .name = State.Name.of("Studio Mac").?,
+        .port = 5700,
+        .share = State.Path.of("/Volumes/Music/Sets = 2026").?,
+        .interface = State.Interface.of("en0").?,
+    };
+    try save(t.io, tmp.dir, &kept);
+    const again = load(t.io, tmp.dir);
+    try t.expectEqual(kept.uid, again.uid);
+    try t.expectEqualStrings("Studio Mac", again.name.slice());
+    try t.expectEqual(@as(u16, 5700), again.port);
+    // a value may hold an equals sign: only the first on a line divides
+    try t.expectEqualStrings("/Volumes/Music/Sets = 2026", again.share.?.slice());
+    try t.expectEqualStrings("en0", again.interface.?.slice());
+}
+
+test "a line that is not understood changes nothing" {
+    const t = std.testing;
+    const kept = parse("# a comment\nuid = not hex\nname = bad\x01name\nport = many\nnonsense\nunknown = 1\nport = 0\n");
+    try t.expect(kept.uid == null);
+    try t.expectEqualStrings(default_name, kept.name.slice());
+    try t.expectEqual(@as(u16, 0), kept.port);
+}

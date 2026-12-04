@@ -6,8 +6,8 @@ seal, the records and the discovery profile are core's
 (`../zlktr-core/docs/spec/ninep.md`, `discovery.md`, `mdns.md`); this is the desktop's
 side of them.
 
-Source: `src/app/net/`, `platforms/posix/`. Run today by `src/cli/main.zig` as
-`zlktr serve`; [plan](../plan.md) step 2 moves it under the application's owner.
+Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the application's owner
+([app.md](app.md)), which is told what happens here and never asked to wait for it.
 
 ## Parts
 
@@ -15,11 +15,13 @@ Source: `src/app/net/`, `platforms/posix/`. Run today by `src/cli/main.zig` as
 |---|---|
 | `Wire.zig` | a TCP stream's bytes for one of core's links: some bytes received, a link's bytes sent whole. Knows no 9P |
 | `Remote.zig` | a device reached as a client: core's `ninep.link.Client` (16 files, 8 requests) over one stream. Its opening pairs by a code or resumes by a key; requests may be outstanding together |
+| `Outward.zig` | the three things this computer asks of another device, each one connection: pair by the code it shows, list a directory, read a file whole. A failure is given in words |
 | `Server.zig` | one accepted connection: core's `ninep.link.Server` over one stream, a task of its own, one lock a connection. A host that answers later does its work in tasks and calls `complete` |
-| `Serve.zig` | the tree served, the listener, the pairs table, and outward pairing |
+| `Serve.zig` | the tree served, the accept loop, and what every connection shares: the folder, this device's name, the pairs table |
 | `Discovery.zig` | core's `discovery` machine driven on one interface: the socket, the interface check, the answer's hold, retry |
-| `Log.zig` | whole lines from concurrent tasks |
-| `FakeDeck.zig` | a stand-in controller's server; the tests use it |
+| `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard |
+| `Log.zig` | whole lines from concurrent tasks: the trace |
+| `testing.zig` | the tests' own: a controller's server on core's machine, and a sink that keeps every report |
 | `platforms/posix/Network.zig` | what `std.Io` does not carry: the multicast socket's options, a datagram's interface, destination and TTL, an accepted socket's keep-alive, signals |
 | `platforms/posix/Interfaces.zig` | a snapshot of the local interfaces, and the choice of one by name |
 
@@ -27,13 +29,13 @@ Source: `src/app/net/`, `platforms/posix/`. Run today by `src/cli/main.zig` as
 
 ```
 /device                      core's Device record: uid, kind desktop, name, program, connections free
-/lib/                        one library
+/lib/                        one library; empty while nothing is shared
 /lib/<library>/audio/<path>  the shared folder's files and folders, read-only
 ```
 
 | Behaviour | |
 |---|---|
-| Listening | TCP, port 5640 unless told; loopback, or every interface when asked |
+| Listening | TCP, on every interface, at the port the application keeps: 5640 until set, 0 for any free one |
 | Connections | eight at once, each a task; a ninth is closed as it is accepted. `device` says how many are free |
 | A connection's limits | message size up to 128 KiB (a controller asks 64 KiB); 32 fids; 8 requests answered later at once; 64 nodes |
 | The disk is never waited on while a request is answered | a walk's stats, a stat, an open and a read are each a task; the request is answered when its task ends, in whatever order they end |
@@ -52,7 +54,7 @@ Source: `src/app/net/`, `platforms/posix/`. Run today by `src/cli/main.zig` as
 |---|---|
 | This computer pairs with a controller | it connects to the controller as a client under its own uid and proves the six digits the controller shows. Both then hold one key, kept here in core's `ninep.pairs.Pairs` (four keys) |
 | The controller connects back | it finds this computer by its announcement, and resumes with that key. No second code |
-| A device with no key asks to attach here | a code is issued and printed, lives a minute and allows three tries (core's `Pairs`) |
+| A device with no key asks to attach here | it is answered only if a person asked for a code: one is then shown for a minute and allows three tries (core's `Pairs`). A `Tauth` never issues one |
 
 Keys are held in memory only. A restart of either device is paired again: a code each
 time a controller is switched on. A pairing that outlasts a restart is a later piece of
@@ -74,42 +76,39 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 12 in `src/app`, 7 in `platforms/posix`, 1 in
-`src/cli`.
+`zig build test` on the host, loopback only: 19 in `src/app`, 7 in `platforms/posix`, 1 in
+`platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
 |---|---|
-| a deck-sized client pairs, finds the library, lists audio and reads a track whole | serving, at a controller's message size |
+| a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
+| a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
 | a second connection is served while the first is open and idle; requests outstanding together are each answered | a task a connection; answers out of order |
-| discovery failures preserve active file access and retained reciprocal pairing across reconnects | outward pairing, the return by key, and serving through discovery's retries |
 | a receive waiting on an idle peer is canceled, and says so | cancellation |
-| discovery retries open, send and receive failures, then withdraws before closing on cancellation | the retry ladder and the goodbye's order |
+| discovery retries open, send and receive failures, then withdraws before closing on cancellation | the retry ladder, each failure reported with its stage, and the goodbye's order |
 | address changes cancel pending replies; idle link loss and rejoin rebuild only discovery | the interface's life |
 | the desktop's announcement holds its PTR, SRV, TXT and A as the deck reads them | the records |
+| a deck's question is answered after the hold, and a deck's announcement is heard and reported | the answer's hold; the devices heard |
 
-`tools/check-discovery.py` checks the packets of a running server with an independent
-decoder (python-zeroconf): both announcements, an answer, the uid against the 9P
-challenge, the goodbye.
+Pairing outward, the return by key, and serving through discovery's retries are the
+application's tests ([app.md](app.md)).
 
-On the unit: a controller paired, found this computer, connected back, browsed
-`lib/<library>/audio` and loaded and played files from it on both decks. That run was
-before the seal and before core's discovery machine; its evidence is
-`../xz-vault/sittings/20261125-ninep-browser/` and
+`tools/check-discovery.py` checks the packets of a running copy of the application with an
+independent decoder (python-zeroconf): both announcements, an answer, the uid against the
+9P challenge, the goodbye. It starts the headless shell; it has not been run since it was
+changed to.
+
+On the unit, with an earlier build that printed where this one reports: a controller
+paired, found this computer, connected back, browsed `lib/<library>/audio` and loaded and
+played files from it on both decks. That run was before the seal and before core's
+discovery machine; its evidence is `../xz-vault/sittings/20261125-ninep-browser/` and
 `../xz-vault/runs/zlktr-desktop/20261125-unit-pairing/`.
 
 ## Proposed
 
-With the application ([app.md](app.md)):
-
 | Change | |
 |---|---|
-| The owner holds the uid, the name, the pairs table and the devices | `Serve.serve` is taken apart: the listener and the tree stay in `net`, started and stopped by the owner |
-| The uid is drawn once and kept | today it is drawn at each start. A controller's key is looked up by uid, and the server's sign-in names a desktop by it |
-| Devices heard are published | today they are only logged |
-| This computer's code is issued when a person asks | today an unknown device's `Tauth` issues one. Core's rule is that a code is shown only by a person at the device |
-| Outward pairing names a device heard | the address comes from discovery, not from a person |
-| The interface is chosen in the window from those found | |
-| `FakeDeck.zig` becomes the tests' own controller | imported by tests alone |
+| The interface is chosen in the window from those found | with the macOS shell; today it is named in a command |
 | What is served is the library | `lib/<uid>/` gains what core's `tree.md` gives a library when core has it; the shared folder becomes the library's roots, and what a controller browses is the deck view ([library.md](library.md)) |
 | A track is loaded onto a controller's deck from here | by writing to the controller's `/dev`-like tree, which exposes its decks and controls as files. Allowed for a paired controller, refused by the controller on a locked or heard deck, and a setting here turns it off |
 
@@ -133,7 +132,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | |
 |---|
-| A controller on core's sealed link has not been run against this computer's server. The server running on the workstation for sittings is an earlier build that a sealed controller cannot open a session with |
+| A controller on core's sealed link has not been run against this computer's server, and the application as it now is has not been run against a controller at all. The server running on the workstation for sittings is an earlier build that a sealed controller cannot open a session with |
 | A folder swapped for a link below the shared folder is followed; an open beneath the root that follows nothing would close it |
 | An interface that goes down and up with the same address between two checks is missed; a route-event source would see it |
 | More than one interface at once; probing and conflict; known-answer suppression; unicast replies |

@@ -1,23 +1,23 @@
-//! The desktop's engine: no OS, no UI (docs/architecture.md). It takes `std.Io` and an
-//! allocator from its host and drives zlktr-core's pure code.
+//! The application: no operating system, no toolkit (docs/architecture.md). It takes
+//! `std.Io`, an allocator and a `Host` from its shell and drives zlktr-core's pure code.
+//! A shell posts `Command`s to the `App` and reads its `State`.
+pub const App = @import("App.zig");
+pub const Command = @import("Command.zig").Command;
+pub const State = @import("State.zig");
+pub const Host = @import("Host.zig");
 pub const net = struct {
-    /// A stream's bytes for one of core's links.
-    pub const Wire = @import("net/Wire.zig");
-    /// A device reached as a client: core's client link, driven by its caller.
-    pub const Remote = @import("net/Remote.zig");
-    /// One accepted connection of a server: core's server link, a task a connection.
-    pub const Server = @import("net/Server.zig");
-    pub const FakeDeck = @import("net/FakeDeck.zig");
-    pub const Serve = @import("net/Serve.zig");
+    /// Discovery on one interface: core's machine, and the sockets a platform gives it.
     pub const Discovery = @import("net/Discovery.zig");
+    /// Whole lines from concurrent tasks: the trace.
+    pub const Log = @import("net/Log.zig");
 };
 
 test {
-    _ = net.Wire;
-    _ = net.Remote;
-    _ = net.Server;
-    _ = net.FakeDeck;
-    _ = net.Serve;
+    _ = App;
+    _ = @import("Command.zig");
+    _ = State;
+    _ = @import("Store.zig");
     _ = net.Discovery;
+    _ = @import("net/Serve.zig");
     _ = @import("net/test.zig");
 }

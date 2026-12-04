@@ -5,8 +5,8 @@ What is measured is under "Known"; the rest is **Proposed**.
 
 ## Known
 
-Found while `zlktr serve` was run on this platform; `platforms/posix/Network.zig` is the
-code that lives with these.
+Measured with this computer's server running on this platform; `platforms/posix/Network.zig`
+is the code that lives with these.
 
 | Fact | Evidence |
 |---|---|

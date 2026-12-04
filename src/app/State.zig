@@ -1,0 +1,109 @@
+//! What a shell may read: sections the owner publishes, and the events it says
+//! (docs/spec/app.md, Published state). A section is core's published value: the owner is
+//! its one writer, and a shell copies it out in one attempt, trying again on its next turn
+//! if it met a write. Nothing here points anywhere: every value is copied whole.
+const std = @import("std");
+const core = @import("zlktr_core");
+const rt = core.rt;
+
+/// Text of at most `most` bytes, held inside the value. The bytes past `len` are zero, so
+/// two values of the same text are equal byte for byte.
+pub fn Text(comptime most: usize) type {
+    return struct {
+        const Self = @This();
+        pub const max = most;
+
+        bytes: [most]u8 = @splat(0),
+        len: u16 = 0,
+
+        /// Null when `text` is longer than `most`.
+        pub fn of(text: []const u8) ?Self {
+            if (text.len > most) return null;
+            var made: Self = .{};
+            @memcpy(made.bytes[0..text.len], text);
+            made.len = @intCast(text.len);
+            return made;
+        }
+
+        pub fn slice(self: *const Self) []const u8 {
+            return self.bytes[0..self.len];
+        }
+    };
+}
+
+pub const Name = Text(core.discovery.name_most);
+pub const Path = Text(1024);
+pub const Interface = Text(std.Io.net.Interface.Name.max_len);
+
+/// This computer on the network.
+pub const This = struct {
+    uid: u64 = 0,
+    name: Name = .{},
+    /// The port listened on; 0 while not listening.
+    port: u16 = 0,
+    /// The interface discovery is asked to run on; empty for none.
+    interface: Interface = .{},
+    /// The address announced, while announced.
+    address: [4]u8 = @splat(0),
+    discovery: enum(u8) { off, announced, retrying } = .off,
+};
+
+/// The folder served.
+pub const Share = struct {
+    /// Empty while nothing is shared.
+    folder: Path = .{},
+    /// The library's name in the tree: `lib/<library>/audio`.
+    library: [16]u8 = @splat('0'),
+    /// Connections being served.
+    connections: u8 = 0,
+};
+
+/// A device heard or paired.
+pub const Device = struct {
+    uid: u64 = 0,
+    kind: core.discovery.Kind = .other,
+    name: Name = .{},
+    /// Where it is reached, when known: port 0 when not.
+    address: [4]u8 = @splat(0),
+    port: u16 = 0,
+    /// Its announcement stands now.
+    heard: bool = false,
+    /// A key is held for it.
+    paired: bool = false,
+};
+
+pub const devices_most = 16;
+
+pub const Pairing = struct {
+    pub const digits = core.constants.ninep.pairing.code_digits;
+
+    /// This computer's code, as ASCII digits, while one is shown.
+    code: ?[digits]u8 = null,
+    seconds_left: u8 = 0,
+    tries_left: u8 = 0,
+    /// A pairing with another device is under way.
+    outward: bool = false,
+};
+
+/// One thing that happened, in the application's words: a shell shows the text as it is.
+pub const Event = struct {
+    pub const text_most = 506;
+
+    /// Counts from 1; a gap is events a full ring lost.
+    number: u32 = 0,
+    len: u16 = 0,
+    text: [text_most]u8 = undefined,
+
+    pub fn slice(self: *const Event) []const u8 {
+        return self.text[0..self.len];
+    }
+};
+
+pub const Events = rt.Ring(Event, .{ .capacity = 256, .element_bytes = 512 });
+
+this: rt.Published(This) = .{},
+share: rt.Published(Share) = .{},
+devices: rt.PublishedList(Device, devices_most) = .{},
+pairing: rt.Published(Pairing) = .{},
+/// The owner pushes; the one shell pops.
+events: Events = .{},

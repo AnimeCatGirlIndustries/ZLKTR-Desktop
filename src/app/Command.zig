@@ -1,0 +1,160 @@
+//! What a shell may ask of the application (docs/spec/app.md, Commands). A value: its text
+//! is held inside, so a command posted is the application's from then on.
+//!
+//! Every command has one form as a line of text, which the headless shell reads; a window
+//! makes the value itself.
+const std = @import("std");
+const core = @import("zlktr_core");
+const State = @import("State.zig");
+
+const Uid = core.ids.Uid;
+const code_digits = core.constants.ninep.pairing.code_digits;
+
+pub const Command = union(enum) {
+    /// `name TEXT`: the name this computer announces and its `device` record gives.
+    name: State.Name,
+    /// `share FOLDER`, or `share` alone for none: the folder served.
+    share: ?State.Path,
+    /// `port N`: the TCP port served on; 0 for any free one.
+    port: u16,
+    /// `announce INTERFACE`, or `announce` alone for none: where discovery runs.
+    announce: ?State.Interface,
+    /// `pair DEVICE DIGITS`: pair with a device as its client, by the code it shows.
+    pair: struct { device: Device, code: [code_digits]u8 },
+    /// `show_code`: issue this computer's own code.
+    show_code,
+    /// `hide_code`: withdraw it.
+    hide_code,
+    /// `list DEVICE [PATH]`: a directory of a paired device's tree.
+    list: Read,
+    /// `fetch DEVICE PATH`: a file of a paired device's tree, read whole and checked.
+    fetch: Read,
+    /// `trace on` or `trace off`: each 9P message's type and size, to the log.
+    trace: bool,
+
+    pub const Read = struct { device: Device, path: State.Path };
+
+    /// A device named by its uid (16 hex digits), or by where it is (`ADDRESS:PORT`).
+    pub const Device = union(enum) {
+        uid: Uid,
+        address: std.Io.net.IpAddress,
+
+        fn parse(text: []const u8) ?Device {
+            if (text.len == 16) {
+                if (std.fmt.parseInt(u64, text, 16)) |value| return .{ .uid = .from(value) } else |_| {}
+            }
+            const colon = std.mem.lastIndexOfScalar(u8, text, ':') orelse return null;
+            const port = std.fmt.parseInt(u16, text[colon + 1 ..], 10) catch return null;
+            if (port == 0) return null;
+            return .{ .address = std.Io.net.IpAddress.parse(text[0..colon], port) catch return null };
+        }
+    };
+
+    pub const ParseError = error{
+        /// No such command.
+        Unknown,
+        /// The command wants something it was not given.
+        Missing,
+        /// Something given is not what the command takes.
+        Wrong,
+    };
+
+    /// One line, without its newline.
+    pub fn parse(line: []const u8) ParseError!Command {
+        const trimmed = std.mem.trim(u8, line, " \t\r");
+        const split = std.mem.indexOfAny(u8, trimmed, " \t") orelse trimmed.len;
+        const word = trimmed[0..split];
+        const rest = std.mem.trim(u8, trimmed[split..], " \t");
+
+        if (eql(word, "name")) {
+            if (rest.len == 0) return error.Missing;
+            if (!core.discovery.nameOk(rest)) return error.Wrong;
+            return .{ .name = State.Name.of(rest).? };
+        }
+        if (eql(word, "share")) {
+            if (rest.len == 0) return .{ .share = null };
+            return .{ .share = State.Path.of(rest) orelse return error.Wrong };
+        }
+        if (eql(word, "port")) {
+            if (rest.len == 0) return error.Missing;
+            return .{ .port = std.fmt.parseInt(u16, rest, 10) catch return error.Wrong };
+        }
+        if (eql(word, "announce")) {
+            if (rest.len == 0) return .{ .announce = null };
+            return .{ .announce = State.Interface.of(rest) orelse return error.Wrong };
+        }
+        if (eql(word, "pair")) {
+            const target, const digits = two(rest) orelse return error.Missing;
+            if (digits.len != code_digits) return error.Wrong;
+            for (digits) |c| if (c < '0' or c > '9') return error.Wrong;
+            return .{ .pair = .{ .device = Device.parse(target) orelse return error.Wrong, .code = digits[0..code_digits].* } };
+        }
+        if (eql(word, "show_code")) return .show_code;
+        if (eql(word, "hide_code")) return .hide_code;
+        if (eql(word, "list") or eql(word, "fetch")) {
+            if (rest.len == 0) return error.Missing;
+            const target, const path = two(rest) orelse .{ rest, "" };
+            const read: Read = .{ .device = Device.parse(target) orelse return error.Wrong, .path = State.Path.of(path) orelse return error.Wrong };
+            if (eql(word, "list")) return .{ .list = read };
+            if (path.len == 0) return error.Missing;
+            return .{ .fetch = read };
+        }
+        if (eql(word, "trace")) {
+            if (eql(rest, "on")) return .{ .trace = true };
+            if (eql(rest, "off")) return .{ .trace = false };
+            return if (rest.len == 0) error.Missing else error.Wrong;
+        }
+        return error.Unknown;
+    }
+
+    fn eql(a: []const u8, b: []const u8) bool {
+        return std.mem.eql(u8, a, b);
+    }
+
+    /// The first word and all that follows it, which may hold spaces; null for one word.
+    fn two(text: []const u8) ?struct { []const u8, []const u8 } {
+        const split = std.mem.indexOfAny(u8, text, " \t") orelse return null;
+        return .{ text[0..split], std.mem.trim(u8, text[split..], " \t") };
+    }
+};
+
+test "each command's line" {
+    const t = std.testing;
+    try t.expectEqualStrings("Studio Mac", (try Command.parse("name Studio Mac")).name.slice());
+    try t.expectEqualStrings("/Music/Sets of 2026", (try Command.parse("  share /Music/Sets of 2026 \r")).share.?.slice());
+    try t.expect((try Command.parse("share")).share == null);
+    try t.expectEqual(@as(u16, 5641), (try Command.parse("port 5641")).port);
+    try t.expectEqualStrings("en0", (try Command.parse("announce en0")).announce.?.slice());
+    try t.expect((try Command.parse("announce")).announce == null);
+    try t.expect(try Command.parse("show_code") == .show_code);
+    try t.expect(try Command.parse("hide_code") == .hide_code);
+    try t.expect((try Command.parse("trace on")).trace);
+    try t.expect(!(try Command.parse("trace off")).trace);
+
+    const by_uid = (try Command.parse("pair 00000000000000a7 004217")).pair;
+    try t.expectEqual(Uid.from(0xa7), by_uid.device.uid);
+    try t.expectEqualStrings("004217", &by_uid.code);
+    const by_address = (try Command.parse("pair 192.0.2.30:564 123456")).pair;
+    try t.expectEqual(@as(u16, 564), by_address.device.address.getPort());
+
+    const listed = (try Command.parse("list 00000000000000a7")).list;
+    try t.expectEqualStrings("", listed.path.slice());
+    const fetched = (try Command.parse("fetch 00000000000000a7 lib/x/audio/a track.wav")).fetch;
+    try t.expectEqualStrings("lib/x/audio/a track.wav", fetched.path.slice());
+}
+
+test "a line that is no command says why" {
+    const t = std.testing;
+    try t.expectError(error.Unknown, Command.parse("serve --root x"));
+    try t.expectError(error.Unknown, Command.parse(""));
+    try t.expectError(error.Missing, Command.parse("name"));
+    try t.expectError(error.Wrong, Command.parse("name bad\x01name"));
+    try t.expectError(error.Missing, Command.parse("pair 192.0.2.30:564"));
+    try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:564 12345"));
+    try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:564 12345a"));
+    try t.expectError(error.Wrong, Command.parse("pair nowhere 123456"));
+    try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:0 123456"));
+    try t.expectError(error.Missing, Command.parse("fetch 00000000000000a7"));
+    try t.expectError(error.Wrong, Command.parse("port many"));
+    try t.expectError(error.Wrong, Command.parse("trace maybe"));
+}

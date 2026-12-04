@@ -1,7 +1,7 @@
 # /// script
 # dependencies = ["zeroconf==0.136.0"]
 # ///
-"""Check a temporary desktop server using an independent DNS-SD decoder.
+"""Check a temporary copy of the application using an independent DNS-SD decoder.
 
 Run with --interface LOCAL_IPV4 and --evidence a directory under xz-vault/runs.
 Only a synthetic temporary folder is served. Existing servers are not touched.
@@ -101,14 +101,24 @@ def main():
             reserved.bind(("127.0.0.1", 0))
             port = reserved.getsockname()[1]
         with tempfile.TemporaryDirectory(prefix="zlktr-discovery-") as root:
-            Path(root, "synthetic.wav").write_bytes(b"synthetic test data")
+            # The application with its headless shell: what it serves and announces is what
+            # its store holds at the start, and a code is shown only when asked for.
+            data = Path(root, "data")
+            data.mkdir()
+            shared = Path(root, "shared")
+            shared.mkdir()
+            Path(shared, "synthetic.wav").write_bytes(b"synthetic test data")
+            Path(data, "desktop.conf").write_text(
+                f"name = {name}\nport = {port}\nshare = {shared}\ninterface = {args.interface}\n"
+            )
             with (args.evidence / "server.stdout.log").open("xb") as out, (args.evidence / "server.stderr.log").open("xb") as err:
-                process = subprocess.Popen([
-                    str(args.binary.resolve()), "serve", "--root", root, "--port", str(port),
-                    "--listen-any", "--advertise", args.interface,
-                    "--name", name,
-                ], stdout=out, stderr=err)
+                process = subprocess.Popen(
+                    [str(args.binary.resolve())], env={**os.environ, "ZLKTR_DATA": str(data)},
+                    stdin=subprocess.PIPE, stdout=out, stderr=err,
+                )
                 try:
+                    process.stdin.write(b"show_code\n")
+                    process.stdin.flush()
                     first, found_port, address, uid = receive_ours(listener, name)
                     assert found_port == port and address == interface
                     (args.evidence / "announce-1.bin").write_bytes(first)

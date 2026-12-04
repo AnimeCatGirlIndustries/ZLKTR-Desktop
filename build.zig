@@ -2,8 +2,8 @@
 //!
 //! | Step              | Makes                                                         |
 //! |-------------------|---------------------------------------------------------------|
-//! | `zig build`       | `zlktr`, the command-line program, for the target             |
-//! | `zig build test`  | the app's tests on the host (loopback only)                   |
+//! | `zig build`       | `zlktr`, the application with the target's shell              |
+//! | `zig build test`  | the tests on the host (loopback only); the program compiled   |
 //!
 //! The platform is chosen from the target, never the build host.
 const std = @import("std");
@@ -49,28 +49,39 @@ pub fn build(b: *std.Build) void {
         platform_network.addImport("network_c", declarations.createModule());
     }
 
-    const cli = b.addExecutable(.{
+    // The shell is chosen from the target. One exists so far, with no window.
+    const shell = b.createModule(.{
+        .root_source_file = b.path("platforms/headless/Shell.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "app", .module = app },
+            .{ .name = "platform_network", .module = platform_network },
+        },
+    });
+
+    const exe = b.addExecutable(.{
         .name = "zlktr",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/cli/main.zig"),
+            .root_source_file = b.path("src/main.zig"),
             .target = target,
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "app", .module = app },
-                .{ .name = "zlktr_core", .module = zlktr_core },
-                .{ .name = "platform_network", .module = platform_network },
+                .{ .name = "shell", .module = shell },
             },
         }),
     });
-    b.installArtifact(cli);
+    b.installArtifact(exe);
 
-    const run = b.addRunArtifact(cli);
+    const run = b.addRunArtifact(exe);
     run.step.dependOn(b.getInstallStep());
-    run.addPassthruArgs();
     b.step("run", "Run zlktr").dependOn(&run.step);
 
-    const test_step = b.step("test", "Run the app's tests on this host");
+    const test_step = b.step("test", "Run the tests on this host");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = app })).step);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cli.root_module })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = platform_network })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = shell })).step);
+    // the program's entry has no test of its own; it is compiled with them
+    test_step.dependOn(&exe.step);
 }

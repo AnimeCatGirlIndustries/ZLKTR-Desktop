@@ -1,0 +1,245 @@
+//! The shell with no window (docs/spec/shell.md, The headless shell). Commands are read as
+//! lines of text on standard input, in the application's own words (`app.Command.parse`),
+//! and what the application publishes and says is written as lines on standard output. It
+//! has no flags and decides nothing.
+//!
+//!     event N TEXT           one thing that happened, numbered from 1
+//!     this ...               this computer: uid, name, port, interface, address, discovery
+//!     share ...              the folder served, its library's name, connections
+//!     devices N              then a `device` line each: uid, kind, name, address, heard, paired
+//!     pairing ...            this computer's code while one is shown; an outward pairing
+//!     refused TEXT           a line that was no command, or one the application could not take
+//!
+//! `quit`, or the process told to stop, ends it. The end of the input does not: a script
+//! may say what it wants and leave the application serving.
+const std = @import("std");
+const Io = std.Io;
+const app = @import("app");
+const platform_network = @import("platform_network");
+
+const Shell = @This();
+const State = app.State;
+
+/// The environment variable that names the directory the application's files are kept in.
+pub const data_variable = "ZLKTR_DATA";
+
+io: Io,
+data: Io.Dir,
+/// Set by `wake`: something was published or said.
+woken: Io.Event = .unset,
+/// The generation of each section last written.
+seen: Seen = .{},
+
+const Seen = struct {
+    this: u32 = 0,
+    share: u32 = 0,
+    devices: u32 = 0,
+    pairing: u32 = 0,
+};
+
+pub const InitError = error{ NoDataDirectory, DataDirectoryUnusable };
+
+pub fn init(self: *Shell, process: std.process.Init) InitError!void {
+    const path = process.environ_map.get(data_variable) orelse return error.NoDataDirectory;
+    const data = Io.Dir.cwd().createDirPathOpen(process.io, path, .{}) catch return error.DataDirectoryUnusable;
+    self.* = .{ .io = process.io, .data = data };
+}
+
+pub fn deinit(self: *Shell) void {
+    self.data.close(self.io);
+}
+
+/// Why `init` failed, for a person.
+pub fn explain(e: InitError) []const u8 {
+    return switch (e) {
+        error.NoDataDirectory => "set " ++ data_variable ++ " to the directory this computer's settings are kept in",
+        error.DataDirectoryUnusable => "the directory " ++ data_variable ++ " names cannot be made or opened",
+    };
+}
+
+pub fn host(self: *Shell) app.Host {
+    return .{
+        .context = self,
+        .wake = wake,
+        .data = self.data,
+        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted },
+    };
+}
+
+fn wake(context: *anyopaque) void {
+    const self: *Shell = @ptrCast(@alignCast(context));
+    self.woken.set(self.io);
+}
+
+/// Until a `quit` line or a signal to stop. The process's exit status.
+pub fn run(self: *Shell, application: *app.App) u8 {
+    const io = self.io;
+    var out_buffer: [4096]u8 = undefined;
+    var out_file: Io.File.Writer = .init(.stdout(), io, &out_buffer);
+    var out: app.net.Log = .{ .io = io, .writer = &out_file.interface };
+    var in_buffer: [2048]u8 = undefined;
+    var in_file = Io.File.stdin().reader(io, &in_buffer);
+
+    const signals = platform_network.Signals.install();
+    defer signals.restore();
+    const Result = union(enum) { talk: anyerror!void, stop: anyerror!void };
+    var results: [2]Result = undefined;
+    var tasks: Io.Select(Result) = .init(io, &results);
+    defer tasks.cancelDiscard();
+    tasks.concurrent(.talk, talk, .{ self, application, &in_file.interface, &out }) catch return 1;
+    tasks.concurrent(.stop, platform_network.Signals.wait, .{io}) catch return 1;
+    const first = tasks.await() catch return 1;
+    const result = switch (first) {
+        inline else => |r| r,
+    };
+    result catch return 1;
+    // what was said last is written before the process ends
+    self.write(application, &out) catch {};
+    return 0;
+}
+
+/// Commands read from `input` and what the application publishes and says written to
+/// `out`, until a `quit` line.
+fn talk(self: *Shell, application: *app.App, input: *Io.Reader, out: *app.net.Log) anyerror!void {
+    var written = try self.io.concurrent(writing, .{ self, application, out });
+    defer _ = written.cancel(self.io) catch {};
+    try self.commands(application, input, out);
+}
+
+/// Returns at a `quit` line. At the end of the input it waits to be cancelled.
+fn commands(self: *Shell, application: *app.App, input: *Io.Reader, out: *app.net.Log) anyerror!void {
+    while (true) {
+        const line = (input.takeDelimiter('\n') catch |e| switch (e) {
+            error.StreamTooLong => {
+                try out.print("refused a line longer than the {d} bytes a command may be\n", .{input.buffer.len});
+                _ = input.discardDelimiterInclusive('\n') catch break;
+                continue;
+            },
+            else => break,
+        }) orelse break;
+        const text = std.mem.trim(u8, line, " \t\r");
+        if (text.len == 0) continue;
+        if (std.mem.eql(u8, text, "quit")) return;
+        const command = app.Command.parse(text) catch |e| {
+            try out.print("refused {s}: {s}\n", .{ text, switch (e) {
+                error.Unknown => "no such command",
+                error.Missing => "something it needs is missing",
+                error.Wrong => "something given is not what it takes",
+            } });
+            continue;
+        };
+        if (!application.post(command)) try out.print("refused {s}: the application is busy\n", .{text});
+    }
+    while (true) try self.io.sleep(.fromSeconds(3600), .awake);
+}
+
+fn writing(self: *Shell, application: *app.App, out: *app.net.Log) anyerror!void {
+    while (true) {
+        try self.woken.wait(self.io);
+        self.woken.reset();
+        try self.write(application, out);
+    }
+}
+
+/// Every event not yet written, then each section whose generation moved. A section met
+/// mid-write is left for the next wake, which is asked for.
+fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
+    const state = &application.state;
+    const seen = &self.seen;
+    var event: State.Event = undefined;
+    while (state.events.pop(&event)) try out.print("event {d} {s}\n", .{ event.number, event.slice() });
+
+    if (state.this.generation() != seen.this) {
+        var this: State.This = undefined;
+        if (state.this.read(&this)) |generation| {
+            seen.this = generation;
+            try out.print("this uid={x:0>16} name=\"{s}\" port={d} interface={s} address={d}.{d}.{d}.{d} discovery={s}\n", .{
+                this.uid,                                                        this.name.slice(), this.port,
+                if (this.interface.len != 0) this.interface.slice() else "none", this.address[0],   this.address[1],
+                this.address[2],                                                 this.address[3],   @tagName(this.discovery),
+            });
+        } else self.woken.set(self.io);
+    }
+    if (state.share.generation() != seen.share) {
+        var share: State.Share = undefined;
+        if (state.share.read(&share)) |generation| {
+            seen.share = generation;
+            if (share.folder.len != 0) {
+                try out.print("share folder=\"{s}\" library={s} connections={d}\n", .{ share.folder.slice(), &share.library, share.connections });
+            } else try out.print("share none connections={d}\n", .{share.connections});
+        } else self.woken.set(self.io);
+    }
+    if (state.devices.generation() != seen.devices) {
+        var devices: [State.devices_most]State.Device = undefined;
+        if (state.devices.read(&devices)) |read| {
+            seen.devices = read.generation;
+            try out.print("devices {d}\n", .{read.len});
+            for (devices[0..read.len]) |d| {
+                try out.print("device {x:0>16} kind={s} name=\"{s}\" address={d}.{d}.{d}.{d}:{d} heard={s} paired={s}\n", .{
+                    d.uid,         @tagName(d.kind), d.name.slice(),
+                    d.address[0],  d.address[1],     d.address[2],
+                    d.address[3],  d.port,           yes(d.heard),
+                    yes(d.paired),
+                });
+            }
+        } else self.woken.set(self.io);
+    }
+    if (state.pairing.generation() != seen.pairing) {
+        var pairing: State.Pairing = undefined;
+        if (state.pairing.read(&pairing)) |generation| {
+            seen.pairing = generation;
+            if (pairing.code) |code| {
+                try out.print("pairing code={s} seconds={d} tries={d} outward={s}\n", .{ &code, pairing.seconds_left, pairing.tries_left, yes(pairing.outward) });
+            } else try out.print("pairing none outward={s}\n", .{yes(pairing.outward)});
+        } else self.woken.set(self.io);
+    }
+}
+
+fn yes(is: bool) []const u8 {
+    return if (is) "yes" else "no";
+}
+
+test "a line posts its command, what is published is written as lines, and a line that is no command is refused" {
+    const t = std.testing;
+    const io = t.io;
+    var data = t.tmpDir(.{});
+    defer data.cleanup();
+    // any free port, on loopback: the test listens on no network
+    try data.dir.writeFile(io, .{ .sub_path = "desktop.conf", .data = "port = 0\n" });
+    var shell: Shell = .{ .io = io, .data = data.dir };
+    const application = try t.allocator.create(app.App);
+    defer t.allocator.destroy(application);
+    application.init(io, t.allocator, shell.host(), .{ .loopback = true });
+    var owner = try io.concurrent(app.App.run, .{application});
+    defer owner.cancel(io) catch {};
+
+    var input: Io.Reader = .fixed("name Booth\n\nserve --root x\npair nowhere 123456\nshow_code\n");
+    var bytes: [4096]u8 = undefined;
+    var writer: Io.Writer = .fixed(&bytes);
+    var out: app.net.Log = .{ .io = io, .writer = &writer };
+    var talking = try io.concurrent(talk, .{ &shell, application, &input, &out });
+    defer _ = talking.cancel(io) catch {};
+
+    const wanted = [_][]const u8{
+        "event 1 listening on 127.0.0.1:",
+        " name=\"Booth\" ",
+        "share none connections=0\n",
+        "devices 0\n",
+        "refused serve --root x: no such command\n",
+        "refused pair nowhere 123456: something given is not what it takes\n",
+        " shown: a minute, 3 tries\n",
+        "pairing code=",
+    };
+    for (0..500) |_| {
+        try out.mutex.lock(io);
+        const all = for (wanted) |text| {
+            if (std.mem.indexOf(u8, writer.buffered(), text) == null) break false;
+        } else true;
+        out.mutex.unlock(io);
+        if (all) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    } else {
+        std.debug.print("written:\n{s}", .{writer.buffered()});
+        return error.NotWritten;
+    }
+}
