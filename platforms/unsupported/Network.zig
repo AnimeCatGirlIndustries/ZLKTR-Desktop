@@ -15,3 +15,6 @@ pub const Signals = struct {
 };
 
 pub fn accepted(_: std.Io.net.Stream) void {}
+
+/// No listener of the platform's: `std.Io`'s own is used.
+pub const listen: ?*const fn (std.Io.net.IpAddress) anyerror!std.Io.net.Server = null;

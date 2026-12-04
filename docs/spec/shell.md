@@ -23,7 +23,7 @@ the name `shell`.
 |---|---|---|
 | `wake()` | "something was published or said": callable from any task, returns at once; the shell reads on its own thread | built |
 | `data` | the directory the application's own files are kept in | built |
-| `network` | discovery's sockets and interface facts for an interface a person named; the options of an accepted connection (`platforms/posix`) | built |
+| `network` | discovery's sockets and interface facts for an interface a person named; the options of an accepted connection; a TCP listener that refuses a port another server holds (`platforms/posix`) | built |
 | `awake(hold)` | hold off idle sleep while a controller plays from this computer | with the macOS shell |
 | `volumes` | drives appearing and leaving, as messages to the owner | with drives |
 | `secrets` | a named secret stored for this device only | with sign-in |
@@ -65,7 +65,7 @@ and says as lines on standard output. It has no flags and decides nothing.
 | Behaviour | |
 |---|---|
 | Its files | the directory the environment's `ZLKTR_DATA` names, made if it is not there. With none named the process says so and exits 2 |
-| Ending | a `quit` line, or SIGINT or SIGTERM: what was said last is written, and the status is 0. The end of the input does not end it: a script may say what it wants and leave the application serving |
+| Ending | a `quit` line, or SIGINT or SIGTERM, whether or not its input is still open: what was said last is written, and the status is 0. The end of the input does not end it: a script may say what it wants and leave the application serving |
 | What it serves and announces at the start | what `desktop.conf` in that directory holds, so a check writes that file and starts the process |
 | The log | the process's standard error: the trace's lines |
 
@@ -112,7 +112,7 @@ The first window:
 
 | Check | Shows |
 |---|---|
-| `platforms/headless/Shell.zig`: a line posts its command, what is published is written as lines, and a line that is no command is refused | the headless shell's text in and out, over an application on loopback |
+| `platforms/headless/Shell.zig`: a line posts its command, what is published is written as lines, a line that is no command is refused, and the shell stops while its input is open | the headless shell's text in and out over an application on loopback, its input a stream that stays open as a terminal's does |
 | `zig build test` compiles the program for the host | `src/main.zig` and the shell fit the application |
 | `zig build -Dtarget=x86_64-linux-musl` | the program builds for a target that is not the host |
 
@@ -125,7 +125,7 @@ bundle, builds its window without showing it, reads every section once and exits
 | |
 |---|
 | The macOS shell |
-| The headless shell has not been run as a process against a real network or a controller: its tests are in one process on loopback, and `tools/check-discovery.py`, changed to start it, has not been run since |
+| The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run on a network or against a controller, and `tools/check-discovery.py`, changed to start it, has not been run since |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |
 | Accessibility labels and keyboard paths for every control; drag and drop onto the window |

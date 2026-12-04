@@ -110,6 +110,41 @@ fn decodeControl(packet: *Discovery.Datagram, bytes: []const u8) !void {
     }
 }
 
+/// A TCP listener at an IPv4 address. A restart finds its port free at once
+/// (`SO_REUSEADDR`), and a port another server listens on is refused: `SO_REUSEPORT`,
+/// which `std.Io`'s own option also sets, would let two servers share it and the system
+/// deal connections between them.
+pub fn listen(address: Io.net.IpAddress) !Io.net.Server {
+    const ip4 = switch (address) {
+        .ip4 => |a| a,
+        .ip6 => return error.AddressFamilyUnsupported,
+    };
+    const fd = std.c.socket(posix.AF.INET, posix.SOCK.STREAM, 0);
+    if (fd < 0) return error.SocketFailed;
+    errdefer _ = std.c.close(fd);
+    if (std.c.fcntl(fd, posix.F.SETFD, @as(c_int, posix.FD_CLOEXEC)) < 0) return error.SocketFlagsFailed;
+    const yes: c_int = 1;
+    try posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.REUSEADDR, std.mem.asBytes(&yes));
+    var local: std.c.sockaddr.in = .{ .port = std.mem.nativeToBig(u16, ip4.port), .addr = @bitCast(ip4.bytes) };
+    switch (posix.errno(std.c.bind(fd, @ptrCast(&local), @sizeOf(@TypeOf(local))))) {
+        .SUCCESS => {},
+        .ADDRINUSE => return error.AddressInUse,
+        .ACCES => return error.AccessDenied,
+        else => return error.BindFailed,
+    }
+    switch (posix.errno(std.c.listen(fd, 128))) {
+        .SUCCESS => {},
+        .ADDRINUSE => return error.AddressInUse,
+        else => return error.ListenFailed,
+    }
+    var length: std.c.socklen_t = @sizeOf(@TypeOf(local));
+    if (std.c.getsockname(fd, @ptrCast(&local), &length) != 0) return error.ListenFailed;
+    return .{
+        .socket = .{ .handle = fd, .address = .{ .ip4 = .{ .bytes = ip4.bytes, .port = std.mem.bigToNative(u16, local.port) } } },
+        .options = {},
+    };
+}
+
 /// A connection accepted: its replies sent as they are made, and a peer that vanished
 /// found out and let go. With no keep-alive a peer that goes without a word (a cable, a
 /// lid, a network left) holds its connection for ever. Probed after 10 s idle, every 5 s,
@@ -159,6 +194,24 @@ fn stop(_: posix.SIG) callconv(.c) void {
 
 test {
     _ = Interfaces;
+}
+
+test "a port one server listens on is refused to a second, and is free again when the first has gone" {
+    const t = std.testing;
+    const io = t.io;
+    var first = try listen(.{ .ip4 = .loopback(0) });
+    const port = first.socket.address.getPort();
+    try t.expect(port != 0);
+    try t.expectError(error.AddressInUse, listen(.{ .ip4 = .loopback(port) }));
+    // a connection made and closed by the server leaves the port waiting in the kernel:
+    // the next listener takes it all the same
+    const client = try first.socket.address.connect(io, .{ .mode = .stream });
+    const served = try first.accept(io);
+    served.close(io);
+    client.close(io);
+    first.deinit(io);
+    var again = try listen(.{ .ip4 = .loopback(port) });
+    again.deinit(io);
 }
 
 test "advertise accepts an interface name and rejects invalid local addresses and names" {

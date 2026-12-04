@@ -25,6 +25,8 @@ pub const data_variable = "ZLKTR_DATA";
 
 io: Io,
 data: Io.Dir,
+/// Never: this shell always runs the application.
+inspect_only: bool = false,
 /// Set by `wake`: something was published or said.
 woken: Io.Event = .unset,
 /// The generation of each section last written.
@@ -62,7 +64,7 @@ pub fn host(self: *Shell) app.Host {
         .context = self,
         .wake = wake,
         .data = self.data,
-        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted },
+        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted, .listen = platform_network.listen },
     };
 }
 
@@ -106,26 +108,24 @@ fn talk(self: *Shell, application: *app.App, input: *Io.Reader, out: *app.net.Lo
     try self.commands(application, input, out);
 }
 
-/// Returns at a `quit` line. At the end of the input it waits to be cancelled.
+/// Returns at a `quit` line. At the end of the input it waits to be cancelled. A read that
+/// fails is passed on: a cancellation arrives as one, and swallowing it would leave this
+/// task waiting for a second that never comes.
 fn commands(self: *Shell, application: *app.App, input: *Io.Reader, out: *app.net.Log) anyerror!void {
     while (true) {
         const line = (input.takeDelimiter('\n') catch |e| switch (e) {
             error.StreamTooLong => {
                 try out.print("refused a line longer than the {d} bytes a command may be\n", .{input.buffer.len});
-                _ = input.discardDelimiterInclusive('\n') catch break;
+                _ = try input.discardDelimiterInclusive('\n');
                 continue;
             },
-            else => break,
+            else => return e,
         }) orelse break;
         const text = std.mem.trim(u8, line, " \t\r");
         if (text.len == 0) continue;
         if (std.mem.eql(u8, text, "quit")) return;
         const command = app.Command.parse(text) catch |e| {
-            try out.print("refused {s}: {s}\n", .{ text, switch (e) {
-                error.Unknown => "no such command",
-                error.Missing => "something it needs is missing",
-                error.Wrong => "something given is not what it takes",
-            } });
+            try out.print("refused {s}: {s}\n", .{ text, app.Command.explain(e) });
             continue;
         };
         if (!application.post(command)) try out.print("refused {s}: the application is busy\n", .{text});
@@ -199,7 +199,7 @@ fn yes(is: bool) []const u8 {
     return if (is) "yes" else "no";
 }
 
-test "a line posts its command, what is published is written as lines, and a line that is no command is refused" {
+test "a line posts its command, what is published is written as lines, a line that is no command is refused, and the shell stops while its input is open" {
     const t = std.testing;
     const io = t.io;
     var data = t.tmpDir(.{});
@@ -213,12 +213,26 @@ test "a line posts its command, what is published is written as lines, and a lin
     var owner = try io.concurrent(app.App.run, .{application});
     defer owner.cancel(io) catch {};
 
-    var input: Io.Reader = .fixed("name Booth\n\nserve --root x\npair nowhere 123456\nshow_code\n");
+    // The input is a stream that stays open, as a terminal's does: the shell is then
+    // waiting in a read when it is told to stop.
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var listener = try address.listen(io, .{});
+    defer listener.deinit(io);
+    const typing = try listener.socket.address.connect(io, .{ .mode = .stream });
+    defer typing.close(io);
+    const typed = try listener.accept(io);
+    defer typed.close(io);
+    var typed_buffer: [2048]u8 = undefined;
+    var input = typed.reader(io, &typed_buffer);
     var bytes: [4096]u8 = undefined;
     var writer: Io.Writer = .fixed(&bytes);
     var out: app.net.Log = .{ .io = io, .writer = &writer };
-    var talking = try io.concurrent(talk, .{ &shell, application, &input, &out });
-    defer _ = talking.cancel(io) catch {};
+    var talking = try io.concurrent(talk, .{ &shell, application, &input.interface, &out });
+    var stopped = false;
+    defer if (!stopped) {
+        _ = talking.cancel(io) catch {};
+    };
+    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nshow_code\n");
 
     const wanted = [_][]const u8{
         "event 1 listening on 127.0.0.1:",
@@ -242,4 +256,8 @@ test "a line posts its command, what is published is written as lines, and a lin
         std.debug.print("written:\n{s}", .{writer.buffered()});
         return error.NotWritten;
     }
+
+    // Told to stop while it waits for a line, it stops: the cancelled read ends the task.
+    stopped = true;
+    if (talking.cancel(io)) |_| return error.TalkEndedUnasked else |_| {}
 }

@@ -110,7 +110,7 @@ fn noDiscovery(_: Io, _: []const u8) anyerror!Discovery.Options {
     return error.NoDiscoveryInThisTest;
 }
 
-const quiet: Host.Network = .{ .advertisement = noDiscovery, .accepted = null };
+const quiet: Host.Network = .{ .advertisement = noDiscovery, .accepted = null, .listen = null };
 
 fn connect(io: Io, port: u16) !Io.net.Stream {
     return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
@@ -275,7 +275,7 @@ fn controller(io: Io, listener: *Io.net.Server, host: *T.Host, connections: usiz
 
 test "the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched" {
     const io = testing.io;
-    var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null });
+    var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null, .listen = null });
     defer shell.close();
     var music = Music.make();
     defer music.tmp.cleanup();

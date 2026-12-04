@@ -320,7 +320,9 @@ fn shareIs(self: *App, opened: Opened) void {
 fn listen(self: *App) void {
     const port = self.kept.port;
     const address: Io.net.IpAddress = if (self.options.loopback) .{ .ip4 = .loopback(port) } else .{ .ip4 = .unspecified(port) };
-    self.listener = address.listen(self.io, .{ .reuse_address = true }) catch |e| {
+    // never with `std.Io`'s `reuse_address`: it lets a second server share the port
+    const listener = if (self.host.network.listen) |platform| platform(address) else address.listen(self.io, .{});
+    self.listener = listener catch |e| {
         self.say("cannot listen on port {d}: {s}", .{ port, @errorName(e) });
         return;
     };

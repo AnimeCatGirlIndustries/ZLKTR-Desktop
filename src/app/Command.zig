@@ -59,6 +59,15 @@ pub const Command = union(enum) {
         Wrong,
     };
 
+    /// Why a line was no command, in words a shell shows.
+    pub fn explain(e: ParseError) [:0]const u8 {
+        return switch (e) {
+            error.Unknown => "no such command",
+            error.Missing => "something it needs is missing",
+            error.Wrong => "something given is not what it takes",
+        };
+    }
+
     /// One line, without its newline.
     pub fn parse(line: []const u8) ParseError!Command {
         const trimmed = std.mem.trim(u8, line, " \t\r");

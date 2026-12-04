@@ -23,6 +23,9 @@ pub fn main(process: std.process.Init) !u8 {
     defer process.gpa.destroy(application);
     application.init(io, process.gpa, shell.host(), .{ .trace = &log });
 
+    // A shell that is only being looked at has its window filled from what `init`
+    // published, and nothing is started: no port is listened on.
+    if (shell.inspect_only) return shell.run(application);
     var owner = try io.concurrent(app.App.run, .{application});
     const status = shell.run(application);
     owner.cancel(io) catch {};

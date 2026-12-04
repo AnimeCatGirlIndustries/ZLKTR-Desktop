@@ -36,6 +36,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | Behaviour | |
 |---|---|
 | Listening | TCP, on every interface, at the port the application keeps: 5640 until set, 0 for any free one |
+| A port another server listens on is refused, and said | the listener is the platform's (`platforms/posix/Network.zig`): `SO_REUSEADDR`, so a restart finds its port free at once, and never `SO_REUSEPORT`, which would let two servers share the port and the system deal connections between them. `std.Io`'s own reuse option sets both |
 | Connections | eight at once, each a task; a ninth is closed as it is accepted. `device` says how many are free |
 | A connection's limits | message size up to 128 KiB (a controller asks 64 KiB); 32 fids; 8 requests answered later at once; 64 nodes |
 | The disk is never waited on while a request is answered | a walk's stats, a stat, an open and a read are each a task; the request is answered when its task ends, in whatever order they end |
@@ -76,7 +77,7 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 19 in `src/app`, 7 in `platforms/posix`, 1 in
+`zig build test` on the host, loopback only: 19 in `src/app`, 8 in `platforms/posix`, 1 in
 `platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
@@ -85,6 +86,7 @@ its own.
 | a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
 | a second connection is served while the first is open and idle; requests outstanding together are each answered | a task a connection; answers out of order |
 | a receive waiting on an idle peer is canceled, and says so | cancellation |
+| `platforms/posix`: a port one server listens on is refused to a second, and is free again when the first has gone | the listener |
 | discovery retries open, send and receive failures, then withdraws before closing on cancellation | the retry ladder, each failure reported with its stage, and the goodbye's order |
 | address changes cancel pending replies; idle link loss and rejoin rebuild only discovery | the interface's life |
 | the desktop's announcement holds its PTR, SRV, TXT and A as the deck reads them | the records |
