@@ -41,7 +41,8 @@ moved. Nothing else writes that state.
 
 ## Commands
 
-Each has one form as a line, which the headless shell reads; a window makes the value.
+Each has one form as a line. Every shell posts lines: the headless shell the ones it
+reads, the window the ones it makes from what the person did.
 
 | Line | Does |
 |---|---|

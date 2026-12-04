@@ -2,13 +2,15 @@
 
 The desktop application of ZLKTR: a DJ's library on a computer, served to an XDJ-XZ
 running [ZLKTR-XZ](../zlktr-xz) over the local network. macOS first. A work in progress:
-today the application serves a folder of audio to a controller and pairs with it, driven
-by lines of text with no window; the window and the library are [planned](docs/plan.md).
+today the application serves a folder of audio to a controller and pairs with it, from
+one window on macOS or from lines of text anywhere; the library is [planned](docs/plan.md).
 
 ```sh
-zig build          # zig-out/bin/zlktr
+zig build          # on macOS: zig-out/ZLKTR.app
 zig build test     # the tests, on this machine, loopback only
+open zig-out/ZLKTR.app
 
+zig build -Dshell=headless                       # zig-out/bin/zlktr, no window
 ZLKTR_DATA=~/.zlktr-desktop zig-out/bin/zlktr    # then, as lines:
 share /path/to/audio
 announce en0

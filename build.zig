@@ -2,12 +2,16 @@
 //!
 //! | Step              | Makes                                                         |
 //! |-------------------|---------------------------------------------------------------|
-//! | `zig build`       | `zlktr`, the application with the target's shell              |
-//! | `zig build test`  | the tests on the host (loopback only); the program compiled   |
+//! | `zig build`       | the application with the target's shell: on macOS,            |
+//! |                   | `zig-out/ZLKTR.app`; elsewhere, or with `-Dshell=headless`,   |
+//! |                   | `zig-out/bin/zlktr`                                           |
+//! | `zig build test`  | the tests on the host (loopback only); the program built and, |
+//! |                   | where it has a window, started with `--smoke`                 |
 //!
 //! The platform is chosen from the target, never the build host.
 const std = @import("std");
 const core = @import("build/core.zig");
+const macos = @import("build/macos.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -49,8 +53,11 @@ pub fn build(b: *std.Build) void {
         platform_network.addImport("network_c", declarations.createModule());
     }
 
-    // The shell is chosen from the target. One exists so far, with no window.
-    const shell = b.createModule(.{
+    // The shell is chosen from the target, never the build host: the one with windows where
+    // the target has one, the headless one elsewhere or when asked for.
+    const Choice = enum { native, headless };
+    const choice = b.option(Choice, "shell", "The shell: the target's own (default), or the one with no window") orelse .native;
+    const headless = b.createModule(.{
         .root_source_file = b.path("platforms/headless/Shell.zig"),
         .target = target,
         .optimize = optimize,
@@ -59,6 +66,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform_network", .module = platform_network },
         },
     });
+    const windowed = choice == .native and target.result.os.tag == .macos;
+    const shell = if (windowed) macos.shell(b, target, optimize, app, platform_network) else headless;
 
     const exe = b.addExecutable(.{
         .name = "zlktr",
@@ -72,16 +81,13 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
-    b.installArtifact(exe);
-
-    const run = b.addRunArtifact(exe);
-    run.step.dependOn(b.getInstallStep());
-    b.step("run", "Run zlktr").dependOn(&run.step);
+    if (windowed) macos.install(b, exe, target) else b.installArtifact(exe);
 
     const test_step = b.step("test", "Run the tests on this host");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = app })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = platform_network })).step);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = shell })).step);
-    // the program's entry has no test of its own; it is compiled with them
-    test_step.dependOn(&exe.step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = headless })).step);
+    // the program's entry has no test of its own; it is compiled with them, and where it
+    // has a window, started far enough to build it
+    test_step.dependOn(if (windowed) macos.smoke(b, exe) else &exe.step);
 }

@@ -17,32 +17,34 @@ is the code that lives with these.
 | File names come back in the form they were written and compare without regard to normalisation; a controller compares bytes | core's rule: a path is bytes, written to a drive as read |
 | Finder and Spotlight write `.Spotlight-V100`, `.fseventsd`, `.Trashes` and `._*` onto a drive | passed over by a scan ([library.md](library.md)) |
 
-## Proposed
+## The build
 
-### The build
+`build/macos.zig`.
 
 | Topic | |
 |---|---|
-| One command | `zig build` makes `zig-out/ZLKTR.app` on a macOS target; no Xcode project and no second build system |
+| One command | `zig build` makes `zig-out/ZLKTR.app` for a macOS target; no Xcode project and no second build system |
 | Needs | Zig 0.17.1 and the macOS SDK (Xcode's or the command-line tools') for the frameworks' headers and stubs |
-| Objective-C | compiled by Zig's C compiler as sources of the shell's module, with ARC and warnings as errors |
-| Frameworks | AppKit; AudioToolbox and CoreAudio with playback |
-| The other architecture | `-Dtarget=x86_64-macos` (or `aarch64-macos`) with `-Dmacos-sdk=<path>`: off the host's own architecture Zig is not given the SDK and must be told |
-| The bundle | `Contents/MacOS/zlktr`, `Contents/Info.plist`, `Contents/Resources/` for the icon |
-| Checked on every build | the shell compiles and the bundle is made; the bridge's types match the header ([shell.md](shell.md)) |
-
-`build/macos.zig` holds the bundle's steps; `build.zig` names targets and steps only.
+| Objective-C | compiled by Zig's C compiler as a source of the shell's module, with ARC and `-Wall -Wextra -Werror` |
+| Frameworks | AppKit |
+| The other architecture | `-Dtarget=x86_64-macos` (or `aarch64-macos`) with `-Dmacos-sdk=<path>`: off the host's own architecture Zig is not given the SDK and must be told. Built from an arm64 host, the x86_64 bundle passes `--smoke` under Rosetta |
+| The bundle | `Contents/MacOS/zlktr` and `Contents/Info.plist` |
+| The signature | the linker's ad-hoc one |
 
 ### Info.plist
+
+Made by the build, from `build/macos.zig`.
 
 | Key | Value | For |
 |---|---|---|
 | `CFBundleIdentifier` | `com.zlktr.desktop` | |
 | `CFBundleExecutable` | `zlktr` | |
-| `LSMinimumSystemVersion` | 13.0 | |
+| `LSMinimumSystemVersion` | the oldest system of the build's target: this host's own unless `-Dtarget` names one, as `aarch64-macos.13.0` does | the program is built for that system and no older |
 | `NSLocalNetworkUsageDescription` | a sentence saying controllers are found and served on the local network | the permission's prompt |
 | `NSBonjourServices` | `_zlktr._tcp` | the same |
 | `NSHighResolutionCapable` | true | |
+
+## Proposed
 
 ### Permissions
 
@@ -77,6 +79,6 @@ assertion against idle sleep and App Nap, and the window says so.
 | Whether raw multicast from a signed bundle needs more than the two plist keys on the current system: to be checked with the first signed build |
 | Whether to sandbox: a sandboxed application keeps a security-scoped bookmark a root and a keychain access group |
 | A team identity, notarisation, and how an installed copy is updated |
-| The minimum system version, taken as 13.0 without a machine below the workstation's to try it on |
+| The oldest system supported: nothing has been built or run for one older than the workstation's |
 | An unattended computer (a venue's): a user's keychain is locked after a restart until someone logs in |
-| An icon |
+| An icon; `Contents/Resources` |

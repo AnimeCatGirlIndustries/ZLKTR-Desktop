@@ -1,15 +1,15 @@
 # Architecture
 
 Built: the application's owner with its commands, published state and events
-([spec/app.md](spec/app.md)), the network ([spec/net.md](spec/net.md)), and the headless
-shell ([spec/shell.md](spec/shell.md)). **Proposed**: the macOS shell, the library and
-playback. What is built and what is next is [plan.md](plan.md)'s to say.
+([spec/app.md](spec/app.md)), the network ([spec/net.md](spec/net.md)), and two shells
+([spec/shell.md](spec/shell.md)): the macOS window and the headless one. **Proposed**: the
+library and playback. What is built and what is next is [plan.md](plan.md)'s to say.
 
 ## What the application is for
 
 | Aim | State |
 |---|---|
-| A controller on the local network pairs with this computer, browses what it serves and plays from it | built, as a served folder, with no window yet |
+| A controller on the local network pairs with this computer, browses what it serves and plays from it | built, as a served folder; not yet run on the unit as it now is |
 | The DJ's library lives on this computer: files found, read, kept in one database, browsed | proposed; the database is core's and not yet built there |
 | A drive is prepared here and opened by a controller with no further work | proposed |
 | Changes and plays made at a controller come back and merge | proposed |
@@ -35,7 +35,7 @@ written again.
 ## Layers
 
 ```
-platforms/macos        AppKit: windows, menus, the pairing sheets; Host for macOS
+platforms/macos        AppKit: the window, the menus, the pairing sheet; Host for macOS
 platforms/headless     no window: commands read as lines, state written as lines
 platforms/posix        socket options and interface facts std.Io does not carry
 ────────────────────── shell contract: post a command, be woken, read a section

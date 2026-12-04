@@ -4,8 +4,8 @@ A shell is what a person sees on one platform. It holds no rule of the applicati
 decision is in `src/app`, so two shells cannot behave differently and a new platform is a
 shell and nothing more.
 
-Source: `src/app/Host.zig`, `platforms/headless/`, `platforms/posix/`. The macOS shell is
-**Proposed** ([plan](../plan.md) step 3).
+Source: `src/app/Host.zig`, `platforms/headless/`, `platforms/macos/`, `platforms/posix/`,
+`build/macos.zig`.
 
 ## The contract
 
@@ -18,13 +18,14 @@ the name `shell`.
 | `host()` | the `Host` the application is made with |
 | `run(application) status` | its loop, on the main thread, until the person is done; the process's exit status |
 | `explain(error)` | why `init` failed, in words |
+| `inspect_only` | true when the shell is only to be looked at: `src/main.zig` then does not start the owner, so nothing is listened on |
 
 | `Host` member | Answers | State |
 |---|---|---|
 | `wake()` | "something was published or said": callable from any task, returns at once; the shell reads on its own thread | built |
 | `data` | the directory the application's own files are kept in | built |
 | `network` | discovery's sockets and interface facts for an interface a person named; the options of an accepted connection; a TCP listener that refuses a port another server holds (`platforms/posix`) | built |
-| `awake(hold)` | hold off idle sleep while a controller plays from this computer | with the macOS shell |
+| `awake(hold)` | hold off idle sleep while a controller plays from this computer | not built |
 | `volumes` | drives appearing and leaving, as messages to the owner | with drives |
 | `secrets` | a named secret stored for this device only | with sign-in |
 | `output` | the audio device ([audio.md](audio.md)) | with playback |
@@ -40,10 +41,11 @@ A member is added with its first caller, never before.
 
 ## Which shell a target gets
 
-| Target | Shell | State |
+| Target | Shell | Made |
 |---|---|---|
-| every target | `platforms/headless` | built; the only shell |
-| macOS | `platforms/macos`, with `-Dshell=headless` for the other | proposed |
+| macOS | `platforms/macos` | `zig-out/ZLKTR.app` |
+| macOS, with `-Dshell=headless` | `platforms/headless` | `zig-out/bin/zlktr` |
+| every other target | `platforms/headless` | `zig-out/bin/zlktr` |
 
 The choice is by `target.result.os.tag`, never the build host.
 
@@ -77,36 +79,41 @@ and says as lines on standard output. It has no flags and decides nothing.
 
 ## The macOS shell
 
-**Proposed.** AppKit in Objective-C, compiled by Zig's own C compiler; no Xcode project.
+AppKit in Objective-C, compiled by Zig's own C compiler; no Xcode project
+([macos.md](macos.md)).
 
-```
-platforms/macos/
-  Shell.zig        the contract above for macOS; exports the bridge
-  zlktr.h          the bridge's C declarations, both directions
-  main.m           NSApplication, the menu bar, the run loop
-  Window.m         the window: the source list, the tables, the status line
-  Pairing.m        the two sheets: a controller's code typed in; this computer's code shown
-  Info.plist       (macos.md)
-```
+| File | Is |
+|---|---|
+| `Shell.zig` | the contract above for macOS, and the bridge's Zig half |
+| `zlktr.h` | the bridge's C declarations, both directions |
+| `main.m` | the window, the menus and AppKit's loop |
 
 | Topic | |
 |---|---|
-| The bridge | plain C functions. Objective-C calls Zig to post a command, to copy a section out and to take an event; Zig calls one Objective-C function, the wake |
-| The wake | queues one block on the main queue; a wake that arrives while one is queued adds nothing. The block reads each section's generation and reloads only the views whose section moved |
-| The header is checked, not trusted | the build translates `zlktr.h` and `Shell.zig` compares, at compile time, every exported function's type with the header's declaration of it: a wrong argument is a build failure |
-| Views | built in code, no nib. A table is an `NSTableView` whose data source reads rows the shell copied from a published section |
-| Text | every string crossing the bridge is UTF-8 bytes with a length, copied on the Objective-C side into an `NSString` |
-| Menus | target and action to the window's controller; each enabled state is read from published state |
+| The bridge | plain C functions. Objective-C posts a command as its line of text, the same line the headless shell reads, and is given why if it was not taken; it copies each section out and takes each event. Zig calls two Objective-C functions: the loop, and the wake |
+| The header is checked, not trusted | the build translates `zlktr.h`; `Shell.zig` fills the header's own structs and compares, at compile time, every function it exports with the header's declaration of it. A wrong argument is a build failure; so is a size in the header that differs from the application's |
+| The wake | queues one block on the main queue; a wake that finds one queued adds nothing. The block reads the four sections and takes the events, and draws them; a section that met a write is read again at once |
+| Views | built in code, no nib. The tables are `NSTableView`s whose data source reads what the shell last copied |
+| A field being typed in | is not overwritten by what is published until the person is done with it |
+| Quitting | leaves AppKit's loop instead of exiting the process, so the owner is stopped in order: the announcement withdrawn, connections closed |
+| Its files | `~/Library/Application Support/ZLKTR` |
+| One application a process | the bridge's functions take no context |
 
-The first window:
+The window:
 
 | Part | Shows | Posts |
 |---|---|---|
-| Source list | This Computer; Devices | |
-| This Computer | the name; the folder shared; the address and port served; discovery's standing | `name`, `share` (through the platform's folder panel), `announce`, `port` |
-| Devices | each device heard or paired, with its standing | `pair` (a sheet takes the six digits) |
-| Pairing code | this computer's code, its seconds and tries left | `show_code`, `hide_code` |
-| Activity | the events, as they are said | |
+| Name | this computer's name | `name` |
+| Sharing | the folder shared, or nothing | `share`, through the system's folder panel; `share` alone |
+| Announce on | the interface asked for; and, beside it, the port served, connections, and discovery's standing | `announce` |
+| Pairing code | this computer's code with its seconds and tries left | `show_code`, `hide_code` |
+| Devices | each device heard or paired: name, kind, address, heard, paired | `pair`, for the row selected, by a sheet that takes the six digits |
+| Activity | the events as they are said, and each command the application could not take | |
+
+`zlktr --smoke [PICTURE.png]` builds the window, fills it from what the application
+published, never shows it and starts nothing; it exits 0 when every section was read and
+the tables hold what was read, and writes the window's picture when a path is given. Its
+files are in a directory of its own under the system's temporary directory.
 
 ## Tests
 
@@ -114,17 +121,17 @@ The first window:
 |---|---|
 | `platforms/headless/Shell.zig`: a line posts its command, what is published is written as lines, a line that is no command is refused, and the shell stops while its input is open | the headless shell's text in and out over an application on loopback, its input a stream that stays open as a terminal's does |
 | `zig build test` compiles the program for the host | `src/main.zig` and the shell fit the application |
-| `zig build -Dtarget=x86_64-linux-musl` | the program builds for a target that is not the host |
-
-Proposed, with the macOS shell: the bridge's type check; the Objective-C compiled with
-warnings as errors and the bundle made on every build; `zlktr --smoke`, which starts the
-bundle, builds its window without showing it, reads every section once and exits 0.
+| `zig build`, on macOS | the Objective-C compiles with `-Wall -Wextra -Werror`; the bridge's types match the header; the bundle is made |
+| `zig build test`, on macOS | the program started with `--smoke`: exit 0 |
+| `zig build -Dtarget=x86_64-linux-musl`; `-Dtarget=x86_64-macos -Dmacos-sdk=…`; `-Dshell=headless` | the program builds for a target that is not the host, and with either shell |
 
 ## Open
 
 | |
 |---|
-| The macOS shell |
+| The macOS shell has been started only with `--smoke`: no person has used the window, and it has not run with the owner started, on a network, or against a controller |
+| The interface is typed, not chosen from those found; a port is set only in `desktop.conf` |
+| `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
 | The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run on a network or against a controller, and `tools/check-discovery.py`, changed to start it, has not been run since |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |
