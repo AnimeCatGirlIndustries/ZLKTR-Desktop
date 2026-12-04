@@ -1,4 +1,4 @@
-//! The desktop's engine: no OS, no UI (docs/spec/platform.md). It takes `std.Io` and an
+//! The desktop's engine: no OS, no UI (docs/architecture.md). It takes `std.Io` and an
 //! allocator from its host and drives zlktr-core's pure code.
 pub const net = struct {
     /// A stream's bytes for one of core's links.

@@ -1,0 +1,82 @@
+# macOS
+
+What is particular to the first platform. The shell's shape is in [shell.md](shell.md).
+What is measured is under "Known"; the rest is **Proposed**.
+
+## Known
+
+Found while `zlktr serve` was run on this platform; `platforms/posix/Network.zig` is the
+code that lives with these.
+
+| Fact | Evidence |
+|---|---|
+| Local-network privacy is judged for the process responsible for the launch, not for the binary. Raw multicast `sendto` from a process started by an agent's terminal failed with `EHOSTUNREACH`, and Network.framework reported the cause as local network denied; the same binary started from the person's own terminal sent and received | `../xz-vault/runs/zlktr-desktop/20261125-discovery-pairing/` (the failure), `20261125-discovery-lifecycle/` (the SDK diagnostics), `20261125-native-recheck/` (the passing run: four packet captures and `result.json`) |
+| A send refused that way looks like an unreachable host. Discovery reports the stage and the error and retries; serving is untouched | `src/app/net/Discovery.zig`, the retry test |
+| The multicast socket shares UDP 5353 with the system's responder (`SO_REUSEADDR`, `SO_REUSEPORT`), is bound to one interface (`IP_BOUND_IF`, `IP_MULTICAST_IF`), and reads each datagram's interface, destination and TTL from its control data | `platforms/posix/Network.zig`, "kernel UDP metadata retains source, destination, interface, TTL and truncation" |
+| An interface's link state is its media status where the driver gives one, else its up and running flags. A down and up between two checks with the same address is not seen | `platforms/posix/Interfaces.zig` |
+| File names come back in the form they were written and compare without regard to normalisation; a controller compares bytes | core's rule: a path is bytes, written to a drive as read |
+| Finder and Spotlight write `.Spotlight-V100`, `.fseventsd`, `.Trashes` and `._*` onto a drive | passed over by a scan ([library.md](library.md)) |
+
+## Proposed
+
+### The build
+
+| Topic | |
+|---|---|
+| One command | `zig build` makes `zig-out/ZLKTR.app` on a macOS target; no Xcode project and no second build system |
+| Needs | Zig 0.17.1 and the macOS SDK (Xcode's or the command-line tools') for the frameworks' headers and stubs |
+| Objective-C | compiled by Zig's C compiler as sources of the shell's module, with ARC and warnings as errors |
+| Frameworks | AppKit; AudioToolbox and CoreAudio with playback |
+| The other architecture | `-Dtarget=x86_64-macos` (or `aarch64-macos`) with `-Dmacos-sdk=<path>`: off the host's own architecture Zig is not given the SDK and must be told |
+| The bundle | `Contents/MacOS/zlktr`, `Contents/Info.plist`, `Contents/Resources/` for the icon |
+| Checked on every build | the shell compiles and the bundle is made; the bridge's types match the header ([shell.md](shell.md)) |
+
+`build/macos.zig` holds the bundle's steps; `build.zig` names targets and steps only.
+
+### Info.plist
+
+| Key | Value | For |
+|---|---|---|
+| `CFBundleIdentifier` | `com.zlktr.desktop` | |
+| `CFBundleExecutable` | `zlktr` | |
+| `LSMinimumSystemVersion` | 13.0 | |
+| `NSLocalNetworkUsageDescription` | a sentence saying controllers are found and served on the local network | the permission's prompt |
+| `NSBonjourServices` | `_zlktr._tcp` | the same |
+| `NSHighResolutionCapable` | true | |
+
+### Permissions
+
+| Permission | When asked | If refused |
+|---|---|---|
+| Local network | at the first announcement or the first connection to a controller | discovery reports it in the window's own words and keeps retrying; a person who allows it later needs no restart |
+| Folders | none while the application is not sandboxed: a folder chosen in the panel is read by path | |
+
+### Signing
+
+| Stage | Signature | Consequence |
+|---|---|---|
+| Development | the linker's ad-hoc signature | a rebuilt binary is a new identity to the system: a permission granted may be asked again |
+| For anyone else's computer | a Developer ID, the hardened runtime, notarisation | needs a team identity; none is installed on the workstation |
+
+### Secrets
+
+For sign-in and a library's private signing key, when they exist: the data-protection
+keychain, items readable after first unlock, this device only and never synchronised, so
+a migrated or restored computer is linked again and not taken for a clone. It needs the
+team identity above.
+
+### Staying awake
+
+While a controller has a file open on this computer the application holds a power
+assertion against idle sleep and App Nap, and the window says so.
+
+## Open
+
+| |
+|---|
+| Whether raw multicast from a signed bundle needs more than the two plist keys on the current system: to be checked with the first signed build |
+| Whether to sandbox: a sandboxed application keeps a security-scoped bookmark a root and a keychain access group |
+| A team identity, notarisation, and how an installed copy is updated |
+| The minimum system version, taken as 13.0 without a machine below the workstation's to try it on |
+| An unattended computer (a venue's): a user's keychain is locked after a restart until someone logs in |
+| An icon |

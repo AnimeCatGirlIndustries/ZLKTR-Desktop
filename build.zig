@@ -1,4 +1,4 @@
-//! Targets and steps only; one file a concern under build/ (docs/spec/platform.md).
+//! Targets and steps only; one file a concern under build/ (docs/architecture.md).
 //!
 //! | Step              | Makes                                                         |
 //! |-------------------|---------------------------------------------------------------|

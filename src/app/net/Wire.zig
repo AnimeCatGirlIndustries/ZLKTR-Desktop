@@ -1,7 +1,7 @@
 //! A TCP stream's bytes, for one of zlktr-core's links: some bytes received into the space
 //! a link gives, and a link's bytes sent whole. Nothing here knows 9P: gathering bytes into
 //! messages, and holding a message until it is sent, are the link's (core's
-//! docs/spec/ninep.md, The link). The seal (core plan step 15) will sit in the link.
+//! docs/spec/ninep.md, The link). The seal is the link's.
 const std = @import("std");
 const Io = std.Io;
 
