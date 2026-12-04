@@ -3,12 +3,14 @@
     .version = "0.0.0",
     .fingerprint = 0xe88e99d45a9b9946, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
-    // zlktr-core is found by path (build/core.zig), pinned by hash later.
+    // zlktr-core is taken at the commit core.lock names (build/core.zig).
     .dependencies = .{},
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "build",
+        "core.lock",
+        "platforms",
         "src",
     },
 }
