@@ -63,20 +63,22 @@ loader runs, then the device starts; stopping is the reverse.
 
 ## What it needs that does not exist yet
 
-| Need | Where it is today | Moves by |
+| Need | Where it is | State |
 |---|---|---|
-| Decoders: PCM unpacking, FLAC, MP3 | `zlktr-xz` `src/deck/codec`, pure | planned to core, a plan of its own |
-| Conversion of a file's rate | `zlktr-xz` `src/deck/disk/convert.zig`, pure | planned to core |
-| Waveforms as pages land | `zlktr-xz` `src/deck/waveform`, pure | planned to core |
+| Decoders: PCM unpacking, FLAC, MP3 | core: `audio.pcm`, `audio.flac`, and the module `zlktr_mp3` over minimp3 | in core |
+| Conversion of a file's rate | `zlktr-xz` `src/deck/disk/convert.zig`, pure | planned to core: a chunk's file frames, and the chunk made as `[2]f32`, with the chunk size and both rates as parameters |
+| Waveforms as pages land | core: `audio.waveform` | in core |
 | A block made from pages | `zlktr-xz` `src/deck/engine/block.zig`, pure | undecided |
 | The arena: pages, their format, the read under a writer | `zlktr-xz` `src/deck/arena`, pure but for its mapping | undecided |
 | The deck's model: transport, tempo, jog | `zlktr-xz` `src/deck/engine`, after its refactors | planned to core |
 | A mix of more than one deck to one device | nowhere: each deck of a controller has its own device | to be designed |
 | A loader for a computer | the controller's is its own and stays there | the desktop's, over core's decoders |
 
-The controller's engine runs at 44,100 Hz in blocks of 128 frames. A computer's device is
-commonly 48,000 Hz and asks for frames in its own counts, so the desktop's callback either
-sets the device to the engine's rate or converts once at the output with core's resampler.
+The controller's engine runs at 44,100 Hz in blocks of 128 frames. A file is converted to
+that rate once, at its load, as the controller converts it, so a track sounds the same on
+both. A computer's device is commonly 48,000 Hz and asks for frames in its own counts, so
+the desktop's callback either sets the device to the engine's rate or converts once more at
+the output with core's resampler.
 
 ## Open
 
