@@ -1,2 +1,51 @@
+# Zig build output and caches
 .zig-cache/
 zig-out/
+
+# Local working state: scratch worktrees, run copies, agent sessions
+.tmp/
+.claude/
+
+# Python tools (run with uv)
+.venv/
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# Editors
+.vscode/
+.idea/
+*.swp
+xcuserdata/
+*.xcuserstate
+
+# The application's own data, if a run points ZLKTR_DATA inside the tree
+desktop.conf
+desktop.conf.new
+
+# Logs, captures and run evidence: these belong in ../xz-vault, never here
+*.log
+*.pcap
+*.pcapng
+*.trace
+
+# Secrets and signing material
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+*.der
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
