@@ -24,7 +24,7 @@ the name `shell`.
 |---|---|---|
 | `wake()` | "something was published or said": callable from any task, returns at once; the shell reads on its own thread | built |
 | `data` | the directory the application's own files are kept in | built |
-| `network` | discovery's sockets and interface facts for an interface a person named; the options of an accepted connection; a TCP listener that refuses a port another server holds (`platforms/posix`) | built |
+| `network` | the networks this computer is on now; discovery's sockets and interface facts for the one chosen; the options of an accepted connection; a TCP listener that refuses a port another server holds (`platforms/posix`) | built |
 | `awake(hold)` | hold off idle sleep while a controller plays from this computer | not built |
 | `volumes` | drives appearing and leaving, as messages to the owner | with drives |
 | `secrets` | a named secret stored for this device only | with sign-in |
@@ -61,6 +61,7 @@ and says as lines on standard output. It has no flags and decides nothing.
 | `this uid=… name="…" port=… interface=… address=… discovery=…` | when the section moves |
 | `share folder="…" library=… connections=…`, or `share none connections=…` | |
 | `devices N`, then `device UID kind=… name="…" address=…:… heard=yes\|no paired=yes\|no` each | |
+| `networks N`, then `network NAME address=…` each | |
 | `pairing code=… seconds=… tries=… outward=yes\|no`, or `pairing none outward=…` | |
 | `refused LINE: WHY` | a line that is no command, or one the application could not take |
 
@@ -105,7 +106,7 @@ The window:
 |---|---|---|
 | Name | this computer's name | `name` |
 | Sharing | the folder shared, or nothing | `share`, through the system's folder panel; `share` alone |
-| Announce on | the interface asked for; and, beside it, the port served, connections, and discovery's standing | `announce` |
+| Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, and connections | `announce`, with the name chosen or alone |
 | Pairing code | this computer's code with its seconds and tries left | `show_code`, `hide_code` |
 | Devices | each device heard or paired: name, kind, address, heard, paired | `pair`, for the row selected, by a sheet that takes the six digits |
 | Activity | the events as they are said, and each command the application could not take | |
@@ -129,8 +130,8 @@ files are in a directory of its own under the system's temporary directory.
 
 | |
 |---|
-| The macOS shell has been started only with `--smoke`: no person has used the window, and it has not run with the owner started, on a network, or against a controller |
-| In the window the interface is typed, not chosen from those found, and there is no field for the port: it is set in `desktop.conf` |
+| The window has been opened and looked at by a person; it has not been run against a controller, and whether its announcement reaches the network is not yet confirmed |
+| The window has no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
 | The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run on a network or against a controller, and `tools/check-discovery.py`, changed to start it, has not been run since |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |

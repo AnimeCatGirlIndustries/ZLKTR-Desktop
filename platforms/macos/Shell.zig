@@ -66,7 +66,7 @@ pub fn host(self: *Shell) app.Host {
         .context = self,
         .wake = wake,
         .data = self.data,
-        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted, .listen = platform_network.listen },
+        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted, .networks = platform_network.networks, .listen = platform_network.listen },
     };
 }
 
@@ -151,6 +151,19 @@ export fn zl_read_devices(out: [*c]c.ZlDevice) c_int {
     return @intCast(read.len);
 }
 
+export fn zl_read_networks(out: [*c]c.ZlNetwork) c_int {
+    var networks: [State.networks_most]State.Network = undefined;
+    const read = (application orelse return -1).state.networks.read(&networks) orelse return -1;
+    for (networks[0..read.len], 0..) |network, i| {
+        out[i] = .{
+            .name = text(c.ZL_INTERFACE_MOST, network.name.slice()),
+            .name_len = network.name.len,
+            .address = network.address,
+        };
+    }
+    return @intCast(read.len);
+}
+
 export fn zl_take_event(out: [*c]c.ZlEvent) bool {
     var event: State.Event = undefined;
     if (!(application orelse return false).state.events.pop(&event)) return false;
@@ -170,11 +183,12 @@ comptime {
     std.debug.assert(c.ZL_PATH_MOST == State.Path.max);
     std.debug.assert(c.ZL_INTERFACE_MOST == State.Interface.max);
     std.debug.assert(c.ZL_DEVICES_MOST == State.devices_most);
+    std.debug.assert(c.ZL_NETWORKS_MOST == State.networks_most);
     std.debug.assert(c.ZL_EVENT_MOST == State.Event.text_most);
     std.debug.assert(c.ZL_CODE_DIGITS == State.Pairing.digits);
     for (std.meta.tags(@FieldType(State.Device, "kind"))) |kind| std.debug.assert(@tagName(kind).len <= c.ZL_KIND_MOST);
     // Every function exported here has the type the header declares for it.
-    for (.{ "zl_post", "zl_read_this", "zl_read_share", "zl_read_pairing", "zl_read_devices", "zl_take_event" }) |name| {
+    for (.{ "zl_post", "zl_read_this", "zl_read_share", "zl_read_pairing", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
         const here = @TypeOf(@field(Shell, name));
         const declared = @TypeOf(@field(c, name));
         if (here != declared) @compileError(name ++ " is " ++ @typeName(here) ++ " here and " ++ @typeName(declared) ++ " in zlktr.h");

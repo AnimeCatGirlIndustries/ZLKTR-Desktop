@@ -7,6 +7,7 @@
 //!     this ...               this computer: uid, name, port, interface, address, discovery
 //!     share ...              the folder served, its library's name, connections
 //!     devices N              then a `device` line each: uid, kind, name, address, heard, paired
+//!     networks N             then a `network` line each: the interface's name and its address
 //!     pairing ...            this computer's code while one is shown; an outward pairing
 //!     refused TEXT           a line that was no command, or one the application could not take
 //!
@@ -36,6 +37,7 @@ const Seen = struct {
     this: u32 = 0,
     share: u32 = 0,
     devices: u32 = 0,
+    networks: u32 = 0,
     pairing: u32 = 0,
 };
 
@@ -64,7 +66,7 @@ pub fn host(self: *Shell) app.Host {
         .context = self,
         .wake = wake,
         .data = self.data,
-        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted, .listen = platform_network.listen },
+        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted, .networks = platform_network.networks, .listen = platform_network.listen },
     };
 }
 
@@ -184,6 +186,16 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
             }
         } else self.woken.set(self.io);
     }
+    if (state.networks.generation() != seen.networks) {
+        var networks: [State.networks_most]State.Network = undefined;
+        if (state.networks.read(&networks)) |read| {
+            seen.networks = read.generation;
+            try out.print("networks {d}\n", .{read.len});
+            for (networks[0..read.len]) |n| {
+                try out.print("network {s} address={d}.{d}.{d}.{d}\n", .{ n.name.slice(), n.address[0], n.address[1], n.address[2], n.address[3] });
+            }
+        } else self.woken.set(self.io);
+    }
     if (state.pairing.generation() != seen.pairing) {
         var pairing: State.Pairing = undefined;
         if (state.pairing.read(&pairing)) |generation| {
@@ -235,7 +247,7 @@ test "a line posts its command, what is published is written as lines, a line th
     try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nshow_code\n");
 
     const wanted = [_][]const u8{
-        "event 1 listening on 127.0.0.1:",
+        "event 1 listening on port ",
         " name=\"Booth\" ",
         "share none connections=0\n",
         "devices 0\n",

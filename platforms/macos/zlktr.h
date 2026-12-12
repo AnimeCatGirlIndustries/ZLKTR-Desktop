@@ -17,6 +17,7 @@
 #define ZL_INTERFACE_MOST 15
 #define ZL_KIND_MOST 8
 #define ZL_DEVICES_MOST 16
+#define ZL_NETWORKS_MOST 8
 #define ZL_EVENT_MOST 506
 #define ZL_CODE_DIGITS 6
 
@@ -53,6 +54,13 @@ typedef struct {
     bool paired;
 } ZlDevice;
 
+/* A network this computer is on now, which a controller could reach it by. */
+typedef struct {
+    char name[ZL_INTERFACE_MOST];
+    uint16_t name_len;
+    uint8_t address[4];
+} ZlNetwork;
+
 typedef struct {
     bool showing;
     char code[ZL_CODE_DIGITS];
@@ -81,6 +89,8 @@ bool zl_read_share(ZlShare *out);
 bool zl_read_pairing(ZlPairing *out);
 /* The devices, into out[0..ZL_DEVICES_MOST): how many, or -1 when it met a write. */
 int zl_read_devices(ZlDevice *out);
+/* The networks, into out[0..ZL_NETWORKS_MOST): how many, or -1 when it met a write. */
+int zl_read_networks(ZlNetwork *out);
 /* The next event not yet taken; false when there is none. */
 bool zl_take_event(ZlEvent *out);
 

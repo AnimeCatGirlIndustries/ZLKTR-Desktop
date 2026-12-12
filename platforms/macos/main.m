@@ -21,7 +21,7 @@ static NSString *text(const char *bytes, size_t len) {
     NSWindow *_window;
     NSTextField *_name;
     NSTextField *_folder;
-    NSTextField *_interface;
+    NSPopUpButton *_network;
     NSTextField *_status;
     NSTextField *_code;
     NSButton *_pair;
@@ -34,6 +34,11 @@ static NSString *text(const char *bytes, size_t len) {
     ZlPairing _pairing;
     ZlDevice _devices[ZL_DEVICES_MOST];
     NSInteger _deviceCount;
+    ZlNetwork _networks[ZL_NETWORKS_MOST];
+    NSInteger _networkCount;
+    // What the menu of networks was last built from: it is built again only when they or
+    // the choice differ, so a menu the person has open is not replaced under them.
+    NSString *_menuBuiltFrom;
     BOOL _read;
     NSMutableArray<NSString *> *_events;
 }
@@ -106,8 +111,10 @@ static NSString *text(const char *bytes, size_t len) {
     _name = [self field:@selector(nameChanged:) width:260];
     _folder = [self label:@""];
     [_folder setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
-    _interface = [self field:@selector(interfaceChanged:) width:120];
-    _interface.placeholderString = @"en0";
+    _network = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    _network.target = self;
+    _network.action = @selector(networkChosen:);
+    [_network.widthAnchor constraintGreaterThanOrEqualToConstant:200].active = YES;
     _status = [self label:@""];
     _status.textColor = NSColor.secondaryLabelColor;
     _code = [self label:@""];
@@ -130,7 +137,8 @@ static NSString *text(const char *bytes, size_t len) {
             [NSButton buttonWithTitle:@"Choose…" target:self action:@selector(chooseFolder:)],
             [NSButton buttonWithTitle:@"Stop Sharing" target:self action:@selector(stopSharing:)]
         ]],
-        [self row:@[ [self caption:@"Announce on"], _interface, _status ]],
+        [self row:@[ [self caption:@"Announce on"], _network ]],
+        [self row:@[ [self caption:@""], _status ]],
         [self row:@[
             [self caption:@"Pairing code"], _code,
             [NSButton buttonWithTitle:@"Show Code" target:self action:@selector(showCode:)],
@@ -183,6 +191,12 @@ static NSString *text(const char *bytes, size_t len) {
         memcpy(_devices, devices, sizeof devices);
         _deviceCount = count;
     } else again = YES;
+    ZlNetwork networks[ZL_NETWORKS_MOST];
+    count = zl_read_networks(networks);
+    if (count >= 0) {
+        memcpy(_networks, networks, sizeof networks);
+        _networkCount = count;
+    } else again = YES;
     if (!again) _read = YES;
 
     ZlEvent event;
@@ -194,23 +208,20 @@ static NSString *text(const char *bytes, size_t len) {
 
     // A field being typed in is the person's until they are done with it.
     if (_name.currentEditor == nil) _name.stringValue = text(_this.name, _this.name_len);
-    if (_interface.currentEditor == nil) _interface.stringValue = text(_this.ifname, _this.ifname_len);
+    [self buildNetworkMenu];
     _folder.stringValue = _share.folder_len != 0 ? text(_share.folder, _share.folder_len) : @"Nothing";
 
     NSMutableString *status = [NSMutableString string];
-    if (_this.port != 0) [status appendFormat:@"Serving on port %u", _this.port]; else [status appendString:@"Not listening"];
-    [status appendFormat:@" · %u connected", _share.connections];
-    switch (_this.discovery) {
-        case 1:
-            [status appendFormat:@" · announced at %u.%u.%u.%u", _this.address[0], _this.address[1], _this.address[2], _this.address[3]];
-            break;
-        case 2:
-            [status appendString:@" · discovery unavailable, trying again"];
-            break;
-        default:
-            [status appendString:@" · not announced"];
-            break;
+    if (_this.port == 0) {
+        [status appendString:@"Not listening"];
+    } else if (_this.discovery == 1) {
+        [status appendFormat:@"Serving at %u.%u.%u.%u:%u, and announced there", _this.address[0], _this.address[1], _this.address[2], _this.address[3], _this.port];
+    } else if (_this.discovery == 2) {
+        [status appendFormat:@"Serving on port %u; the announcement is failing and is tried again (see Activity)", _this.port];
+    } else {
+        [status appendFormat:@"Serving on port %u, not announced: controllers will not find this computer", _this.port];
     }
+    [status appendFormat:@" · %u connected", _share.connections];
     _status.stringValue = status;
 
     if (_pairing.showing) {
@@ -231,6 +242,36 @@ static NSString *text(const char *bytes, size_t len) {
     }
     // A section that met a write is read again at once.
     if (again) zl_shell_wake();
+}
+
+// The menu of networks: none, each network found, and the one asked for when it is not
+// among them. Each item holds the interface's name; the first holds none.
+- (void)buildNetworkMenu {
+    NSString *chosen = text(_this.ifname, _this.ifname_len);
+    NSMutableString *from = [NSMutableString stringWithFormat:@"%@|", chosen];
+    for (NSInteger i = 0; i < _networkCount; i++) {
+        const ZlNetwork *n = &_networks[i];
+        [from appendFormat:@"%@=%u.%u.%u.%u|", text(n->name, n->name_len), n->address[0], n->address[1], n->address[2], n->address[3]];
+    }
+    if ([from isEqualToString:_menuBuiltFrom]) return;
+    _menuBuiltFrom = from;
+
+    [_network removeAllItems];
+    [_network addItemWithTitle:@"Not announced"];
+    NSInteger selected = 0;
+    for (NSInteger i = 0; i < _networkCount; i++) {
+        const ZlNetwork *n = &_networks[i];
+        NSString *name = text(n->name, n->name_len);
+        [_network addItemWithTitle:[NSString stringWithFormat:@"%@ — %u.%u.%u.%u", name, n->address[0], n->address[1], n->address[2], n->address[3]]];
+        _network.lastItem.representedObject = name;
+        if ([name isEqualToString:chosen]) selected = i + 1;
+    }
+    if (chosen.length != 0 && selected == 0) {
+        [_network addItemWithTitle:[NSString stringWithFormat:@"%@ — not connected", chosen]];
+        _network.lastItem.representedObject = chosen;
+        selected = _network.numberOfItems - 1;
+    }
+    [_network selectItemAtIndex:selected];
 }
 
 - (BOOL)filled {
@@ -290,10 +331,10 @@ static NSString *text(const char *bytes, size_t len) {
     [self post:[@"name " stringByAppendingString:_name.stringValue]];
 }
 
-- (void)interfaceChanged:(id)sender {
+- (void)networkChosen:(id)sender {
     (void)sender;
-    NSString *interface = [_interface.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    [self post:interface.length != 0 ? [@"announce " stringByAppendingString:interface] : @"announce"];
+    NSString *name = _network.selectedItem.representedObject;
+    [self post:name != nil ? [@"announce " stringByAppendingString:name] : @"announce"];
 }
 
 - (void)chooseFolder:(id)sender {

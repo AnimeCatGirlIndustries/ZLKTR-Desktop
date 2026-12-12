@@ -76,6 +76,9 @@ announcing: Io.Group = .init,
 tasks: Io.Group = .init,
 
 known: [State.devices_most]?Known = @splat(null),
+/// The networks this computer is on, as the platform last gave them.
+networks: [State.networks_most]State.Network = undefined,
+networks_len: usize = 0,
 /// The folder shared, as published: its real path.
 folder: State.Path = .{},
 discovery: @FieldType(State.This, "discovery") = .off,
@@ -94,6 +97,8 @@ published: struct {
     share: State.Share = .{},
     devices: [State.devices_most]State.Device = undefined,
     devices_len: usize = 0,
+    networks: [State.networks_most]State.Network = undefined,
+    networks_len: usize = 0,
     pairing: State.Pairing = .{},
 } = .{},
 
@@ -125,6 +130,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     };
     self.shared.setName(self.kept.name.slice());
     if (fresh) self.keep();
+    self.networks_len = host.network.networks(io, &self.networks);
     self.publish();
 }
 
@@ -145,6 +151,14 @@ pub fn run(self: *App) Io.Cancelable!void {
         if (self.open(folder.slice())) |opened| self.shareIs(opened);
     }
     self.serve();
+    // Nobody has yet said where discovery runs: with one network to be found on, it is
+    // that one, and it is kept as the choice. With several, a person chooses.
+    if (!self.kept.interface_chosen and self.networks_len == 1) {
+        self.kept.interface = self.networks[0].name;
+        self.kept.interface_chosen = true;
+        self.keep();
+        self.say("announcing on {s}: the one network this computer is on", .{self.networks[0].name.slice()});
+    }
     if (self.kept.interface) |interface| self.announce(interface.slice());
     self.tasks.concurrent(io, clock, .{self}) catch self.say("no task for the clock: a code's seconds will not count down", .{});
     self.publish();
@@ -212,7 +226,9 @@ fn take(self: *App, message: Message) void {
         },
         .pairing_over => self.pairing_outward = false,
         .say => |line| self.say("{s}", .{line.slice()}),
-        .tick => {},
+        // each second: the networks are looked at again; the code's seconds are counted
+        // at every publication
+        .tick => self.networks_len = self.host.network.networks(self.io, &self.networks),
     }
 }
 
@@ -257,6 +273,7 @@ fn obey(self: *App, command: Command) void {
         },
         .announce => |interface| {
             self.kept.interface = interface;
+            self.kept.interface_chosen = true;
             self.keep();
             self.announce(if (interface) |i| i.slice() else null);
         },
@@ -326,7 +343,7 @@ fn listen(self: *App) void {
         self.say("cannot listen on port {d}: {s}", .{ port, @errorName(e) });
         return;
     };
-    self.say("listening on {s}:{d}", .{ if (self.options.loopback) "127.0.0.1" else "0.0.0.0", self.listener.?.socket.address.getPort() });
+    self.say("listening on port {d}, {s}", .{ self.listener.?.socket.address.getPort(), if (self.options.loopback) "on this computer only" else "on every network this computer is on" });
 }
 
 fn serve(self: *App) void {
@@ -605,6 +622,17 @@ fn publish(self: *App) void {
         _ = self.state.devices.publish(devices[0..count]);
         @memcpy(self.published.devices[0..count], devices[0..count]);
         self.published.devices_len = count;
+        self.moved = true;
+    }
+
+    const networks = self.networks[0..self.networks_len];
+    const same_networks = networks.len == self.published.networks_len and for (networks, self.published.networks[0..networks.len]) |a, b| {
+        if (!std.meta.eql(a, b)) break false;
+    } else true;
+    if (self.unpublished or !same_networks) {
+        _ = self.state.networks.publish(networks);
+        @memcpy(self.published.networks[0..networks.len], networks);
+        self.published.networks_len = networks.len;
         self.moved = true;
     }
 

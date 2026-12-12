@@ -68,7 +68,7 @@ its own.
 | Announced | `_zlktr._tcp`, with PTR, SRV, TXT (`uid`, `kind=desktop`, `name`) and A together, as a controller's decoder requires; twice at start, a second apart. A goodbye (TTL 0) is sent before the socket closes, best effort |
 | Heard | other devices' announcements and answers, kept by core's machine (eight devices); a question a minute |
 | Answers | held at least 50 ms after the question, at most one a second |
-| One interface, by name | the socket joins 224.0.0.251:5353 on it and shares the port with the system's responder. Its address may change; another interface is never followed |
+| One interface, by name | the socket joins 224.0.0.251:5353 on it and shares the port with the system's responder. Its address may change; another interface is never followed. Which one is the person's choice from the networks found, or the application's at a first start with exactly one ([app.md](app.md)) |
 | A datagram is taken only from that interface | by its ingress index, and addressed to the group or to the interface's own address. Truncated datagrams, and ones whose interface is unknown, are dropped |
 | The interface is checked at most a second apart | a change withdraws the announcement where it can, closes the socket, joins again and announces the new address under the same uid and port |
 | A failed attempt | closes its socket and is tried again after 1, 2, 4, 8, 16, then 30 s; the delay resets after a minute announced |
@@ -77,7 +77,7 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 19 in `src/app`, 8 in `platforms/posix`, 1 in
+`zig build test` on the host, loopback only: 20 in `src/app`, 9 in `platforms/posix`, 1 in
 `platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
@@ -87,6 +87,7 @@ its own.
 | a second connection is served while the first is open and idle; requests outstanding together are each answered | a task a connection; answers out of order |
 | a receive waiting on an idle peer is canceled, and says so | cancellation |
 | `platforms/posix`: a port one server listens on is refused to a second, and is free again when the first has gone | the listener |
+| `platforms/posix`: the networks found are each an interface once, never the loopback, at an address a device could reach | the networks |
 | discovery retries open, send and receive failures, then withdraws before closing on cancellation | the retry ladder, each failure reported with its stage, and the goodbye's order |
 | address changes cancel pending replies; idle link loss and rejoin rebuild only discovery | the interface's life |
 | the desktop's announcement holds its PTR, SRV, TXT and A as the deck reads them | the records |
@@ -110,7 +111,6 @@ discovery machine; its evidence is `../xz-vault/sittings/20261125-ninep-browser/
 
 | Change | |
 |---|---|
-| The interface is chosen in the window from those found | with the macOS shell; today it is named in a command |
 | What is served is the library | `lib/<uid>/` gains what core's `tree.md` gives a library when core has it; the shared folder becomes the library's roots, and what a controller browses is the deck view ([library.md](library.md)) |
 | A track is loaded onto a controller's deck from here | by writing to the controller's `/dev`-like tree, which exposes its decks and controls as files. Allowed for a paired controller, refused by the controller on a locked or heard deck, and a setting here turns it off |
 

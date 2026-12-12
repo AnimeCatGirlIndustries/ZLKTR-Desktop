@@ -49,7 +49,7 @@ reads, the window the ones it makes from what the person did.
 | `name TEXT` | the name this computer announces and its `device` record gives: 1 to 32 bytes, no control characters. Discovery is started again under it |
 | `share FOLDER`, or `share` | the folder served at `lib/<library>/audio`; alone, nothing is shared. Every connection is closed first, so the folder changes under none. A folder that cannot be opened is said, and the share stands |
 | `port N` | the TCP port served on; 0 for any free one. Serving and discovery are started again on it |
-| `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name or one of its addresses; alone, discovery stops |
+| `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name or one of its addresses; alone, discovery stops. Either is kept as the person's choice |
 | `pair DEVICE DIGITS` | pairs with a device as its client, by the six digits it shows, and keeps the key for its connection back. One pairing at a time |
 | `show_code` | issues this computer's own code, for a device that asks to attach: a minute, three tries |
 | `hide_code` | withdraws it |
@@ -75,6 +75,7 @@ write. Every section is published once at the start.
 |---|---|
 | `this` | uid, name, the port listened on (0 while not listening), the interface asked for, the address announced, and discovery's standing: off, announced, retrying |
 | `share` | the folder's real path (empty for none), its library's name in the tree, connections being served |
+| `networks` | up to 8 networks this computer is on now, which a controller could reach it by: each interface that is up, can multicast and is not the loopback, with its IPv4 address. Looked at again each second |
 | `devices` | up to 16 devices heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held. A device neither heard nor paired is let go |
 | `pairing` | this computer's code while one is shown, with its seconds and tries left; whether a pairing with another device is under way |
 
@@ -87,13 +88,13 @@ is then missing.
 
 | Said | When |
 |---|---|
-| `listening on ADDRESS:PORT`; `cannot listen on port N: WHY` | at the start and at `port` |
+| `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
 | `sharing FOLDER as lib/LIBRARY/audio`; `sharing nothing`; `cannot share FOLDER: WHY` | at the start and at `share` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
 | `attached, sealed: UID by the code shown` or `by its key` | a client attached; every attached connection is sealed |
 | `code DIGITS shown: a minute, 3 tries`; `code spent: UID paired by it`; `code lapsed`; `code ended: its tries were spent`; `code withdrawn` | this computer's code |
 | `paired with UID`; `pairing failed: WHY` | a pairing with another device |
-| `announced on INTERFACE at ADDRESS`; `discovery unavailable (STAGE: WHY); again in N s; serving is untouched` | discovery |
+| `announcing on INTERFACE: the one network this computer is on`; `announced on INTERFACE at ADDRESS`; `discovery unavailable (STAGE: WHY); again in N s; serving is untouched` | discovery |
 | `heard KIND "NAME" UID at ADDRESS:PORT`; `UID is no longer heard` | the devices heard |
 | `listed UID /PATH: N entries`, after a line an entry; `fetched UID /PATH: N bytes, hash H`; `list failed: WHY`; `fetch failed: WHY` | the client side |
 | `... refused: WHY` | a command that could not be carried out |
@@ -110,10 +111,16 @@ stopped answering); as a server, that the connection closed.
 | Kept | Not kept |
 |---|---|
 | `uid`, drawn at the first run | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
-| `name`, `port` (5640 until set), `share`, `interface` | a code |
+| `name`, `port` (5640 until set), `share`, `interface`: where discovery runs, or empty for off | a code |
 
 A file that is not there, or a line that is not understood, leaves its default: the
 application starts either way.
+
+Until the file holds an `interface` line nobody has chosen where discovery runs. At a
+start in that state, with exactly one network found, the application runs discovery on it
+and keeps that as the choice, so a computer on one network is found with nothing set.
+With several, or none, discovery waits to be told. Once chosen, on or off, the
+application does not choose again.
 
 ## Tests
 
@@ -124,6 +131,7 @@ application starts either way.
 | `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `share`; a refusal in words; the same uid, name and share at a second run |
 | a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
 | the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`; a wrong key refused; serving through discovery's retries |
+| with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
 | `Command.zig`: each command's line; a line that is no command says why | the text form |
 | `Store.zig`: what is saved is what is loaded; a line that is not understood changes nothing | the store |
 

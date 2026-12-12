@@ -6,6 +6,7 @@ const Io = std.Io;
 const posix = std.posix;
 const mdns = @import("zlktr_core").constants.mdns;
 const Discovery = @import("app").net.Discovery;
+const State = @import("app").State;
 const Interfaces = @import("Interfaces.zig");
 
 pub fn advertisement(io: Io, selection: []const u8) !Discovery.Options {
@@ -110,6 +111,24 @@ fn decodeControl(packet: *Discovery.Datagram, bytes: []const u8) !void {
     }
 }
 
+/// The networks this computer is on now: each interface that is up, can multicast and is
+/// not the loopback, once, with its first IPv4 address a device could reach.
+pub fn networks(io: Io, out: *[State.networks_most]State.Network) usize {
+    const list = Interfaces.snapshot(io) catch return 0;
+    var count: usize = 0;
+    for (list.rows[0..list.count]) |row| {
+        if (!row.available or !Interfaces.validAddress(row.address)) continue;
+        const name = row.name.toSlice();
+        const listed = for (out[0..count]) |network| {
+            if (std.mem.eql(u8, network.name.slice(), name)) break true;
+        } else false;
+        if (listed or count == out.len) continue;
+        out[count] = .{ .name = State.Interface.of(name).?, .address = row.address };
+        count += 1;
+    }
+    return count;
+}
+
 /// A TCP listener at an IPv4 address. A restart finds its port free at once
 /// (`SO_REUSEADDR`), and a port another server listens on is refused: `SO_REUSEPORT`,
 /// which `std.Io`'s own option also sets, would let two servers share it and the system
@@ -194,6 +213,17 @@ fn stop(_: posix.SIG) callconv(.c) void {
 
 test {
     _ = Interfaces;
+}
+
+test "the networks found are each an interface once, never the loopback, at an address a device could reach" {
+    const t = std.testing;
+    var found: [State.networks_most]State.Network = undefined;
+    const count = networks(t.io, &found);
+    for (found[0..count], 0..) |network, i| {
+        try t.expect(network.name.len != 0);
+        try t.expect(Interfaces.validAddress(network.address));
+        for (found[0..i]) |earlier| try t.expect(!std.mem.eql(u8, earlier.name.slice(), network.name.slice()));
+    }
 }
 
 test "a port one server listens on is refused to a second, and is free again when the first has gone" {

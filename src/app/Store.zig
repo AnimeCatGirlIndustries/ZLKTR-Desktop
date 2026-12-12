@@ -20,7 +20,11 @@ pub const Kept = struct {
     name: State.Name = State.Name.of(default_name).?,
     port: u16 = default_port,
     share: ?State.Path = null,
+    /// Where discovery runs; none when it is off.
     interface: ?State.Interface = null,
+    /// A person, or the first run, has said where discovery runs or that it does not:
+    /// until then the application may choose.
+    interface_chosen: bool = false,
 };
 
 /// What the file holds. A file that is not there, or a line that is not understood, leaves
@@ -49,7 +53,9 @@ fn parse(bytes: []const u8) Kept {
         } else if (std.mem.eql(u8, key, "share")) {
             if (value.len != 0) kept.share = State.Path.of(value);
         } else if (std.mem.eql(u8, key, "interface")) {
-            if (value.len != 0) kept.interface = State.Interface.of(value);
+            // the key alone says discovery was chosen off
+            kept.interface_chosen = true;
+            kept.interface = if (value.len != 0) State.Interface.of(value) else null;
         }
     }
     return kept;
@@ -60,7 +66,7 @@ fn format(kept: *const Kept, buffer: *[bytes_most]u8) []const u8 {
     if (kept.uid) |uid| w.print("uid = {x:0>16}\n", .{uid.value()}) catch unreachable;
     w.print("name = {s}\nport = {d}\n", .{ kept.name.slice(), kept.port }) catch unreachable;
     if (kept.share) |share| w.print("share = {s}\n", .{share.slice()}) catch unreachable;
-    if (kept.interface) |interface| w.print("interface = {s}\n", .{interface.slice()}) catch unreachable;
+    if (kept.interface_chosen) w.print("interface = {s}\n", .{if (kept.interface) |interface| interface.slice() else ""}) catch unreachable;
     return w.buffered();
 }
 
@@ -78,7 +84,7 @@ test "what is saved is what is loaded" {
     defer tmp.cleanup();
     // nothing there: the defaults, and no uid
     const fresh = load(t.io, tmp.dir);
-    try t.expect(fresh.uid == null and fresh.share == null and fresh.interface == null);
+    try t.expect(fresh.uid == null and fresh.share == null and fresh.interface == null and !fresh.interface_chosen);
     try t.expectEqualStrings(default_name, fresh.name.slice());
     try t.expectEqual(default_port, fresh.port);
 
@@ -88,6 +94,7 @@ test "what is saved is what is loaded" {
         .port = 5700,
         .share = State.Path.of("/Volumes/Music/Sets = 2026").?,
         .interface = State.Interface.of("en0").?,
+        .interface_chosen = true,
     };
     try save(t.io, tmp.dir, &kept);
     const again = load(t.io, tmp.dir);
@@ -97,6 +104,13 @@ test "what is saved is what is loaded" {
     // a value may hold an equals sign: only the first on a line divides
     try t.expectEqualStrings("/Volumes/Music/Sets = 2026", again.share.?.slice());
     try t.expectEqualStrings("en0", again.interface.?.slice());
+
+    // discovery chosen off is kept as chosen: the application does not choose again
+    var off = kept;
+    off.interface = null;
+    try save(t.io, tmp.dir, &off);
+    const quiet = load(t.io, tmp.dir);
+    try t.expect(quiet.interface == null and quiet.interface_chosen);
 }
 
 test "a line that is not understood changes nothing" {

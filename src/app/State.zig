@@ -74,6 +74,15 @@ pub const Device = struct {
 
 pub const devices_most = 16;
 
+/// A network this computer is on now, which a controller could reach it by: an interface
+/// that is up and can multicast, and its IPv4 address.
+pub const Network = struct {
+    name: Interface = .{},
+    address: [4]u8 = @splat(0),
+};
+
+pub const networks_most = 8;
+
 pub const Pairing = struct {
     pub const digits = core.constants.ninep.pairing.code_digits;
 
@@ -104,6 +113,7 @@ pub const Events = rt.Ring(Event, .{ .capacity = 256, .element_bytes = 512 });
 this: rt.Published(This) = .{},
 share: rt.Published(Share) = .{},
 devices: rt.PublishedList(Device, devices_most) = .{},
+networks: rt.PublishedList(Network, networks_most) = .{},
 pairing: rt.Published(Pairing) = .{},
 /// The owner pushes; the one shell pops.
 events: Events = .{},

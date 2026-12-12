@@ -71,6 +71,10 @@ const Shell = struct {
         while (true) if (self.app.state.devices.read(into)) |got| return into[0..got.len];
     }
 
+    fn networks(self: *Shell, into: *[State.networks_most]State.Network) []State.Network {
+        while (true) if (self.app.state.networks.read(into)) |got| return into[0..got.len];
+    }
+
     fn drain(self: *Shell) !void {
         var event: State.Event = undefined;
         while (self.app.state.events.pop(&event)) {
@@ -110,7 +114,16 @@ fn noDiscovery(_: Io, _: []const u8) anyerror!Discovery.Options {
     return error.NoDiscoveryInThisTest;
 }
 
-const quiet: Host.Network = .{ .advertisement = noDiscovery, .accepted = null, .listen = null };
+fn noNetworks(_: Io, _: *[State.networks_most]State.Network) usize {
+    return 0;
+}
+
+fn oneNetwork(_: Io, out: *[State.networks_most]State.Network) usize {
+    out[0] = .{ .name = State.Interface.of("test0").?, .address = .{ 192, 0, 2, 20 } };
+    return 1;
+}
+
+const quiet: Host.Network = .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = null };
 
 fn connect(io: Io, port: u16) !Io.net.Stream {
     return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
@@ -147,7 +160,7 @@ test "commands change what is published, and what is kept outlasts the applicati
     const folder = try music.real(io);
 
     try shell.start();
-    try shell.hear("listening on 127.0.0.1:");
+    try shell.hear("listening on port ");
     const first = shell.read("this");
     try testing.expect(first.uid != 0 and first.port != 0);
     try testing.expectEqualStrings(Store.default_name, first.name.slice());
@@ -275,7 +288,7 @@ fn controller(io: Io, listener: *Io.net.Server, host: *T.Host, connections: usiz
 
 test "the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched" {
     const io = testing.io;
-    var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null, .listen = null });
+    var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null, .networks = noNetworks, .listen = null });
     defer shell.close();
     var music = Music.make();
     defer music.tmp.cleanup();
@@ -359,4 +372,42 @@ test "the application pairs with a controller, which then resumes into it while 
     // a device no key is held for is refused in words
     try shell.post("list 00000000000000ff");
     try shell.hear("list refused: that device is not known");
+}
+
+test "with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off" {
+    const io = testing.io;
+    var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null, .networks = oneNetwork, .listen = null });
+    defer shell.close();
+    discovery_opens.store(0, .release);
+
+    try shell.start();
+    try shell.hear("announcing on test0: the one network this computer is on");
+    // discovery was started on it: here its socket cannot be made, which is said
+    try shell.hear("discovery unavailable (opening: TestDiscoveryUnavailable)");
+    try testing.expectEqualStrings("test0", shell.read("this").interface.slice());
+    var found: [State.networks_most]State.Network = undefined;
+    const networks = shell.networks(&found);
+    try testing.expectEqual(@as(usize, 1), networks.len);
+    try testing.expectEqualStrings("test0", networks[0].name.slice());
+    try testing.expectEqual([4]u8{ 192, 0, 2, 20 }, networks[0].address);
+
+    // a person turns it off
+    try shell.post("announce");
+    for (0..500) |_| {
+        if (shell.read("this").interface.len == 0) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    } else return error.StillAnnouncing;
+    shell.stop();
+
+    // and it stays off at the next start, the one network still there
+    shell.said.clearRetainingCapacity();
+    shell.last_event = 0;
+    const opens = discovery_opens.load(.acquire);
+    try shell.start();
+    defer shell.stop();
+    try shell.hear("listening on port ");
+    try io.sleep(.fromMilliseconds(100), .awake);
+    try testing.expect(!try shell.has("announcing on test0"));
+    try testing.expectEqual(@as(usize, 0), shell.read("this").interface.len);
+    try testing.expectEqual(opens, discovery_opens.load(.acquire));
 }

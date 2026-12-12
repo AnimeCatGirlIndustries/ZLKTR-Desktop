@@ -4,6 +4,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Discovery = @import("net/Discovery.zig");
+const State = @import("State.zig");
 
 context: *anyopaque,
 /// Something was published or said. Called from any task; returns at once. The shell
@@ -18,6 +19,8 @@ pub const Network = struct {
     advertisement: *const fn (io: Io, interface: []const u8) anyerror!Discovery.Options,
     /// The options of a connection just accepted.
     accepted: ?*const fn (stream: Io.net.Stream) void,
+    /// The networks this computer is on now, into `out`: how many.
+    networks: *const fn (io: Io, out: *[State.networks_most]State.Network) usize,
     /// A TCP listener at an address, refused when another server holds its port; null
     /// where `std.Io`'s own listener is to be used.
     listen: ?*const fn (address: Io.net.IpAddress) anyerror!Io.net.Server,
