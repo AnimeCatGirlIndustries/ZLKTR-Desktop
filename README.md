@@ -19,9 +19,10 @@ pair 192.0.2.30:564 123456
 
 The commands are in [docs/spec/app.md](docs/spec/app.md).
 
-Needs Zig 0.17.1 and a checkout of [ZLKTR-Core](../zlktr-core)'s repository beside this
-one (`-Dzlktr-core=PATH` names another); core is built at the commit `core.lock` names,
-whatever that checkout holds.
+Needs Zig 0.17.1 and a checkout of [ZLKTR-Core](../zlktr-core)'s repository: the one
+beside this one, which inside the ZLKTR umbrella repository is its `zlktr-core` submodule
+(`-Dzlktr-core=PATH` names another). Core is built at the commit `core.lock` names,
+whatever that checkout holds, so the checkout needs core's whole history.
 
 | Path | Holds |
 |---|---|

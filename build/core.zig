@@ -6,10 +6,12 @@
 //! two builds of one commit of this project are of one core; and this program and the
 //! controller's, which pins core the same way, can be shown to share a wire.
 //!
-//! The repository is found through a checkout of it, in this order: `-Dzlktr-core=PATH`;
-//! the environment's ZLKTR_CORE; `zlktr-core` beside the main checkout, found through git's
-//! common directory, so the same answer comes from the main checkout and from every
-//! worktree. Any checkout or worktree of core serves, since they share their commits.
+//! The repository is found through a checkout of it, in this order (core's docs/design.md,
+//! Builds): `-Dzlktr-core=PATH`; the environment's ZLKTR_CORE; inside the umbrella
+//! repository, which holds every component as a submodule, the umbrella's `zlktr-core`;
+//! standalone, `zlktr-core` beside the main checkout. The last two are found through git,
+//! so the same answer comes from a checkout and from every worktree of it. Any checkout or
+//! worktree of core serves, since they share their commits.
 const std = @import("std");
 
 var checkout: ?[]const u8 = null;
@@ -26,8 +28,17 @@ pub fn path(b: *std.Build) []const u8 {
 }
 
 fn beside(b: *std.Build) []const u8 {
-    const common = b.run(&.{ "git", "-C", b.root.root_dir.path orelse ".", "rev-parse", "--path-format=absolute", "--git-common-dir" });
-    const main_checkout = std.fs.path.dirname(std.mem.trimEnd(u8, common, "\n")) orelse @panic("git's common directory has no parent");
+    const root = b.root.root_dir.path orelse ".";
+    // A submodule of the umbrella: git names the umbrella's working tree.
+    const umbrella = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", root, "rev-parse", "--show-superproject-working-tree" }), "\n");
+    if (umbrella.len != 0) return b.pathJoin(&.{ umbrella, "zlktr-core" });
+    const common = std.mem.trimEnd(u8, b.run(&.{ "git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir" }), "\n");
+    // A worktree of such a submodule: its common directory is the umbrella's
+    // `.git/modules/<name>`, and git names no superproject from it.
+    if (std.mem.indexOf(u8, common, "/.git/modules/")) |at| return b.pathJoin(&.{ common[0..at], "zlktr-core" });
+    // Standalone: the common directory is the main checkout's `.git`, and core lies
+    // beside that checkout.
+    const main_checkout = std.fs.path.dirname(common) orelse @panic("git's common directory has no parent");
     const projects = std.fs.path.dirname(main_checkout) orelse @panic("the main checkout has no parent");
     return b.pathJoin(&.{ projects, "zlktr-core" });
 }
