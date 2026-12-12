@@ -21,6 +21,8 @@ const Shell = struct {
     data: std.testing.TmpDir,
     network: Host.Network,
     wakes: std.atomic.Value(u32) = .init(0),
+    published_events: std.atomic.Value(u32) = .init(0),
+    active: bool = false,
     app: *App = undefined,
     owner: Io.Future(Io.Cancelable!void) = undefined,
     /// Every event taken so far, a line each.
@@ -35,24 +37,32 @@ const Shell = struct {
     }
 
     fn close(self: *Shell) void {
+        if (self.active) self.stop();
         self.said.deinit(testing.allocator);
         self.data.cleanup();
     }
 
     fn woke(context: *anyopaque) void {
         const self: *Shell = @ptrCast(@alignCast(context));
+        // The owner pushes events before publishing the corresponding state. Only
+        // consume up to the event number seen at the end of this publication.
+        self.published_events.store(self.app.events_said, .release);
         _ = self.wakes.fetchAdd(1, .monotonic);
     }
 
     /// The application started over this shell's data.
     fn start(self: *Shell) !void {
         self.app = try testing.allocator.create(App);
+        errdefer testing.allocator.destroy(self.app);
+        self.published_events.store(0, .release);
         self.app.init(self.io, testing.allocator, .{ .context = self, .wake = woke, .data = self.data.dir, .network = self.network }, .{ .loopback = true });
         self.owner = try self.io.concurrent(App.run, .{self.app});
+        self.active = true;
     }
 
     fn stop(self: *Shell) void {
         self.owner.cancel(self.io) catch {};
+        self.active = false;
         testing.allocator.destroy(self.app);
     }
 
@@ -77,7 +87,9 @@ const Shell = struct {
 
     fn drain(self: *Shell) !void {
         var event: State.Event = undefined;
-        while (self.app.state.events.pop(&event)) {
+        const published = self.published_events.load(.acquire);
+        while (self.last_event < published) {
+            try testing.expect(self.app.state.events.pop(&event));
             // every event arrives, in order: none was lost to a full ring
             try testing.expectEqual(self.last_event + 1, event.number);
             self.last_event = event.number;
@@ -250,6 +262,7 @@ test "a code is shown only when asked for; a client pairs by it, reads a file, a
     try testing.expectEqual(@as(u8, 1), shell.read("share").connections);
 
     // a code withdrawn is said, and is gone
+    shell.said.clearRetainingCapacity();
     try shell.post("show_code");
     try shell.hear("shown: a minute");
     try shell.post("hide_code");
