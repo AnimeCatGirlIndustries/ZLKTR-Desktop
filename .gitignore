@@ -29,7 +29,7 @@ xcuserdata/
 desktop.conf
 desktop.conf.new
 
-# Logs, captures and run evidence: these belong in ../xz-vault, never here
+# Logs, captures and run evidence: kept outside the repository, never here
 *.log
 *.pcap
 *.pcapng
