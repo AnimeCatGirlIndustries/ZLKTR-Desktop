@@ -8,16 +8,16 @@ in "Shows it works" has been seen; a passing test is not a run on the unit.
 | | Step | Makes | Removes | Shows it works | Waits on | State |
 |---|---|---|---|---|---|---|
 | 1 | The documents | this set | the earlier specs, the streaming set, the findings; `test/discovery-peer.zig` and `tools/check-discovery-peer.py`, which named a file deleted earlier | `zig build test` | | done |
-| 2 | The application, headless | `src/main.zig`; `App`, `Command`, `State`, `Host`, `Store` over the network code; `platforms/headless`; the uid kept; devices heard published; this computer's code issued on request; pairing with a device heard or at an address; a device's tree listed and fetched | `src/cli`; `FakeDeck` as shipped code (the tests keep a controller of their own); every printed line of the network's, now a report | the tests, driving commands and reading sections and events ([spec/app.md](spec/app.md), [spec/shell.md](spec/shell.md)) | | done, but for a run as a process: `tools/check-discovery.py` against the headless shell, and a controller against it |
-| 3 | The macOS shell | `platforms/macos`; `build/macos.zig`; `ZLKTR.app` with one window: this computer, the share, the pairing code, the devices, the activity; `core.lock` | | `zlktr --smoke`; the bridge's type check; both architectures build; **a person uses the window; on the unit, a controller on `zlktr-xz`'s main pairs with the application, connects back, browses and plays from it** | 2; a sitting at the unit | built and smoke-run on both architectures; core pinned by `core.lock`. Not done: the window in front of a person; the run on the unit |
-| 4 | Roots and the scan | `src/app/library`: roots, the scan job, the files table in memory; roots served to a controller; folders dropped on the window | the single shared folder | a real folder of several thousand files scanned and cancelled; the table scrolls while a scan runs; a controller plays from a root | 3 | |
+| 2 | The application, headless | `src/main.zig`; `App`, `Command`, `State`, `Host`, `Store` over the network code; `platforms/headless`; the uid kept; devices heard published; this computer's code issued on request; pairing with a device heard or at an address; a device's tree listed and fetched | `src/cli`; `FakeDeck` as shipped code (the tests keep a controller of their own); every printed line of the network's, now a report | the tests, driving commands and reading sections and events ([spec/app.md](spec/app.md), [spec/shell.md](spec/shell.md)) | | done. Run as two processes on loopback: pairing, the return by key, list, fetch, the port's refusal, a signal's stop. Not run: on a network, `tools/check-discovery.py`, against a controller |
+| 3 | The macOS shell | `platforms/macos`; `build/macos.zig`; `ZLKTR.app` with one window: this computer, the share, the pairing code, the devices, the activity; `core.lock` | | `zlktr --smoke`; the bridge's type check; both architectures build; **a person uses the window; on the unit, a controller on `zlktr-xz`'s main pairs with the application, connects back, browses and plays from it** | 2; a sitting at the unit | built and smoke-run on both architectures; core pinned by `core.lock`. Not done: the window in front of a person; the run on the unit, which now runs an image on the sealed link |
+| 4 | Roots and the scan | `src/app/library`: roots, the scan job reading each file through core (header, audio key, texts, Serato's data), the files table in memory; roots served to a controller; folders dropped on the window | the single shared folder | a real folder of several thousand files scanned and cancelled; the table scrolls while a scan runs; a controller plays from a root | 3 | |
 | 5 | Signing | a Developer ID build, hardened, notarised | | a signed bundle announces and serves on a second computer | a team identity | |
-| 6 | The local library | this build's `zlktr_library` (threads and the write-ahead log on); a service thread a library; import; the tracks table over `page`; lists | the files table in memory | 43,669 tracks imported and browsed by every sort; a second scan changes nothing | core's L2, L6, L7, L11, L12, L13, L14; the columnar track store's design, where it changes the tables | |
+| 6 | The local library | this build's `zlktr_library` (threads and the write-ahead log on); a service thread a library; import; the tracks table over `page`; lists | the files table in memory | 43,669 tracks imported and browsed by every sort; a second scan changes nothing | core's L2, L6, L7, L11, L12, L14; the track store (L17), where it changes the tables | |
 | 7 | Drives | volumes; a drive's library opened; a list synced to a drive mounted here; eject | | a list synced to a drive is opened and played by a controller with no further work | 6; core's L4, L5, L9; core's file-name test on the unit | |
 | 8 | A controller's drive from here | the deck view served; the same sync to a drive that is in a controller; a snapshot of that drive; a track loaded onto a deck through the controller's `/dev`-like tree | | a list synced over the network gives the drive the mounted sync gives; a set played on the unit appears here; a track sent while a deck plays, with nothing starved | 7; core's client writes, sync records and tree, with the `/dev`-like tree's design; `zlktr-xz`'s served tree | |
-| 9 | Playback | `src/render`; `Host.output`; a loader; one track auditioned | | a track plays here and sounds as it does on the unit; a scan and a sync running meanwhile cost no underrun | core's decoders; the decision on the block and the arena | |
+| 9 | Playback | `src/render`; `Host.output`; a loader; one track auditioned | | a track plays here and sounds as it does on the unit; a scan and a sync running meanwhile cost no underrun | the decision on the block and the arena. Core's decoders, conversion and waveforms are there | |
 | 10 | The account | sign-in by a code shown here; secrets; the library's objects pushed and pulled | | a second computer signed in holds the same library | 5; 6; `zlktr-server` | |
-| 11 | A deck here | the controller's deck model and screen run in a window | | the same inputs give the same frames and the same picture as the emulator | 9; core's deck model, `draw` and scene | |
+| 11 | A deck here | the controller's deck model and screen run in a window | | the same inputs give the same frames and the same picture as the emulator | 9; the deck's step, state and commands in core. Its `draw`, `scene`, `jog` and `control` are there | |
 
 Steps 4 and 5 wait on nothing in another project and may go in either order. Steps 6
 onward are ordered by what they wait on, not by the desktop's choice.
@@ -42,14 +42,18 @@ replacement in the headless shell, and its owner is told the new command:
 
 ## Asked of other projects
 
+What is still owed. What has arrived: a track's text from its tags, the decoders, the
+conversion, the waveforms, a directory's page, the jog, the controls' meaning, drawing and
+the screen as data are all in core at the commit `core.lock` names.
+
 | Of | What | For step |
 |---|---|---|
 | core's library plan | the tables settled (its C1, C3, C6); the statements, the service, import and the scan's reconciliation (L2, L6, L7, L11, L12) | 6 |
 | core's library plan | the service's ops: [spec/library.md](spec/library.md)'s table is the desktop's draft | 6 |
-| core's library plan | a reader for text tags: title, artist, album, genre, year, key (L13); SQLite tested there with threads and the write-ahead log on (L14) | 6; the reader shown in 4 as soon as it exists |
+| core's library plan | SQLite tested there with threads and the write-ahead log on (L14) | 6 |
 | core | an MP3's audio region, so an MP3 has a key (its C5) | 6 |
-| core, `zlktr-xz` | the decoders, conversion and waveforms moved to core; a decision on the block and the arena | 9 |
-| core, with the desktop and `zlktr-xz` | the columnar track store's design; the `/dev`-like tree's files; one name for a snapshot | 6, 8 |
+| core, `zlktr-xz` | a decision on the block and the arena; the deck's step, state and commands moved to core | 9, 11 |
+| core, with the desktop and `zlktr-xz` | the track store (proposed there: L17); the `/dev`-like tree's files; one name for a snapshot | 6, 8 |
 | core's 9P plan and library plan | a play written back to the library it was played from: the `played` command on `ctl`, and the one write path it uses (L15) | 6; refused or kept in the file's tag before then ([spec/net.md](spec/net.md)) |
 | core, `zlktr-xz` | a controller on the sealed link run against this computer (core's 9P plan, H5) | 3 |
 | core | `third_party` and the schema's file in its package's paths, if the desktop is ever to take it by hash | 6 |

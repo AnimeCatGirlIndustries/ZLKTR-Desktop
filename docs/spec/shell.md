@@ -130,7 +130,7 @@ files are in a directory of its own under the system's temporary directory.
 | |
 |---|
 | The macOS shell has been started only with `--smoke`: no person has used the window, and it has not run with the owner started, on a network, or against a controller |
-| The interface is typed, not chosen from those found; a port is set only in `desktop.conf` |
+| In the window the interface is typed, not chosen from those found, and there is no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
 | The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run on a network or against a controller, and `tools/check-discovery.py`, changed to start it, has not been run since |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |

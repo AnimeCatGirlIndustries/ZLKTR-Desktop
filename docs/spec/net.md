@@ -115,7 +115,8 @@ discovery machine; its evidence is `../xz-vault/sittings/20261125-ninep-browser/
 | A track is loaded onto a controller's deck from here | by writing to the controller's `/dev`-like tree, which exposes its decks and controls as files. Allowed for a paired controller, refused by the controller on a locked or heard deck, and a setting here turns it off |
 
 Proposed in core (`../zlktr-core/docs/ninep-plan.md`, "A play written back to the library
-it came from"), and this computer's part as the device that holds the library:
+it came from"); core holds the command's grammar (`ctl`) and the refusal `not_kept`. This
+computer's part, as the device that holds the library, is not built:
 
 | Change | |
 |---|---|
@@ -134,11 +135,11 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | |
 |---|
-| A controller on core's sealed link has not been run against this computer's server, and the application as it now is has not been run against a controller at all. The server running on the workstation for sittings is an earlier build that a sealed controller cannot open a session with |
+| The application has not been run against a controller. The unit runs an image built on core's sealed link, the same wire this application speaks; the run that pairs them, connects back, browses and plays is still to be made |
 | A folder swapped for a link below the shared folder is followed; an open beneath the root that follows nothing would close it |
 | An interface that goes down and up with the same address between two checks is missed; a route-event source would see it |
 | More than one interface at once; probing and conflict; known-answer suppression; unicast replies |
 | The `/dev`-like tree's files, and whether this computer serves the same shape: core's `tree.md`, with `zlktr-xz` |
-| Whether a play is taken before the library has a database (plan steps 2 to 5), when keeping it means rewriting a tag in the person's audio file, or refused `read_only` until step 6 |
+| This computer serves no `ctl`, so a play made from what it serves is not kept: core's rule is that a holder with no `ctl` is a play forgotten. Whether a play is kept before the library has a database, when keeping it means rewriting a tag in the person's audio file, is undecided |
 | A read is not held to a deadline here. A controller drops a connection whose read takes too long, so audio a controller has loaded may need reading ahead |
 | What happens when the person refuses the platform's local-network permission ([macos.md](macos.md)) |

@@ -61,10 +61,11 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 |---|---|---|
 | 9P | the codec, pairing, the client and server machines, the link and its seal, the pairs table | sockets, a task a connection, the tree's nodes over this computer's files |
 | Discovery | the mDNS codec, the records, the machine that announces, answers and keeps the devices heard | the socket and its join, the interface's facts, retry |
-| A file's audio | the header readers, the tags, Serato's data, the audio key | opening the file and handing bytes over |
+| A file's audio | the header readers, a track's text from its tags, Serato's data, the audio key, the decoders | opening the file and handing bytes over |
 | The library | the tables, open and create, the statements, the browse, the write batch, the service; import's mapping from a file's facts to its rows; the scan's reconciliation; the container | the walk of a root, which thread turns each library's service, the jobs and their progress, drives appearing and leaving |
 | Sorting text | the sort key | |
-| Playback | the resampler; the decoders, conversion and waveforms as they move from `zlktr-xz`; the deck's model and block when they move | the audio device, the thread it calls on, the loader's reads |
+| Playback | the resampler, the decoders, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean; the deck's step and block when they move | the audio device, the thread it calls on, the loader's reads |
+| The deck's screen | drawing as a list of commands (`draw`) and the screen as data (`scene`) | a display for it, when a deck runs here |
 | What a person sees | | every window |
 
 Core's state for each row is in `../zlktr-core/docs/plan.md`; what the desktop waits on is

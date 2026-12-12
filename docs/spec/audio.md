@@ -9,7 +9,8 @@ keep, so that playback is added without moving anything.
 The computer plays through its own audio device: first one track auditioned from the
 library, later a deck that runs here as it runs on the controller. It sounds as the
 controller does because it runs the controller's code: core's resampler at the shared
-shape, and the controller's decoders, block and deck model as each moves to core.
+shape, core's decoders and conversion, and the controller's block and deck model as each
+moves to core.
 
 ## The separation
 
@@ -61,16 +62,17 @@ and its channels can be chosen for a cue output later.
 Start and stop order: the device's format is fixed, the arena and rings are placed, the
 loader runs, then the device starts; stopping is the reverse.
 
-## What it needs that does not exist yet
+## What it needs, and where each is
 
 | Need | Where it is | State |
 |---|---|---|
 | Decoders: PCM unpacking, FLAC, MP3 | core: `audio.pcm`, `audio.flac`, and the module `zlktr_mp3` over minimp3 | in core |
-| Conversion of a file's rate | `zlktr-xz` `src/deck/disk/convert.zig`, pure | planned to core: a chunk's file frames, and the chunk made as `[2]f32`, with the chunk size and both rates as parameters |
+| Conversion of a file's rate | core: `audio.convert`. `Convert(target_rate, chunk_frames)` gives `fits(file_rate, file_frames)`, asked first; `needs`, the file's frames a chunk reads; and `make`, the chunk as `[2]f32`, a block at a time, exact at its edges in any order. A converted track's length is `units.framesAt` | in core |
 | Waveforms as pages land | core: `audio.waveform` | in core |
 | A block made from pages | `zlktr-xz` `src/deck/engine/block.zig`, pure | undecided |
 | The arena: pages, their format, the read under a writer | `zlktr-xz` `src/deck/arena`, pure but for its mapping | undecided |
-| The deck's model: transport, tempo, jog | `zlktr-xz` `src/deck/engine`, after its refactors | planned to core |
+| The jog's tracker and the platter's state machine; what a deck's controls mean | core: `jog`, `control` | in core |
+| The deck's step, state and commands | `zlktr-xz` `src/deck/engine/deck.zig`, `command.zig` | planned to core |
 | A mix of more than one deck to one device | nowhere: each deck of a controller has its own device | to be designed |
 | A loader for a computer | the controller's is its own and stays there | the desktop's, over core's decoders |
 

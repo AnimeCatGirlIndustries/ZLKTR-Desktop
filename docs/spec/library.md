@@ -12,15 +12,17 @@ around them and what it asks core to hold.
 |---|---|---|
 | A file's header, its audio region, its embedded picture | core `audio` | built; stereo 16 and 24-bit WAV and AIFF, FLAC, MP3 with an encoder tag. Other files are refused by a word |
 | What identifies a file's audio | core `audio_key` | built; an MP3 has none yet |
-| Serato's grid, cues and loops; a tempo tag | core `tags`, `serato` | built for WAV, AIFF, FLAC |
-| Title, artist, album, genre, year, key as text | core | absent; planned (L13) |
+| Serato's grid, cues and loops | core `tags`, `serato` | built |
+| A track's text: title, artist, album, genre, year, label, remixer, producer, comment, the key's text; its tempo, its rating in stars, its count of plays | core `tags.texts` | built, from ID3v2 in a WAV, an AIFF and an MP3, and from a FLAC's comments |
 | Text ordered the same on every device | core `sortkey` | built |
 | From a file's facts to its rows | core, import | planned (L11) |
 | New, unchanged, changed, moved, missing | core, the scan's reconciliation | planned (L12) |
 | The tables; open and create; the statements; the browse; the write batch | core `zlktr_library` | open and create built; the tables proposed and unsettled; the rest planned (L2, L6) |
 | The database as ops handed over and results taken later | core, the service | planned (L7) |
 | Migration, compaction, what is worked out from plays, a drive checked | core `library_admin` | planned (L9) |
-| Waveforms, decoding | core, moving from `zlktr-xz` | planned there |
+| Decoding; a file converted to the engine's rate; the overview and detail waveforms | core `audio.pcm`, `audio.flac`, the module `zlktr_mp3`; `audio.convert`; `audio.waveform` | built |
+| A directory's page, sorted and bounded | core `listing.Page` | built |
+| The tracks as columns | core, the track store | proposed (L17) |
 | Walking a root; reading a file's bytes; which thread turns a service; jobs and their progress; drives arriving and leaving; folder access | the desktop | this document |
 
 ## The library's form
@@ -28,7 +30,7 @@ around them and what it asks core to hold.
 | Part | Held in | State |
 |---|---|---|
 | Library data: lists, history, sessions, plays, filters | SQLite, one file a library | core's tables, unsettled |
-| Track data | a columnar store that lists refer to by track, read over 9P as any file is | a direction with no design: its format, what a track's columns are, one file a track or a library, and how a controller reads a column at an offset. Core's to write, with the desktop and `zlktr-xz`; it meets core's container |
+| Track data | a columnar store that lists refer to by track, read over 9P as any file is | proposed in core (`../zlktr-core/docs/spec/store.md`, its L17): an Arrow file held as an entry of core's container. Nothing of it is built |
 
 What follows is written against core's tables as they stand. Where track data moves out of
 SQLite, import still makes it and the service still pages it; what changes is where a row
@@ -53,7 +55,7 @@ nothing about rows.
 ```
 walk a folder ─► for each regular file with a known extension
                    open, and give core a source that reads at an offset
-                   core: header ─► audio region ─► audio key; Serato's objects; tempo; picture found
+                   core: header ─► audio region ─► audio key; the texts; Serato's objects; picture found
                  ─► one Scanned value to the owner
 ```
 
@@ -66,14 +68,16 @@ walk a folder ─► for each regular file with a known extension
 | A scan never runs on the main thread or the owner | |
 
 `Scanned` is the scan's whole output and the input of core's import: the path under its
-root, size and modification time, core's `audio.Header`, the audio key, Serato's grid and
-markers as core decoded them, the tempo, and where the picture lies.
+root, size and modification time, core's `audio.Header`, the audio key, the track's texts
+with its tempo, rating and count of plays as core's `tags.texts` read them, Serato's grid
+and markers as core decoded them, and where the picture lies.
 
 ### Before the database (plan step 4)
 
-The owner keeps the `Scanned` values in memory and publishes them as a table: file, folder,
-format, rate, bits, length, tempo, and core's word where a controller would refuse it. It
-is ordered by core's sort key on the file's name. Nothing is stored, and no row of any
+The owner keeps the `Scanned` values in memory and publishes them as a table: title,
+artist, album, tempo, rating, length, format, rate, bits, file and folder, and core's word
+where a controller would refuse the file. It is ordered by core's sort key on the column
+chosen. Nothing is stored, and no row of any
 table is made: the tables are unsettled in core, and nothing here is built on them.
 
 Roots are served to a controller as `lib/<library>/audio/<root>/…` in place of the one
@@ -146,10 +150,9 @@ a mounted drive and a controller are its two implementations.
 | |
 |---|
 | All of it is unbuilt |
-| Core's tables are unsettled, and every step past open and create waits on them: the questions are C1 to C8 of core's library plan |
-| No reader for text tags exists in core yet (its L13). Until one does, a file's title and artist cannot be shown or stored |
+| Core's tables are unsettled, and every step past open and create waits on them: the questions are in core's library plan, "For Colin" |
 | An MP3 has no audio key until core defines its region |
-| The columnar track store's design, above; core's tables may change shape with it |
+| The track store is a proposal in core; its tables may change shape with it |
 | "Snapshot" also names the portable copy of a library a device serves in core's specs; the two are to be named apart or made one, in core |
 | Whether a file core refuses (mono, 32-bit, float, M4A) is listed in a library at all |
 | Musical key: core asks the desktop to propose the stored cases |
