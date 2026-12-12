@@ -101,12 +101,21 @@ independent decoder (python-zeroconf): both announcements, an answer, the uid ag
 9P challenge, the goodbye. It starts the headless shell; it has not been run since it was
 changed to.
 
-On the unit, with the application as `ZLKTR.app` at the commit that gave the window its
-menu of networks, against a controller on core's sealed link: the application paired with
-the controller and the controller read files from it. Pairing in the window is made from a
-row of Devices, which holds what discovery heard, and the controller reaches this computer
-by its announcement: so both directions of discovery worked from the bundle. This is the
-owner's report of the run; nothing of it was captured. Not reported: which files, on which decks, and whether they were heard.
+On the unit, 2026-12-12, the owner at the unit and at this computer: the application as
+`ZLKTR.app` built from `cc91b0e` (core `171a8c4`), against the controller's flash root
+built from its `8a878cf` (core `92a8597`, on the sealed link).
+
+| What was done | Result |
+|---|---|
+| The application opened for the first time with no interface chosen and one network found | the system asked for the local-network permission; allowed |
+| Pairing with the controller from the window | paired |
+| The controller reading from this computer | files were sent over |
+
+Pairing in the window is made from a row of Devices, which holds only what discovery
+heard, and the controller reaches this computer by its announcement: so the announcement
+left the bundle and the controller's was received, and the sealed resume and the reads
+worked between the two cores. No number was taken: not which files or how many, on which
+decks, how long a load took, or whether a track was heard.
 
 Earlier, before the seal and before core's discovery machine, the desktop's `zlktr serve`
 at `2d1e8fe` against the controller's RAM trials, the owner at the unit with the desktop's
