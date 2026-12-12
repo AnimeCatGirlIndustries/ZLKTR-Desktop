@@ -150,7 +150,7 @@ a mounted drive and a controller are its two implementations.
 | |
 |---|
 | All of it is unbuilt |
-| Core's tables are unsettled, and every step past open and create waits on them: the questions are in core's library plan, "For Colin" |
+| Core's tables are unsettled, and every step past open and create waits on them: the questions are the open ones in core's library plan |
 | An MP3 has no audio key until core defines its region |
 | The track store is a proposal in core; its tables may change shape with it |
 | "Snapshot" also names the portable copy of a library a device serves in core's specs; the two are to be named apart or made one, in core |
