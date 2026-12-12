@@ -130,10 +130,10 @@ files are in a directory of its own under the system's temporary directory.
 
 | |
 |---|
-| The window has been opened and looked at by a person; it has not been run against a controller, and whether its announcement reaches the network is not yet confirmed |
+| The window has been used by a person against the unit: the permission asked for, the controller paired with, files read from this computer. That is its whole use so far; nothing of it was captured |
 | The window has no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
-| The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run on a network or against a controller, and `tools/check-discovery.py`, changed to start it, has not been run since |
+| The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run on a network or against a controller (the window has), and `tools/check-discovery.py`, changed to start it, has not been run since |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |
 | Accessibility labels and keyboard paths for every control; drag and drop onto the window |

@@ -10,6 +10,7 @@ is the code that lives with these.
 
 | Fact | Evidence |
 |---|---|
+| The bundle, with the linker's ad-hoc signature and the two local-network keys in its Info.plist, is asked for the local-network permission by the system when it first announces; once allowed, its announcement is sent and other devices' are received, with no entitlement | the owner's report of the application's first run against the unit; nothing captured |
 | Local-network privacy is judged for the process responsible for the launch, not for the binary. Raw multicast `sendto` from a process started by an agent's terminal failed with `EHOSTUNREACH`, and Network.framework reported the cause as local network denied; the same binary started from the person's own terminal sent and received | `../xz-vault/runs/zlktr-desktop/20261125-discovery-pairing/` (the failure), `20261125-discovery-lifecycle/` (the SDK diagnostics), `20261125-native-recheck/` (the passing run: four packet captures and `result.json`) |
 | A send refused that way looks like an unreachable host. Discovery reports the stage and the error and retries; serving is untouched | `src/app/net/Discovery.zig`, the retry test |
 | The multicast socket shares UDP 5353 with the system's responder (`SO_REUSEADDR`, `SO_REUSEPORT`), is bound to one interface (`IP_BOUND_IF`, `IP_MULTICAST_IF`), and reads each datagram's interface, destination and TTL from its control data | `platforms/posix/Network.zig`, "kernel UDP metadata retains source, destination, interface, TTL and truncation" |
@@ -50,7 +51,7 @@ Made by the build, from `build/macos.zig`.
 
 | Permission | When asked | If refused |
 |---|---|---|
-| Local network | at the first announcement or the first connection to a controller | discovery reports it in the window's own words and keeps retrying; a person who allows it later needs no restart |
+| Local network | at the first announcement or the first connection to a controller: seen | refused: discovery reports it in the window's own words and keeps retrying; a person who allows it later needs no restart. Not tried |
 | Folders | none while the application is not sandboxed: a folder chosen in the panel is read by path | |
 
 ### Signing
@@ -76,7 +77,7 @@ assertion against idle sleep and App Nap, and the window says so.
 
 | |
 |---|
-| Whether raw multicast from a signed bundle needs more than the two plist keys on the current system: to be checked with the first signed build |
+| Whether a bundle signed with a team identity behaves as the ad-hoc one does for local-network permission: to be checked with the first signed build |
 | Whether to sandbox: a sandboxed application keeps a security-scoped bookmark a root and a keychain access group |
 | A team identity, notarisation, and how an installed copy is updated |
 | The oldest system supported: nothing has been built or run for one older than the workstation's |

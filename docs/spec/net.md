@@ -101,10 +101,18 @@ independent decoder (python-zeroconf): both announcements, an answer, the uid ag
 9P challenge, the goodbye. It starts the headless shell; it has not been run since it was
 changed to.
 
-On the unit, with an earlier build that printed where this one reports: a controller
-paired, found this computer, connected back, browsed `lib/<library>/audio` and loaded and
-played files from it on both decks. That run was before the seal and before core's
-discovery machine; its evidence is `../xz-vault/sittings/20261125-ninep-browser/` and
+On the unit, with the application as `ZLKTR.app` at the commit that gave the window its
+menu of networks, against a controller on core's sealed link: the application paired with
+the controller and the controller read files from it. Pairing in the window is made from a
+row of Devices, which holds what discovery heard, and the controller reaches this computer
+by its announcement: so both directions of discovery worked from the bundle. This is the
+owner's report of the run; nothing of it was captured, and no evidence of it is in
+`../xz-vault`. Not reported: which files, on which decks, and whether they were heard.
+
+Earlier, with a build that printed where this one reports, before the seal and before
+core's discovery machine: a controller paired, found this computer, connected back,
+browsed `lib/<library>/audio` and loaded and played files from it on both decks. Its
+evidence is `../xz-vault/sittings/20261125-ninep-browser/` and
 `../xz-vault/runs/zlktr-desktop/20261125-unit-pairing/`.
 
 ## Proposed
@@ -135,7 +143,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | |
 |---|
-| The application has not been run against a controller. The unit runs an image built on core's sealed link, the same wire this application speaks; the run that pairs them, connects back, browses and plays is still to be made |
+| The run of the application against the unit has no record but its report: a sitting that captures it (the events, the controller's log, what was loaded and heard) is still to be made |
 | A folder swapped for a link below the shared folder is followed; an open beneath the root that follows nothing would close it |
 | An interface that goes down and up with the same address between two checks is missed; a route-event source would see it |
 | More than one interface at once; probing and conflict; known-answer suppression; unicast replies |

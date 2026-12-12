@@ -9,7 +9,7 @@ library and playback. What is built and what is next is [plan.md](plan.md)'s to 
 
 | Aim | State |
 |---|---|
-| A controller on the local network pairs with this computer, browses what it serves and plays from it | built, as a served folder; not yet run on the unit as it now is |
+| A controller on the local network pairs with this computer, browses what it serves and plays from it | built, as a served folder, and run on the unit: paired, and files read from this computer |
 | The DJ's library lives on this computer: files found, read, kept in one database, browsed | proposed; the database is core's and not yet built there |
 | A drive is prepared here and opened by a controller with no further work | proposed |
 | Changes and plays made at a controller come back and merge | proposed |
