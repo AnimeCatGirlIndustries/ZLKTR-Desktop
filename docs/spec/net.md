@@ -108,11 +108,19 @@ row of Devices, which holds what discovery heard, and the controller reaches thi
 by its announcement: so both directions of discovery worked from the bundle. This is the
 owner's report of the run; nothing of it was captured. Not reported: which files, on which decks, and whether they were heard.
 
-Earlier, with a build that printed where this one reports, before the seal and before
-core's discovery machine: a controller paired, found this computer, connected back,
-browsed `lib/<library>/audio` and loaded and played files from it on both decks: a sitting
-at the unit on 2026-11-25, taken by the owner with the desktop's and the controller's
-sessions.
+Earlier, before the seal and before core's discovery machine, the desktop's `zlktr serve`
+at `2d1e8fe` against the controller's RAM trials, the owner at the unit with the desktop's
+and the controller's sessions, 2026-11-25 and 26:
+
+| Trial (UTC) | Controller | What happened |
+|---|---|---|
+| first, 2026-11-25 | `383b829` | touching PAIR on the unit did nothing: the controller published no pairing state at start, so its controls refused PAIR while its screen drew the row as ready. Fixed in the controller at `c42909a` |
+| second, 2026-11-26 04:54 to 05:09 | `c42909a` | no PAIR was attempted in the window |
+| third, 05:14 to 05:29 | `c42909a` | the first pairing by a code on the unit succeeded; this computer listened and announced, but the controller never connected back: it did not tell its disk thread a peer had been published, nor schedule a retry while idle. Fixed at `9d0bf27` |
+| fourth, 05:53 to 06:08 | `9d0bf27` | paired by the code; the controller connected back, authenticated by the kept key, 96 ms after pairing. Eight loads of five different WAV files from `lib/<library>/audio`, on both lanes, each with its frames and its 44,100 Hz rate as the served file's header gives them, each wholly resident 1.2 to 1.5 s after it was asked for. The owner heard the selected track play, loaded the other deck while the first played without fault, selected by encoder and by touch, and went through all three pages of the folder with NEXT and back with PREV |
+
+Not shown in the fourth: playing on through a lost link, a session reconnecting, a selection
+changed during a load, and the second lane heard on its own.
 
 ## Proposed
 

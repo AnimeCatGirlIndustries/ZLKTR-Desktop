@@ -1,3 +1,10 @@
 # zlktr-desktop: rules
 
-What is kept but never checked in (vendor manuals and firmware, the unit's identity and flash backups, captures and logs from sittings) is in `../xz-vault`, organized and indexed by its own `README.md`. A document here points to a file there by path and says what it shows; it never quotes an identity value. Evidence for a finding goes there, the finding itself is written here.
+Use the evidence. A reading from the unit or from a run is written into these documents as
+what it showed: the numbers and the result, the build each side ran, when, and who took it.
+The document is the record; it does not point somewhere else for the facts.
+
+This repository is public. Never checked in: the unit's identity (its serial number and
+hardware addresses), raw logs and packet captures, vendor manuals and firmware, and flash
+backups. Nothing here names or gives a path to where those are kept, and no code or test
+depends on them.
