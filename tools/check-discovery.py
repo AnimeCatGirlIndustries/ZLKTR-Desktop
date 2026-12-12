@@ -3,7 +3,7 @@
 # ///
 """Check a temporary copy of the application using an independent DNS-SD decoder.
 
-Run with --interface LOCAL_IPV4 and --evidence a directory under xz-vault/runs.
+Run with --interface LOCAL_IPV4 and --evidence DIR, a new directory outside the repository.
 Only a synthetic temporary folder is served. Existing servers are not touched.
 The check announces on the selected interface for a few seconds and withdraws
 before exiting. Captures and process output go only to the evidence directory.

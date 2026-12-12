@@ -29,7 +29,7 @@ discovery, the container, sync) are `../zlktr-core/docs/spec/`. Nothing here rep
 | A change of behaviour changes its spec in the same commit | |
 | No dates, no names, no account of how a thing came to be | the history is git's |
 | One place a fact | what core specifies is linked, never copied; status is [plan.md](plan.md)'s alone |
-| Evidence is in `../xz-vault` | a document points to a file there by path and says what it shows ([AGENTS.md](../AGENTS.md)) |
+| Evidence is kept outside the repository | a document states what a reading showed, its date and who took it, and names no path or place where evidence is kept |
 
 ## How the code is kept
 

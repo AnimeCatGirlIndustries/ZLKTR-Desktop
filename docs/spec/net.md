@@ -106,14 +106,13 @@ menu of networks, against a controller on core's sealed link: the application pa
 the controller and the controller read files from it. Pairing in the window is made from a
 row of Devices, which holds what discovery heard, and the controller reaches this computer
 by its announcement: so both directions of discovery worked from the bundle. This is the
-owner's report of the run; nothing of it was captured, and no evidence of it is in
-`../xz-vault`. Not reported: which files, on which decks, and whether they were heard.
+owner's report of the run; nothing of it was captured. Not reported: which files, on which decks, and whether they were heard.
 
 Earlier, with a build that printed where this one reports, before the seal and before
 core's discovery machine: a controller paired, found this computer, connected back,
-browsed `lib/<library>/audio` and loaded and played files from it on both decks. Its
-evidence is `../xz-vault/sittings/20261125-ninep-browser/` and
-`../xz-vault/runs/zlktr-desktop/20261125-unit-pairing/`.
+browsed `lib/<library>/audio` and loaded and played files from it on both decks: a sitting
+at the unit on 2026-11-25, taken by the owner with the desktop's and the controller's
+sessions.
 
 ## Proposed
 

@@ -92,7 +92,7 @@ test "what is saved is what is loaded" {
         .uid = .from(0x0123_4567_89ab_cdef),
         .name = State.Name.of("Studio Mac").?,
         .port = 5700,
-        .share = State.Path.of("/Volumes/Music/Sets = 2026").?,
+        .share = State.Path.of("/Music/Sets = 2026").?,
         .interface = State.Interface.of("en0").?,
         .interface_chosen = true,
     };
@@ -102,7 +102,7 @@ test "what is saved is what is loaded" {
     try t.expectEqualStrings("Studio Mac", again.name.slice());
     try t.expectEqual(@as(u16, 5700), again.port);
     // a value may hold an equals sign: only the first on a line divides
-    try t.expectEqualStrings("/Volumes/Music/Sets = 2026", again.share.?.slice());
+    try t.expectEqualStrings("/Music/Sets = 2026", again.share.?.slice());
     try t.expectEqualStrings("en0", again.interface.?.slice());
 
     // discovery chosen off is kept as chosen: the application does not choose again
