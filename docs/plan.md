@@ -22,6 +22,25 @@ in "Shows it works" has been seen; a passing test is not a run on the unit.
 Steps 4 and 5 wait on nothing in another project and may go in either order. Steps 6
 onward are ordered by what they wait on, not by the desktop's choice.
 
+## Picking it up
+
+Step 4 is next and nothing of it is written. Its design is [spec/library.md](spec/library.md),
+"Roots" and "The scan"; what it reads a file with is all in core at the commit `core.lock`
+names.
+
+| Order | Piece | Where |
+|---|---|---|
+| 1 | Roots in place of the one shared folder: `root` commands, the store's list, each root served under `lib/<library>/audio/<root>/` | `src/app/Command.zig`, `Store.zig`, `net/Serve.zig`'s tree |
+| 2 | The scan as a task the owner starts: the walk, one file open at a time, core's header, audio key, `tags.texts` and Serato's data, one `Scanned` a file to the owner, cancellable | `src/app/library/`, new |
+| 3 | The files table as a published window: the shell says which rows it shows, the owner publishes that slice, sorted by core's sort key | `src/app/State.zig`; [spec/app.md](spec/app.md), Open |
+| 4 | The window: a table for it, a folder dropped on it posts the command | `platforms/macos/main.m` |
+
+Smaller things left from steps 2 and 3, each in its spec's Open list: the window has no
+field for the port; nothing holds off idle sleep while a controller plays from this
+computer; no command lets a pairing key go; the headless shell and `tools/check-discovery.py`
+have not been run on a network; the run against the unit took no numbers; this computer
+serves no `ctl`, so a play made from it is not kept; discovery and serving are IPv4 only.
+
 ## What step 2 and 3 keep working
 
 The one thing another project depends on is the wire: a controller pairs with this
