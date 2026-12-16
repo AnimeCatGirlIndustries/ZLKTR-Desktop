@@ -37,7 +37,7 @@ discovery, the container, sync) are `../zlktr-core/docs/spec/`. Nothing here rep
 |---|---|
 | One path through the program | nothing only a test calls, no second way to do a thing, no code ahead of its caller. A helper a test needs is the test's |
 | Nothing is kept for compatibility | a thing replaced is deleted in the change that replaces it. Stored and sent forms are core's, and core's rules govern them |
-| What a controller could run, or what is pure, goes to core | asked of core's session by message, by core's own rule for how a piece arrives; never written in core's tree from here |
+| What a controller could run, or what is pure, goes to core | it lands in core by core's own rule for how a piece arrives, on a branch of core; never written in another checkout's working tree |
 | A platform's name appears only under `platforms/` | `src/` builds for every target from any host |
 | A shell decides nothing | it draws what the application publishes and posts what the person did |
 

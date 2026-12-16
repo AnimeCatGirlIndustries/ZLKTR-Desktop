@@ -98,7 +98,7 @@ What the plan takes until told otherwise.
 | | State |
 |---|---|
 | Where work continues | in the ZLKTR umbrella repository, as its `zlktr-desktop` submodule; the standalone checkout is retired |
-| Publishing | the public repository's `main` is behind the local `main`; it is pushed on the owner's word, and the umbrella's pointer is moved to the pushed commit by the umbrella's keeper |
+| Publishing | the public repository's `main` is the project's `main`: a change that has passed its checks is pushed (never force), and the umbrella's pointer is then moved to the pushed commit |
 | License | none chosen. Until the owner picks one, the public repository's code is all rights reserved |
 | History | commits from before the native application's documents hold documents, since deleted, that named local disk paths and one internal agent-session identifier. No key, certificate, log, capture or unit identity is in any commit. The owner knows; history is not rewritten, since a rewrite changes every commit other repositories name |
 | A retired agent worktree | the standalone checkout keeps one agent worktree, whose branch is at `main` with nothing of its own. Once its session has ended: `git worktree list` to find it, then `git worktree remove <path>` and `git branch -d <branch>` |
