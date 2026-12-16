@@ -72,7 +72,7 @@ loader runs, then the device starts; stopping is the reverse.
 | A block made from pages | `zlktr-xz` `src/deck/engine/block.zig`, pure | undecided |
 | The arena: pages, their format, the read under a writer | `zlktr-xz` `src/deck/arena`, pure but for its mapping | undecided |
 | The jog's tracker and the platter's state machine; what a deck's controls mean | core: `jog`, `control` | in core |
-| The deck's step, state and commands | `zlktr-xz` `src/deck/engine/deck.zig`, `command.zig` | planned to core |
+| The deck's step, state and commands, with its cues, loops and slip | core: `deck` | in core |
 | A mix of more than one deck to one device | nowhere: each deck of a controller has its own device | to be designed |
 | A loader for a computer | the controller's is its own and stays there | the desktop's, over core's decoders |
 

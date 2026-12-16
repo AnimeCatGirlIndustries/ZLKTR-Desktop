@@ -17,7 +17,7 @@ in "Shows it works" has been seen; a passing test is not a run on the unit.
 | 8 | A controller's drive from here | the deck view served; the same sync to a drive that is in a controller; a snapshot of that drive; a track loaded onto a deck through the controller's `/dev`-like tree | | a list synced over the network gives the drive the mounted sync gives; a set played on the unit appears here; a track sent while a deck plays, with nothing starved | 7; core's client writes, sync records and tree, with the `/dev`-like tree's design; `zlktr-xz`'s served tree | |
 | 9 | Playback | `src/render`; `Host.output`; a loader; one track auditioned | | a track plays here and sounds as it does on the unit; a scan and a sync running meanwhile cost no underrun | the decision on the block and the arena. Core's decoders, conversion and waveforms are there | |
 | 10 | The account | sign-in by a code shown here; secrets; the library's objects pushed and pulled | | a second computer signed in holds the same library | 5; 6; `zlktr-server` | |
-| 11 | A deck here | the controller's deck model and screen run in a window | | the same inputs give the same frames and the same picture as the emulator | 9; the deck's step, state and commands in core. Its `draw`, `scene`, `jog` and `control` are there | |
+| 11 | A deck here | the controller's deck model and screen run in a window | | the same inputs give the same frames and the same picture as the emulator | 9. The deck's step, state and commands are in core (`deck`), with its cues, loops and slip; so are its `draw`, `scene`, `jog` and `control` | |
 
 Steps 4 and 5 wait on nothing in another project and may go in either order. Steps 6
 onward are ordered by what they wait on, not by the desktop's choice.
@@ -62,8 +62,9 @@ replacement in the headless shell, and its owner is told the new command:
 ## Asked of other projects
 
 What is still owed. What has arrived: a track's text from its tags, the decoders, the
-conversion, the waveforms, a directory's page, the jog, the controls' meaning, drawing and
-the screen as data are all in core at the commit `core.lock` names.
+conversion, the waveforms, a directory's page, the jog, the controls' meaning, drawing, the
+screen as data, and the deck's model (its step, state and commands, with cues, loops and
+slip) are all in core at the commit `core.lock` names.
 
 | Of | What | For step |
 |---|---|---|
@@ -71,7 +72,7 @@ the screen as data are all in core at the commit `core.lock` names.
 | core's library plan | the service's ops: [spec/library.md](spec/library.md)'s table is the desktop's draft | 6 |
 | core's library plan | SQLite tested there with threads and the write-ahead log on (L14) | 6 |
 | core | an MP3's audio region, so an MP3 has a key (its C5) | 6 |
-| core, `zlktr-xz` | a decision on the block and the arena; the deck's step, state and commands moved to core | 9, 11 |
+| core, `zlktr-xz` | a decision on the block and the arena | 9, 11 |
 | core, with the desktop and `zlktr-xz` | the track store (proposed there: L17); the `/dev`-like tree's files; one name for a snapshot | 6, 8 |
 | core's 9P plan and library plan | a play written back to the library it was played from: the `played` command on `ctl`, and the one write path it uses (L15) | 6; refused or kept in the file's tag before then ([spec/net.md](spec/net.md)) |
 | core, `zlktr-xz` | the measured run of a controller on the sealed link against this computer (core's 9P plan, H5): the first run paired and read files, and measured nothing | 3 |

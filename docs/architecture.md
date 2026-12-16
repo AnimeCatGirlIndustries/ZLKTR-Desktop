@@ -64,7 +64,7 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 | A file's audio | the header readers, a track's text from its tags, Serato's data, the audio key, the decoders | opening the file and handing bytes over |
 | The library | the tables, open and create, the statements, the browse, the write batch, the service; import's mapping from a file's facts to its rows; the scan's reconciliation; the container | the walk of a root, which thread turns each library's service, the jobs and their progress, drives appearing and leaving |
 | Sorting text | the sort key | |
-| Playback | the resampler, the decoders, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean; the deck's step and block when they move | the audio device, the thread it calls on, the loader's reads |
+| Playback | the resampler, the decoders, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean, the deck's step, state and commands; the deck's block when it moves | the audio device, the thread it calls on, the loader's reads |
 | The deck's screen | drawing as a list of commands (`draw`) and the screen as data (`scene`) | a display for it, when a deck runs here |
 | What a person sees | | every window |
 
