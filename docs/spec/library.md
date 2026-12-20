@@ -72,7 +72,7 @@ root, size and modification time, core's `audio.Header`, the audio key, the trac
 with its tempo, rating and count of plays as core's `tags.texts` read them, Serato's grid
 and markers as core decoded them, and where the picture lies.
 
-### Before the database (plan step 4)
+### Before the database
 
 The owner keeps the `Scanned` values in memory and publishes them as a table: title,
 artist, album, tempo, rating, length, format, rate, bits, file and folder, and core's word
@@ -83,7 +83,7 @@ table is made: the tables are unsettled in core, and nothing here is built on th
 Roots are served to a controller as `lib/<library>/audio/<root>/…` in place of the one
 shared folder ([net.md](net.md)).
 
-### With the database (plan step 6)
+### With the database
 
 | Piece | |
 |---|---|

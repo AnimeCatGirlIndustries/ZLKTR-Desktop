@@ -1,9 +1,8 @@
-# zlktr-desktop: documentation
+# Desktop documentation
 
-The desktop application of ZLKTR: it keeps a DJ's library on a computer, serves it to a
-controller over the local network, prepares and syncs drives, and later plays through the
-computer's own audio device. macOS is the first platform. The controller's program is
-`../zlktr-xz`; what both share is `../zlktr-core`.
+The application serves audio from a folder over the local network.
+[Development](plan.md) separates available behavior from the planned
+library, drive sync and playback features.
 
 | You want | Go to |
 |---|---|
@@ -18,28 +17,6 @@ computer's own audio device. macOS is the first platform. The controller's progr
 
 The shared specifications (the tables, the record layouts, the device tree, 9P, pairing,
 discovery, the container, sync) are `../zlktr-core/docs/spec/`. Nothing here repeats them.
-
-## How these documents are kept
-
-| Rule | |
-|---|---|
-| A spec says what the code does | present tense, with the source paths and the tests that check it |
-| What is not built is headed **Proposed** | a proposal says what the code will do and what it waits on; when it is built the heading goes and the text stays true |
-| A spec ends with **Open** | what is unbuilt, unmeasured or undecided in its part |
-| A change of behaviour changes its spec in the same commit | |
-| No dates, no names, no account of how a thing came to be | the history is git's |
-| One place a fact | what core specifies is linked, never copied; status is [plan.md](plan.md)'s alone |
-| A reading is written here as what it showed | the numbers and the result, the build each side ran, when, and who took it: the document is the record. Raw logs, captures and the unit's identity are never checked in, and nothing names or paths to where they are kept |
-
-## How the code is kept
-
-| Rule | |
-|---|---|
-| One path through the program | nothing only a test calls, no second way to do a thing, no code ahead of its caller. A helper a test needs is the test's |
-| Nothing is kept for compatibility | a thing replaced is deleted in the change that replaces it. Stored and sent forms are core's, and core's rules govern them |
-| What a controller could run, or what is pure, goes to core | it lands in core by core's own rule for how a piece arrives, on a branch of core; never written in another checkout's working tree |
-| A platform's name appears only under `platforms/` | `src/` builds for every target from any host |
-| A shell decides nothing | it draws what the application publishes and posts what the person did |
 
 ## Words
 

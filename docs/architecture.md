@@ -10,12 +10,11 @@ library and playback. What is built and what is next is [plan.md](plan.md)'s to 
 | Aim | State |
 |---|---|
 | A controller on the local network pairs with this computer, browses what it serves and plays from it | built, as a served folder, and run on the unit: paired, and files read from this computer |
-| The DJ's library lives on this computer: files found, read, kept in one database, browsed | proposed; the database is core's and not yet built there |
+| The DJ's library lives on this computer: files found, read, kept in one database, browsed | proposed; Core supplies SQLite creation and opening. Query and reconciliation services remain open |
 | A drive is prepared here and opened by a controller with no further work | proposed |
 | Changes and plays made at a controller come back and merge | proposed |
 | A track is sent to a drive that is in a controller; a track is loaded onto a deck from here | proposed |
 | The computer plays: a track is auditioned, and later a deck runs here as it runs on the controller | proposed |
-| The library follows an account at zlktr.com | proposed |
 
 ## Where code goes
 

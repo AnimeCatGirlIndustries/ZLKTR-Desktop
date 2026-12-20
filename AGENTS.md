@@ -1,10 +1,22 @@
-# zlktr-desktop: rules
+# Desktop
 
-Use the evidence. A reading from the unit or from a run is written into these documents as
-what it showed: the numbers and the result, the build each side ran, when, and who took it.
-The document is the record; it does not point somewhere else for the facts.
+Start with [development](docs/plan.md) and the relevant [spec](docs/README.md).
+Use a component branch. Cross-component changes share an umbrella worktree
+with independent clones. Keep edits in the active worktree.
 
-This repository is public. Never checked in: the unit's identity (its serial number and
-hardware addresses), raw logs and packet captures, vendor manuals and firmware, and flash
-backups. Nothing here names or gives a path to where those are kept, and no code or test
-depends on them.
+- Reproduce the behavior in a focused test, make it pass and simplify.
+  Use generated files, temporary stores and loopback peers. Keep tests
+  independent of personal settings, real libraries and network devices.
+- Keep state changes in the application owner. Shells post commands and
+  draw published state. Isolate platform calls under `platforms/`.
+- Keep scans, database operations and networking away from the audio
+  callback. Bound work and memory before playback. Never wait, allocate,
+  log or perform I/O on a real-time path.
+- Keep shared formats and pure deck logic in Core. Test against the commit
+  in `core.lock`. Update the lock only after verifying the consumer build.
+- Run `zig fmt --check src build build.zig platforms` and `zig build test`.
+  Build affected shells. Update the contract and record remaining checks
+  in the development guide.
+- Keep personal identifiers, credentials, recordings, raw captures and
+  machine paths private. Land and push verified changes without a separate
+  approval round. Follow umbrella rules for pins and preserve unrelated work.

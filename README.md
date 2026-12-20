@@ -1,7 +1,7 @@
 # ZLKTR-Desktop
 
 The desktop application of ZLKTR: a DJ's library on a computer, served to an XDJ-XZ
-running [ZLKTR-XZ](../zlktr-xz) over the local network. macOS first. A work in progress:
+running `zlktr-xz` over the local network. macOS first. A work in progress:
 today the application serves a folder of audio to a controller and pairs with it, from
 one window on macOS or from lines of text anywhere; the library is [planned](docs/plan.md).
 
@@ -11,18 +11,18 @@ zig build test     # the tests, on this machine, loopback only
 open zig-out/ZLKTR.app
 
 zig build -Dshell=headless                       # zig-out/bin/zlktr, no window
-ZLKTR_DATA=~/.zlktr-desktop zig-out/bin/zlktr    # then, as lines:
-share /path/to/audio
-announce en0
-pair 192.0.2.30:564 123456
+ZLKTR_DATA="$(mktemp -d)" zig-out/bin/zlktr
 ```
 
-The commands are in [docs/spec/app.md](docs/spec/app.md).
+The temporary directory isolates headless state. To keep the device identity,
+choose a persistent application data directory instead. In the headless shell
+use `share` with a folder, `announce` with a local interface, and `pair` with
+the controller address and displayed code. See the
+[command reference](docs/spec/app.md) and [development guide](docs/plan.md).
 
-Needs Zig 0.17.1 and a checkout of [ZLKTR-Core](../zlktr-core)'s repository: the one
-beside this one, which inside the ZLKTR umbrella repository is its `zlktr-core` submodule
-(`-Dzlktr-core=PATH` names another). Core is built at the commit `core.lock` names,
-whatever that checkout holds, so the checkout needs core's whole history.
+Use Zig 0.17.1 and the umbrella's `zlktr-core` submodule. The build extracts
+the exact commit in `core.lock` from Git. Keep Core's full history. Override
+its repository with `-Dzlktr-core=PATH` or `ZLKTR_CORE` when needed.
 
 | Path | Holds |
 |---|---|
