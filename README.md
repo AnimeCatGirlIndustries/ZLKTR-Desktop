@@ -14,6 +14,10 @@ zig build -Dshell=headless                       # zig-out/bin/zlktr, no window
 ZLKTR_DATA="$(mktemp -d)" zig-out/bin/zlktr
 ```
 
+Origin runs the format check, the build and the tests on every pushed branch and
+tag, on macOS and on Linux with the headless shell, against the Core commit in
+`core.lock` ([workflow](.github/workflows/ci.yml)).
+
 The temporary directory isolates headless state. To keep the device identity,
 choose a persistent application data directory instead. In the headless shell
 use `share` with a folder, `announce` with a local interface, and `pair` with
