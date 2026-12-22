@@ -23,7 +23,10 @@ the controller address and displayed code. See the
 Use Zig 0.17.1 and the umbrella's `zlktr-core` submodule. Core is a Zig
 package at `../zlktr-core` and its own `build.zig` makes its modules. The
 build compiles that checkout as it stands. `core.lock` names the Core commit
-this tree was tested with, which the umbrella's pin matches.
+this tree was tested with, which the umbrella's pin matches. A build says in
+one line when the Core beside it is another commit or has changes. Work in a
+worktree of the umbrella with `zlktr-core` initialised: a worktree of this
+repository alone has no Core beside it and does not build.
 
 | Path | Holds |
 |---|---|
