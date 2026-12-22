@@ -10,14 +10,14 @@
 //!
 //! The platform is chosen from the target, never the build host.
 const std = @import("std");
-const core = @import("build/core.zig");
 const macos = @import("build/macos.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const zlktr_core = core.module(b, target, optimize);
+    // Core's own build.zig makes its modules: one recipe for every consumer.
+    const zlktr_core = b.dependency("zlktr_core", .{ .target = target, .optimize = optimize }).module("zlktr_core");
 
     const app = b.addModule("app", .{
         .root_source_file = b.path("src/app/root.zig"),

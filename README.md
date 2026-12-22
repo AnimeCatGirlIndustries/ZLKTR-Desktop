@@ -20,9 +20,10 @@ use `share` with a folder, `announce` with a local interface, and `pair` with
 the controller address and displayed code. See the
 [command reference](docs/spec/app.md) and [development guide](docs/plan.md).
 
-Use Zig 0.17.1 and the umbrella's `zlktr-core` submodule. The build extracts
-the exact commit in `core.lock` from Git. Keep Core's full history. Override
-its repository with `-Dzlktr-core=PATH` or `ZLKTR_CORE` when needed.
+Use Zig 0.17.1 and the umbrella's `zlktr-core` submodule. Core is a Zig
+package at `../zlktr-core` and its own `build.zig` makes its modules. The
+build compiles that checkout as it stands. `core.lock` names the Core commit
+this tree was tested with, which the umbrella's pin matches.
 
 | Path | Holds |
 |---|---|
