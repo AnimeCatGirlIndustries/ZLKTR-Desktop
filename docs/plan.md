@@ -44,7 +44,7 @@ memory and isolate it from the later database service.
 
 Signing can proceed alongside scanning. The stored library must resolve
 label semantics, undated sessions and merge precedence before writing
-interoperable data. See Core's `docs/library-plan.md` at the locked revision.
+interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.zon` names.
 
 ## Open integration checks
 
