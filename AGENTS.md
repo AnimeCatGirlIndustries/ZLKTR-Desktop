@@ -12,8 +12,8 @@ with independent clones. Keep edits in the active worktree.
 - Keep scans, database operations and networking away from the audio
   callback. Bound work and memory before playback. Never wait, allocate,
   log or perform I/O on a real-time path.
-- Keep shared formats and pure deck logic in Core. Test against the commit
-  in `core.lock`. Update the lock only after verifying the consumer build.
+- Keep shared formats and pure deck logic in Core. `build.zig.zon` names
+  the Core commit. Move it with `zig fetch --save` after verifying the build.
 - Run `zig fmt --check src build build.zig platforms` and `zig build test`.
   Build affected shells. Update the contract and record remaining checks
   in the development guide.

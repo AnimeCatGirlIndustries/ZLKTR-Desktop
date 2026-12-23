@@ -1,7 +1,6 @@
 # The checks in AGENTS.md on every pushed branch and tag: the format and the tests, on macOS
-# with its own shell and on Linux with the headless one. zlktr-core is checked out beside
-# this repository at the commit core.lock names, where the build takes it as a package
-# (build.zig.zon).
+# with its own shell and on Linux with the headless one. The build fetches zlktr-core at the
+# commit build.zig.zon names.
 name: ci
 
 on:
@@ -25,23 +24,8 @@ jobs:
         runner: [macos-15, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: zlktr-desktop
     steps:
-      - name: This repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: zlktr-desktop
-      - name: The commit of zlktr-core this tree was tested with
-        id: core
-        run: echo "commit=$(cat core.lock)" >> "$GITHUB_OUTPUT"
-      - name: zlktr-core, beside it, at that commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AnimeCatGirlIndustries/ZLKTR-Core
-          path: zlktr-core
-          ref: ${{ steps.core.outputs.commit }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1

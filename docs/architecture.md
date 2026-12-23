@@ -68,9 +68,9 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 | What a person sees | | every window |
 
 Core's state for each row is in `../zlktr-core/docs/plan.md`; what the desktop waits on is
-in [plan.md](plan.md). The desktop builds core as a Zig package at `../zlktr-core`,
-through core's own `build.zig`, as the controller's program does. `core.lock` names the
-commit this tree was tested with.
+in [plan.md](plan.md). The desktop builds core as a Zig package through
+core's own `build.zig`, as the controller's program does. `build.zig.zon` names the core
+commit and its hash.
 
 ## Threads
 

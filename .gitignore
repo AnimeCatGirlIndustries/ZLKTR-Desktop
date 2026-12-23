@@ -1,6 +1,7 @@
-# Zig build output and caches
+# Zig build output, caches and fetched packages
 .zig-cache/
 zig-out/
+zig-pkg/
 
 # Local working state: scratch worktrees, run copies, agent sessions
 .tmp/

@@ -83,24 +83,7 @@ pub fn build(b: *std.Build) void {
     });
     if (windowed) macos.install(b, exe, target) else b.installArtifact(exe);
 
-    // Core against core.lock, said in one line: the build compiles the Core beside it.
-    const note = b.addSystemCommand(&.{
-        "sh", "-euc",
-        \\lock=$(cat core.lock)
-        \\head=$(git -C ../zlktr-core rev-parse HEAD) || exit 1
-        \\changes=
-        \\git -C ../zlktr-core diff --quiet HEAD -- || changes=", with changes"
-        \\if [ "$head" = "$lock" ] && [ -z "$changes" ]; then exit 0; fi
-        \\echo "zlktr-core is at $head$changes; core.lock names $lock" >&2
-    });
-    note.setName("core is the locked one (note)");
-    note.setCwd(b.path("."));
-    note.has_side_effects = true;
-    note.stdio = .inherit;
-    b.getInstallStep().dependOn(&note.step);
-
     const test_step = b.step("test", "Run the tests on this host");
-    test_step.dependOn(&note.step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = app })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = platform_network })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = headless })).step);

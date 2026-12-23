@@ -15,8 +15,8 @@ ZLKTR_DATA="$(mktemp -d)" zig-out/bin/zlktr
 ```
 
 Origin runs the format check, the build and the tests on every pushed branch and
-tag, on macOS and on Linux with the headless shell, against the Core commit in
-`core.lock` ([workflow](.github/workflows/ci.yml)).
+tag, on macOS and on Linux with the headless shell, against the Core commit
+`build.zig.zon` names ([workflow](.github/workflows/ci.yml)).
 
 The temporary directory isolates headless state. To keep the device identity,
 choose a persistent application data directory instead. In the headless shell
@@ -24,13 +24,16 @@ use `share` with a folder, `announce` with a local interface, and `pair` with
 the controller address and displayed code. See the
 [command reference](docs/spec/app.md) and [development guide](docs/plan.md).
 
-Use Zig 0.17.1 and the umbrella's `zlktr-core` submodule. Core is a Zig
-package at `../zlktr-core` and its own `build.zig` makes its modules. The
-build compiles that checkout as it stands. `core.lock` names the Core commit
-this tree was tested with, which the umbrella's pin matches. A build says in
-one line when the Core beside it is another commit or has changes. Work in a
-worktree of the umbrella with `zlktr-core` initialised: a worktree of this
-repository alone has no Core beside it and does not build.
+Use Zig 0.17.1. Core is a Zig package and its own `build.zig` makes its
+modules. `build.zig.zon` names the one Core commit this tree builds with, and
+its hash. The first build fetches it. To take another Core commit:
+
+```sh
+zig fetch --save=zlktr_core git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#COMMIT
+```
+
+To build against a Core checkout while changing both, pass
+`--fork=../zlktr-core` to `zig build`.
 
 | Path | Holds |
 |---|---|
