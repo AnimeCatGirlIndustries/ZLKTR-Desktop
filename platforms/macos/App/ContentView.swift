@@ -30,13 +30,13 @@ struct ThisComputerView: View {
         Form {
             TextField("Name", text: $name)
                 .focused($typingName)
-                .onSubmit(postName)
+                .onSubmit { postName(asked: true) }
                 // A field being typed in is the person's until they are done with it:
                 // leaving it posts what was typed, and it then shows what is published.
                 .onChange(of: engine.this.name, initial: true) { if !typingName { name = engine.this.name } }
                 .onChange(of: typingName) {
                     if !typingName {
-                        postName()
+                        postName(asked: false)
                         name = engine.this.name
                     }
                 }
@@ -93,9 +93,10 @@ struct ThisComputerView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The name typed, posted when it is not the one published.
-    private func postName() {
-        guard name != engine.this.name, name != namePosted else { return }
+    /// The name typed, posted when it is not the one published. Return asks for it each
+    /// time; leaving the field does not post again what was posted already.
+    private func postName(asked: Bool) {
+        guard name != engine.this.name, asked || name != namePosted else { return }
         namePosted = name
         engine.post("name \(name)")
     }

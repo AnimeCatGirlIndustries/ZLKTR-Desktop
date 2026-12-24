@@ -112,6 +112,7 @@ assertion against idle sleep and App Nap, and the window says so.
 | Whether a program signed with a team keeps its local-network permission across builds, as the system is documented to: no team is installed on the workstation, so the first build signed with one is the check |
 | Whether to sandbox: a sandboxed application keeps a security-scoped bookmark a root and a keychain access group |
 | A Developer ID, notarisation, and how an installed copy is updated |
+| `zig build --fork` started outside the component's root: Zig 0.17.1 reuses a configuration that spells the fork from an earlier build's directory, for its own compiles as for the path given to Xcode. Measured 2026-12-24: after a build from `src/`, `zig build lib --fork=../../../zlktr-core` from `platforms/macos` looked for Core under the component and failed. The program's build stops with the reason; a later Zig is the fix |
 | The program is built for macOS 14 and has been run on 26.6 alone |
 | An unattended computer (a venue's): a user's keychain is locked after a restart until someone logs in |
 | An icon: an asset catalogue in `platforms/macos/App` |

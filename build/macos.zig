@@ -49,8 +49,9 @@ pub const Xcode = struct {
     /// Debug for a debug build; Release, for both architectures, for any other.
     configuration: []const u8,
     /// The Core checkout this build was given with `--fork`, which the library Xcode asks
-    /// for is then built against as well; null for the commit `build.zig.zon` names.
-    fork: ?[]const u8,
+    /// for is then built against as well; null for the commit `build.zig.zon` names. The
+    /// build runner says where it is when the command is run.
+    fork: ?std.Build.LazyPath,
     /// Done before any `xcodebuild`.
     local: *std.Build.Step,
 
@@ -81,11 +82,21 @@ pub const Xcode = struct {
     ;
 
     /// Runs the command after its first argument, a Core checkout or nothing, with that
-    /// checkout named whole as ZIG_FORK: Xcode's build phase runs somewhere else.
+    /// checkout named whole as ZIG_FORK: Xcode's build phase runs somewhere else. Zig
+    /// 0.17.1 keeps a fork's place as it was spelt from the directory of an earlier build,
+    /// and gives that again to a build started in another: the checkout is then not
+    /// there, and that is said and is a failure, never a build against another Core.
     const with_fork =
+        \\set -eu
         \\fork=$1
         \\shift
-        \\[ -z "$fork" ] || set -- "$@" "ZIG_FORK=$(cd "$fork" && pwd)"
+        \\if [ -n "$fork" ]; then
+        \\    whole=$(cd "$fork" 2>/dev/null && pwd) || {
+        \\        echo "error: the Core checkout given with --fork was not found at $fork from $PWD: give --fork from the component's root" >&2
+        \\        exit 1
+        \\    }
+        \\    set -- "$@" "ZIG_FORK=$whole"
+        \\fi
         \\exec "$@"
     ;
 
@@ -94,13 +105,13 @@ pub const Xcode = struct {
         local.addDirectoryArg(b.path(dir));
         local.has_side_effects = true;
         // A fetched package's directory is named by its hash, wherever packages are kept;
-        // any other root is a checkout named by --fork, as this build's own directory saw it.
+        // any other root is a checkout named by --fork.
         const root = core.builder.root.root_dir.path orelse ".";
         const fetched = std.mem.eql(u8, std.fs.path.basename(root), core.builder.pkg_hash);
         return .{
             .b = b,
             .configuration = if (optimize == .debug) "Debug" else "Release",
-            .fork = if (fetched) null else root,
+            .fork = if (fetched) null else core.path(""),
             .local = &local.step,
         };
     }
@@ -113,7 +124,7 @@ pub const Xcode = struct {
     fn xcodebuild(x: Xcode, command: *std.Build.Step.Run, action: []const u8, configuration: []const u8) void {
         const b = x.b;
         command.addArgs(&.{ "/bin/sh", "-c", with_fork, "fork" });
-        if (x.fork) |fork| command.addDirectoryArg(.{ .relative = .{ .base = .cwd, .sub_path = fork } }) else command.addArg("");
+        if (x.fork) |fork| command.addDirectoryArg(fork) else command.addArg("");
         command.addArgs(&.{ "xcodebuild", action, "-scheme", "ZLKTR", "-configuration", configuration });
         // this computer, by its own architecture: Xcode offers Rosetta's as well
         command.addArgs(&.{ "-destination", b.fmt("platform=macOS,arch={s}", .{switch (b.graph.host.result.cpu.arch) {

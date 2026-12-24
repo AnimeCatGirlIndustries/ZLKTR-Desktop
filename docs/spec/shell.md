@@ -99,7 +99,7 @@ the settings and signing are in [macos.md](macos.md).
 | A new section | its value in `src/app/State.zig`, its struct and reader in `zlktr.h`, the copy in `Bridge.zig`, its Swift value in `Sections.swift`. An optional crosses as a value and a flag, text as bytes and a length |
 | The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the five sections and takes the events; a section that met a write keeps what was read before and is read again at once |
 | Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes |
-| A field being typed in | is not overwritten by what is published until the person is done with it. Return, or leaving the field, posts what was typed when it differs; the field then shows what is published |
+| A field being typed in | is not overwritten by what is published until the person is done with it. Return posts what was typed when it differs from what is published, each time it is pressed. Leaving the field posts it too, unless that text was posted already, and the field then shows what is published |
 | Controls | every command's control is always offered, and the application says when it cannot be done. `Pair…` alone waits for a row that has an address and for no pairing under way, which are the command's own arguments |
 | Quitting | the program's end stops the application first, in order |
 | Its files | `~/Library/Application Support/ZLKTR`, or the directory the environment's `ZLKTR_DATA` names, as for the headless shell |

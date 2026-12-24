@@ -59,8 +59,10 @@ zig fetch --save=zlktr_core git+https://github.com/AnimeCatGirlIndustries/ZLKTR-
 ```
 
 To build against a Core checkout while changing both, pass
-`--fork=../zlktr-core` to `zig build`: the macOS program's library is built
-against it as well. Built from Xcode, name the checkout as `ZIG_FORK` in
+`--fork=../zlktr-core` to `zig build`, from this component's root: the macOS
+program's library is built against it as well. Zig 0.17.1 remembers a fork's
+place as an earlier build spelt it, so a build with `--fork` started in another
+directory can fail to find the checkout; it says so and stops. Built from Xcode, name the checkout as `ZIG_FORK` in
 `platforms/macos/Config/Local.xcconfig`.
 
 | Path | Holds |
