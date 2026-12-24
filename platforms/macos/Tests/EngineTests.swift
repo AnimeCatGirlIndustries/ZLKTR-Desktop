@@ -1,0 +1,80 @@
+import XCTest
+@testable import ZLKTR
+
+/// The program's side of the library, over an application of the test's own: files in a
+/// temporary directory, loopback only, any free port, no discovery.
+@MainActor
+final class EngineTests: XCTestCase {
+    private var data: URL!
+
+    override func setUp() async throws {
+        data = FileManager.default.temporaryDirectory.appending(path: "zlktr-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try "port = 0\ninterface =\n".write(to: data.appending(path: "desktop.conf"), atomically: true, encoding: .utf8)
+    }
+
+    override func tearDown() async throws {
+        try FileManager.default.removeItem(at: data)
+    }
+
+    func testACommandChangesWhatIsPublishedAndWhatIsKeptOutlastsTheApplication() async throws {
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        try await until("listening") { engine.this.port != 0 }
+        let uid = engine.this.uid
+        XCTAssertNotEqual(uid, 0)
+        XCTAssertEqual(engine.this.discovery, .off)
+        XCTAssertEqual(engine.share.folder, "")
+
+        engine.post("name Booth")
+        try await until("the name published") { engine.this.name == "Booth" }
+        try await until("the name said") { engine.activity.contains { $0.text == "name is \"Booth\"" && $0.number != nil } }
+
+        engine.post("share \(data.path(percentEncoded: false))")
+        try await until("the folder published") { !engine.share.folder.isEmpty }
+
+        engine.close()
+        let again = Engine()
+        XCTAssertNil(again.open(data: data, loopback: true))
+        defer { again.close() }
+        try await until("read again") { again.this.uid != 0 }
+        XCTAssertEqual(again.this.uid, uid)
+        XCTAssertEqual(again.this.name, "Booth")
+        try await until("the folder shared again") { !again.share.folder.isEmpty }
+    }
+
+    func testALineThatIsNoCommandIsShownWithWhy() {
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        defer { engine.close() }
+        engine.post("dance")
+        XCTAssertEqual(engine.activity.last?.text, "refused dance: no such command")
+        XCTAssertNil(engine.activity.last?.number)
+    }
+
+    func testOneApplicationAProcess() {
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        defer { engine.close() }
+        XCTAssertEqual(Engine().open(data: data, loopback: true), "the application is already open")
+    }
+
+    func testShowingACodePublishesIt() async throws {
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        defer { engine.close() }
+        engine.post("show_code")
+        try await until("the code shown") { engine.pairing.code?.count == 6 }
+        engine.post("hide_code")
+        try await until("the code withdrawn") { engine.pairing.code == nil }
+    }
+
+    /// Waits, letting the main queue run, until `holds`; fails after five seconds.
+    private func until(_ what: String, _ holds: () -> Bool) async throws {
+        for _ in 0..<1000 {
+            if holds() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("timed out waiting for \(what)")
+    }
+}

@@ -26,8 +26,6 @@ pub const data_variable = "ZLKTR_DATA";
 
 io: Io,
 data: Io.Dir,
-/// Never: this shell always runs the application.
-inspect_only: bool = false,
 /// Set by `wake`: something was published or said.
 woken: Io.Event = .unset,
 /// The generation of each section last written.

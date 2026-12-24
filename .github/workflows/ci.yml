@@ -1,5 +1,6 @@
 # The checks in AGENTS.md on every pushed branch and tag: the format and the tests, on macOS
-# with its own shell and on Linux with the headless one. The build fetches zlktr-core at the
+# with its own program, made and tested by Xcode with no signing team, and on Linux with
+# the headless one. The build fetches zlktr-core at the
 # commit build.zig.zon names.
 name: ci
 

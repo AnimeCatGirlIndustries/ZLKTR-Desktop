@@ -26,6 +26,9 @@ __pycache__/
 xcuserdata/
 *.xcuserstate
 
+# A computer's own Xcode settings: its signing team (platforms/macos/Config)
+Local.xcconfig
+
 # The application's own data, if a run points ZLKTR_DATA inside the tree
 desktop.conf
 desktop.conf.new

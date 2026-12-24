@@ -1,0 +1,93 @@
+import Foundation
+import Observation
+
+/// The application, as the program sees it (docs/spec/shell.md, The macOS shell): started
+/// and stopped, asked by a command's line of text, and read as what it last published and
+/// said. It decides nothing: every rule is the application's, in the library.
+///
+/// One a process, as the library is.
+@MainActor @Observable
+final class Engine {
+    private(set) var this = This()
+    private(set) var share = Share()
+    private(set) var pairing = Pairing()
+    private(set) var devices: [Device] = []
+    private(set) var networks: [Network] = []
+    /// What the application said, and each command it could not take, oldest first.
+    private(set) var activity: [Activity] = []
+
+    /// The lines kept to show; older ones are let go.
+    static let activityMost = 1000
+
+    @ObservationIgnored private static weak var open: Engine?
+    @ObservationIgnored private var lines = 0
+
+    /// Starts the application with its files in `data`. Nil when it started; else why it
+    /// did not, in words to show. With `loopback` it listens on this computer alone.
+    func open(data: URL, loopback: Bool = false) -> String? {
+        let path = Array(data.path(percentEncoded: false).utf8)
+        let why = path.withUnsafeBufferPointer { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { zl_open($0.baseAddress, $0.count, loopback, woke) }
+        }
+        if let why { return String(cString: why) }
+        Engine.open = self
+        refresh()
+        return nil
+    }
+
+    /// Stops the application in order. What was last read stays to be shown.
+    func close() {
+        guard Engine.open === self else { return }
+        Engine.open = nil
+        zl_close()
+    }
+
+    /// A command, as its line (docs/spec/app.md). One the application could not take is
+    /// shown where what it says is shown.
+    func post(_ line: String) {
+        let bytes = Array(line.utf8)
+        let why = bytes.withUnsafeBufferPointer { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { zl_post($0.baseAddress, $0.count) }
+        }
+        if let why { say(nil, "refused \(line): \(String(cString: why))") }
+    }
+
+    /// Reads each section and takes each event. A section that met a write keeps what was
+    /// read before, and is read again at once.
+    private func refresh() {
+        var again = false
+        var this = ZlThis()
+        if zl_read_this(&this) { self.this = This(this) } else { again = true }
+        var share = ZlShare()
+        if zl_read_share(&share) { self.share = Share(share) } else { again = true }
+        var pairing = ZlPairing()
+        if zl_read_pairing(&pairing) { self.pairing = Pairing(pairing) } else { again = true }
+
+        var devices = [ZlDevice](repeating: ZlDevice(), count: Int(ZL_DEVICES_MOST))
+        var count = zl_read_devices(&devices)
+        if count >= 0 { self.devices = devices.prefix(Int(count)).map(Device.init) } else { again = true }
+        var networks = [ZlNetwork](repeating: ZlNetwork(), count: Int(ZL_NETWORKS_MOST))
+        count = zl_read_networks(&networks)
+        if count >= 0 { self.networks = networks.prefix(Int(count)).map(Network.init) } else { again = true }
+
+        var event = ZlEvent()
+        while zl_take_event(&event) { say(event.number, text(event.text, event.len)) }
+
+        if again { woke() }
+    }
+
+    private func say(_ number: UInt32?, _ text: String) {
+        lines += 1
+        activity.append(Activity(id: lines, number: number, text: text))
+        if activity.count > Engine.activityMost { activity.removeFirst(activity.count - Engine.activityMost) }
+    }
+
+    /// The library's wake, from any thread: the open application is read on the main one.
+    private static let woke: ZlWake = {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { Engine.open?.refresh() }
+        }
+    }
+
+    private var woke: ZlWake { Engine.woke }
+}

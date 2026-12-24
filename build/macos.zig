@@ -1,107 +1,112 @@
-//! The macOS shell and the application's bundle (docs/spec/macos.md, The build). AppKit in
-//! Objective-C, compiled by Zig's C compiler as sources of the shell's module; `zig build`
-//! makes `zig-out/ZLKTR.app`. No Xcode project.
+//! The macOS program (docs/spec/macos.md, The build): Zig makes the application as a static
+//! library, and the Xcode project under `platforms/macos` makes the program from it. Xcode
+//! asks for the library itself (`platforms/macos/build-library.sh`), so the project opened
+//! in Xcode and `zig build` here make the same thing the same way.
 const std = @import("std");
 
 const dir = "platforms/macos/";
-const bundle = "ZLKTR.app/Contents/";
+const project = dir ++ "ZLKTR.xcodeproj";
+const scheme = "ZLKTR";
 
-/// The shell's module: `Shell.zig`, the Objective-C beside it, and the frameworks.
-pub fn shell(
+/// `libzlktr.a`: the application, Core and the bridge in one archive, with what Zig's own
+/// code needs of its runtime, so that Xcode's linker needs nothing else of Zig's.
+pub fn library(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     app: *std.Build.Module,
     platform_network: *std.Build.Module,
-) *std.Build.Module {
-    // The bridge's header, translated: Shell.zig is compiled against what the header says.
+) *std.Build.Step.Compile {
+    // The header, translated: Bridge.zig is compiled against what the header says.
     const header = b.addTranslateC(.{
         .root_source_file = b.path(dir ++ "zlktr.h"),
         .target = target,
         .optimize = optimize,
     });
-    const module = b.createModule(.{
-        .root_source_file = b.path(dir ++ "Shell.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "app", .module = app },
-            .{ .name = "platform_network", .module = platform_network },
-            .{ .name = "zlktr_h", .module = header.createModule() },
-        },
+    const made = b.addLibrary(.{
+        .name = "zlktr",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path(dir ++ "Bridge.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "app", .module = app },
+                .{ .name = "platform_network", .module = platform_network },
+                .{ .name = "zlktr_h", .module = header.createModule() },
+            },
+        }),
     });
-    module.addCSourceFiles(.{
-        .files = &.{dir ++ "main.m"},
-        .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Werror" },
-    });
-    module.addIncludePath(b.path(dir));
-    // Off the host's own architecture Zig is not given the SDK and must be told.
-    if (b.option([]const u8, "macos-sdk", "The macOS SDK's root, for a macOS target that is not this host's")) |sdk| {
-        module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
-        module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
-        module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
+    made.bundle_compiler_rt = true;
+    return made;
+}
+
+/// What `xcodebuild` is given for one action. Everything Xcode writes goes under the
+/// build's own cache directory, in `xcode/`: a checkout's builds are its own.
+pub const Xcode = struct {
+    b: *std.Build,
+    /// Debug for a debug build; Release, for both architectures, for any other.
+    configuration: []const u8,
+
+    const derived = "xcode";
+
+    pub fn init(b: *std.Build, optimize: std.lang.Optimize) Xcode {
+        return .{ .b = b, .configuration = if (optimize == .debug) "Debug" else "Release" };
     }
-    module.linkFramework("AppKit", .{});
-    return module;
-}
 
-/// The bundle, installed under the prefix: the program and its Info.plist. The oldest
-/// system the plist names is the one the program was built for.
-pub fn install(b: *std.Build, exe: *std.Build.Step.Compile, target: std.Build.ResolvedTarget) void {
-    const oldest = target.result.os.version_range.semver.min;
-    const files = b.addWriteFiles();
-    const plist = files.add("Info.plist", b.fmt(info_plist, .{ oldest.major, oldest.minor }));
-    const program = b.addInstallFileWithDir(exe.getEmittedBin(), .prefix, bundle ++ "MacOS/zlktr");
-    const info = b.addInstallFileWithDir(plist, .prefix, bundle ++ "Info.plist");
-    b.getInstallStep().dependOn(&program.step);
-    b.getInstallStep().dependOn(&info.step);
-}
+    fn cached(sub_path: []const u8) std.Build.LazyPath {
+        return .{ .relative = .{ .base = .local_cache, .sub_path = sub_path } };
+    }
 
-/// The two local-network keys are what the system's permission prompt needs
-/// (docs/spec/macos.md, Info.plist).
-const info_plist =
-    \\<?xml version="1.0" encoding="UTF-8"?>
-    \\<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    \\<plist version="1.0">
-    \\<dict>
-    \\    <key>CFBundleDevelopmentRegion</key>
-    \\    <string>en</string>
-    \\    <key>CFBundleExecutable</key>
-    \\    <string>zlktr</string>
-    \\    <key>CFBundleIdentifier</key>
-    \\    <string>com.zlktr.desktop</string>
-    \\    <key>CFBundleInfoDictionaryVersion</key>
-    \\    <string>6.0</string>
-    \\    <key>CFBundleName</key>
-    \\    <string>ZLKTR</string>
-    \\    <key>CFBundlePackageType</key>
-    \\    <string>APPL</string>
-    \\    <key>CFBundleShortVersionString</key>
-    \\    <string>0.0.0</string>
-    \\    <key>CFBundleVersion</key>
-    \\    <string>0</string>
-    \\    <key>LSMinimumSystemVersion</key>
-    \\    <string>{d}.{d}</string>
-    \\    <key>NSHighResolutionCapable</key>
-    \\    <true/>
-    \\    <key>NSPrincipalClass</key>
-    \\    <string>NSApplication</string>
-    \\    <key>NSLocalNetworkUsageDescription</key>
-    \\    <string>ZLKTR finds controllers on your local network and serves your music to them.</string>
-    \\    <key>NSBonjourServices</key>
-    \\    <array>
-    \\    <string>_zlktr._tcp</string>
-    \\    </array>
-    \\</dict>
-    \\</plist>
-    \\
-;
+    /// A computer's own settings for Xcode, kept once outside every checkout
+    /// (docs/spec/macos.md, Signing): linked into this checkout when it has none.
+    const link_local =
+        \\set -eu
+        \\[ -f "$HOME/.config/zlktr/desktop.xcconfig" ] || exit 0
+        \\[ -e "$1/Config/Local.xcconfig" ] || [ -L "$1/Config/Local.xcconfig" ] || ln -s "$HOME/.config/zlktr/desktop.xcconfig" "$1/Config/Local.xcconfig"
+    ;
 
-/// The program started with `--smoke`: its window built and filled, never shown.
-pub fn smoke(b: *std.Build, exe: *std.Build.Step.Compile) *std.Build.Step {
-    const run = b.addRunArtifact(exe);
-    run.addArg("--smoke");
-    run.expectExitCode(0);
-    return &run.step;
-}
+    fn run(x: Xcode, action: []const u8) *std.Build.Step.Run {
+        const b = x.b;
+        const local = b.addSystemCommand(&.{ "/bin/sh", "-c", link_local, "link" });
+        local.addDirectoryArg(b.path(dir));
+        local.has_side_effects = true;
+        const command = b.addSystemCommand(&.{ "xcodebuild", action, "-quiet", "-scheme", "ZLKTR", "-configuration", x.configuration });
+        // this computer, by its own architecture: Xcode offers Rosetta's as well
+        command.addArgs(&.{ "-destination", b.fmt("platform=macOS,arch={s}", .{switch (b.graph.host.result.cpu.arch) {
+            .aarch64 => "arm64",
+            else => |arch| @tagName(arch),
+        }}) });
+        command.addArg("-project");
+        command.addDirectoryArg(b.path(dir ++ "ZLKTR.xcodeproj"));
+        command.addArg("-derivedDataPath");
+        command.addDirectoryArg(cached(derived));
+        // the Zig that Xcode's own build phase runs is this one
+        command.addPrefixedFileArg("ZIG=", .zig_exe);
+        command.has_side_effects = true;
+        command.step.dependOn(&local.step);
+        return command;
+    }
+
+    /// The program built, and put under the install prefix as `ZLKTR.app` with its
+    /// signature as Xcode made it.
+    pub fn install(x: Xcode) *std.Build.Step {
+        const b = x.b;
+        const build = x.run("build");
+        const put = b.addSystemCommand(&.{ "/bin/sh", "-c", "rm -rf \"$2\" && mkdir -p \"$(dirname \"$2\")\" && /usr/bin/ditto \"$1\" \"$2\"", "put" });
+        put.addDirectoryArg(cached(b.pathJoin(&.{ derived, "Build/Products", x.configuration, "ZLKTR.app" })));
+        put.addDirectoryArg(.{ .relative = .{ .base = .install_prefix, .sub_path = "ZLKTR.app" } });
+        put.has_side_effects = true;
+        put.step.dependOn(&build.step);
+        return &put.step;
+    }
+
+    /// The Xcode project's tests, after `built` so that two builds never write the same
+    /// directory at once.
+    pub fn @"test"(x: Xcode, built: *std.Build.Step) *std.Build.Step {
+        const tests = x.run("test");
+        tests.step.dependOn(built);
+        return &tests.step;
+    }
+};

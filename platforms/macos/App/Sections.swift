@@ -1,0 +1,115 @@
+import Foundation
+
+// What the application publishes and says (docs/spec/app.md, Published state), as values
+// the views draw. Each is made from the library's own struct and holds nothing else.
+
+/// Text the library gives as bytes with a length.
+func text<Bytes, Length: BinaryInteger>(_ bytes: Bytes, _ length: Length) -> String {
+    withUnsafeBytes(of: bytes) { String(decoding: $0.prefix(Int(length)), as: UTF8.self) }
+}
+
+/// An IPv4 address, as it is written.
+func address(_ a: (UInt8, UInt8, UInt8, UInt8)) -> String {
+    "\(a.0).\(a.1).\(a.2).\(a.3)"
+}
+
+/// This computer on the network.
+struct This: Equatable {
+    enum Discovery: UInt8 { case off, announced, retrying }
+
+    var uid: UInt64 = 0
+    var name = ""
+    /// 0 while not listening.
+    var port: UInt16 = 0
+    /// The interface discovery is asked to run on; empty for none.
+    var interface = ""
+    var address = ""
+    var discovery = Discovery.off
+
+    init() {}
+
+    init(_ c: ZlThis) {
+        uid = c.uid
+        name = text(c.name, c.name_len)
+        port = c.port
+        interface = text(c.ifname, c.ifname_len)
+        address = ZLKTR.address(c.address)
+        discovery = Discovery(rawValue: c.discovery) ?? .off
+    }
+}
+
+/// The folder served.
+struct Share: Equatable {
+    /// Empty while nothing is shared.
+    var folder = ""
+    var connections = 0
+
+    init() {}
+
+    init(_ c: ZlShare) {
+        folder = text(c.folder, c.folder_len)
+        connections = Int(c.connections)
+    }
+}
+
+/// A device heard or paired.
+struct Device: Equatable, Identifiable {
+    var uid: UInt64
+    var kind: String
+    var name: String
+    /// Where it is reached; nil when that is not known.
+    var address: String?
+    var heard: Bool
+    var paired: Bool
+
+    var id: UInt64 { uid }
+    /// The uid as a command names it.
+    var uidText: String { String(format: "%016llx", uid) }
+
+    init(_ c: ZlDevice) {
+        uid = c.uid
+        kind = text(c.kind, c.kind_len)
+        name = text(c.name, c.name_len)
+        address = c.port == 0 ? nil : "\(ZLKTR.address(c.address)):\(c.port)"
+        heard = c.heard
+        paired = c.paired
+    }
+}
+
+/// A network this computer is on now.
+struct Network: Equatable, Identifiable {
+    var name: String
+    var address: String
+
+    var id: String { name }
+
+    init(_ c: ZlNetwork) {
+        name = text(c.name, c.name_len)
+        address = ZLKTR.address(c.address)
+    }
+}
+
+struct Pairing: Equatable {
+    /// This computer's code, while one is shown.
+    var code: String?
+    var secondsLeft = 0
+    var triesLeft = 0
+    /// A pairing with another device is under way.
+    var outward = false
+
+    init() {}
+
+    init(_ c: ZlPairing) {
+        code = c.showing ? text(c.code, ZL_CODE_DIGITS) : nil
+        secondsLeft = Int(c.seconds_left)
+        triesLeft = Int(c.tries_left)
+        outward = c.outward
+    }
+}
+
+/// One line of the activity: an event by its number, or a command that was not taken.
+struct Activity: Equatable, Identifiable {
+    var id: Int
+    var number: UInt32?
+    var text: String
+}

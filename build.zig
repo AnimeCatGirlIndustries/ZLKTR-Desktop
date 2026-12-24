@@ -2,11 +2,12 @@
 //!
 //! | Step              | Makes                                                         |
 //! |-------------------|---------------------------------------------------------------|
-//! | `zig build`       | the application with the target's shell: on macOS,            |
-//! |                   | `zig-out/ZLKTR.app`; elsewhere, or with `-Dshell=headless`,   |
+//! | `zig build`       | the program for the target: on macOS, `zig-out/ZLKTR.app`,    |
+//! |                   | by Xcode; elsewhere, or with `-Dshell=headless`,              |
 //! |                   | `zig-out/bin/zlktr`                                           |
-//! | `zig build test`  | the tests on the host (loopback only); the program built and, |
-//! |                   | where it has a window, started with `--smoke`                 |
+//! | `zig build test`  | the tests on the host (loopback only); on macOS the Xcode     |
+//! |                   | project's tests as well                                       |
+//! | `zig build lib`   | macOS: `zig-out/lib/libzlktr.a`, which Xcode's build asks for |
 //!
 //! The platform is chosen from the target, never the build host.
 const std = @import("std");
@@ -53,10 +54,7 @@ pub fn build(b: *std.Build) void {
         platform_network.addImport("network_c", declarations.createModule());
     }
 
-    // The shell is chosen from the target, never the build host: the one with windows where
-    // the target has one, the headless one elsewhere or when asked for.
-    const Choice = enum { native, headless };
-    const choice = b.option(Choice, "shell", "The shell: the target's own (default), or the one with no window") orelse .native;
+    // The headless program, for every target: Zig makes it whole.
     const headless = b.createModule(.{
         .root_source_file = b.path("platforms/headless/Shell.zig"),
         .target = target,
@@ -66,9 +64,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform_network", .module = platform_network },
         },
     });
-    const windowed = choice == .native and target.result.os.tag == .macos;
-    const shell = if (windowed) macos.shell(b, target, optimize, app, platform_network) else headless;
-
     const exe = b.addExecutable(.{
         .name = "zlktr",
         .root_module = b.createModule(.{
@@ -77,17 +72,38 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "app", .module = app },
-                .{ .name = "shell", .module = shell },
+                .{ .name = "shell", .module = headless },
             },
         }),
     });
-    if (windowed) macos.install(b, exe, target) else b.installArtifact(exe);
 
     const test_step = b.step("test", "Run the tests on this host");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = app })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = platform_network })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = headless })).step);
-    // the program's entry has no test of its own; it is compiled with them, and where it
-    // has a window, started far enough to build it
-    test_step.dependOn(if (windowed) macos.smoke(b, exe) else &exe.step);
+    // the headless program's entry has no test of its own; it is compiled with them
+    test_step.dependOn(&exe.step);
+
+    // What is installed is chosen from the target, never the build host: the program with
+    // windows where the target has one, the headless one elsewhere or when asked for.
+    const Choice = enum { native, headless };
+    const choice = b.option(Choice, "shell", "The shell: the target's own (default), or the one with no window") orelse .native;
+    if (target.result.os.tag != .macos) {
+        b.installArtifact(exe);
+        return;
+    }
+
+    // macOS: the application as a library, and the Xcode project that makes the program
+    // from it.
+    const library = macos.library(b, target, optimize, app, platform_network);
+    b.step("lib", "The application as a static library, as Xcode asks for it: lib/libzlktr.a").dependOn(&b.addInstallArtifact(library, .{}).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = library.root_module })).step);
+    if (choice == .headless) {
+        b.installArtifact(exe);
+        return;
+    }
+    const xcode: macos.Xcode = .init(b, optimize);
+    const program = xcode.install();
+    b.getInstallStep().dependOn(program);
+    test_step.dependOn(xcode.@"test"(program));
 }

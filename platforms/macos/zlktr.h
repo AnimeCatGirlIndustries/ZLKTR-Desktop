@@ -1,10 +1,12 @@
-/* The bridge between the application (Zig) and the macOS shell (Objective-C), both
- * directions (docs/spec/shell.md, The macOS shell). The build translates this file and
- * platforms/macos/Shell.zig is compiled against that translation: a declaration here that
- * does not match its definition there fails the build.
+/* The application as a library, for the macOS program (docs/spec/shell.md, The macOS
+ * shell). Zig builds `libzlktr.a` from platforms/macos/Bridge.zig, which is compiled
+ * against the translation of this file: a declaration here that does not match its
+ * definition there fails the build. The Xcode project links the library and reads this
+ * file as its bridging header.
  *
- * Text is UTF-8 bytes with a length, never NUL-terminated, but for what zl_post returns.
- * Every call returns at once; none waits on the application. */
+ * One application a process. Every call is made on the main thread and returns at once,
+ * but zl_close, which waits for what the application started to end. Text is UTF-8 bytes
+ * with a length, never NUL-terminated, but for the words zl_open and zl_post return. */
 #ifndef ZLKTR_H
 #define ZLKTR_H
 
@@ -76,14 +78,29 @@ typedef struct {
     char text[ZL_EVENT_MOST];
 } ZlEvent;
 
-/* ---- the shell calls the application */
+/* ---- the application's life */
+
+/* Something was published or said: read the sections and take the events. Called from any
+ * thread, and must return at once. */
+typedef void (*ZlWake)(void);
+
+/* Starts the application with its files in the directory `data` names, made if it is not
+ * there. With `loopback` it listens on this computer alone, which is for checks. NULL when
+ * it started; else why it did not, as static NUL-terminated words to show. */
+const char *zl_open(const char *data, size_t len, bool loopback, ZlWake wake);
+
+/* Stops it in order: the announcement withdrawn, connections closed, every task ended.
+ * `wake` is not called after this returns. Nothing happens when none is open. */
+void zl_close(void);
+
+/* ---- commands, published state and events */
 
 /* A command as its line of text (docs/spec/app.md). NULL when it was taken; else why it
  * was not, as static NUL-terminated words to show. */
 const char *zl_post(const char *line, size_t len);
 
 /* Each copies a section out and returns true, or returns false when it met a write: the
- * shell then keeps what it has and reads again at its next wake, which is asked for. */
+ * program then keeps what it has and reads again soon. */
 bool zl_read_this(ZlThis *out);
 bool zl_read_share(ZlShare *out);
 bool zl_read_pairing(ZlPairing *out);
@@ -93,15 +110,5 @@ int zl_read_devices(ZlDevice *out);
 int zl_read_networks(ZlNetwork *out);
 /* The next event not yet taken; false when there is none. */
 bool zl_take_event(ZlEvent *out);
-
-/* ---- the application calls the shell */
-
-/* Something was published or said. From any thread; returns at once. */
-void zl_shell_wake(void);
-/* The shell's loop, on the main thread, until the person quits: the exit status. With
- * `smoke` the window is built and filled from what is published, never shown, and the
- * call returns 0 at once; `snapshot`, when not NULL, is a path its picture is written to
- * as a PNG. */
-int zl_shell_run(bool smoke, const char *snapshot);
 
 #endif

@@ -29,16 +29,18 @@ One question decides it, asked in this order.
 
 A second platform therefore costs one directory under `platforms/`: a shell that draws
 and a `Host` that answers the few questions `std.Io` cannot. Nothing under `src/` is
-written again.
+written again. Where a platform has its own way of making a program, as macOS has Xcode,
+the program is made that way and links the application as a library
+([spec/shell.md](spec/shell.md), The macOS shell).
 
 ## Layers
 
 ```
-platforms/macos        AppKit: the window, the menus, the pairing sheet; Host for macOS
+platforms/macos        the Xcode project: the Swift program, and the library it links
 platforms/headless     no window: commands read as lines, state written as lines
 platforms/posix        socket options and interface facts std.Io does not carry
 ────────────────────── shell contract: post a command, be woken, read a section
-src/main.zig           every target's entry: std.Io, the allocator, the App, then the shell
+src/main.zig           the headless program's entry: std.Io, the allocator, the App, the shell
 src/app                the application: the owner, the network, the library's jobs
 src/render             the audio callback's code (with playback)
 ────────────────────── core's modules, by path
@@ -51,7 +53,7 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 | `zlktr_core`, `zlktr_library` | `std`; the second links SQLite | no |
 | `src/app` | core's modules, `std` | no: through `std.Io` and `Host` only |
 | `src/render` | `zlktr_core` | no, and no `std.Io` |
-| `src/main.zig` | `app`, the shell chosen for the target | no |
+| `src/main.zig` | `app`, the headless shell | no |
 | `platforms/<name>` | everything | yes |
 
 ## What each side holds

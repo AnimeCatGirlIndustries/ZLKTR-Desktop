@@ -1,0 +1,16 @@
+// A computer's own settings. Keep what this computer needs in
+// ~/.config/zlktr/desktop.xcconfig: `zig build` links that file here as Local.xcconfig,
+// which Git ignores, in every checkout and worktree that has none. Or copy this file to
+// Local.xcconfig for one checkout alone.
+
+// Sign with a team's development certificate, so that the system takes each build for
+// the same program and keeps the permissions it was given. The team's identifier is in
+// Xcode's Settings, Accounts.
+// DEVELOPMENT_TEAM = ABCDE12345
+// CODE_SIGN_IDENTITY = Apple Development
+
+// A personal team may need an identifier of its own.
+// PRODUCT_BUNDLE_IDENTIFIER = com.example.zlktr.desktop
+
+// Zig, when Xcode does not find it.
+// ZIG = /path/to/zig

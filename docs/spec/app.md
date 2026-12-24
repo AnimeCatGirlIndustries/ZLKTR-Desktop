@@ -10,7 +10,7 @@ Source: `src/main.zig`, `src/app/`.
 
 | File | Is |
 |---|---|
-| `src/main.zig` | the entry for every target: `std.Io` and the allocator from the process, the shell the build chose, the owner started, the shell run on this thread, the owner stopped |
+| `src/main.zig` | the headless program's entry: `std.Io` and the allocator from the process, the owner started, the shell run on this thread, the owner stopped. The macOS program does the same through `platforms/macos/Bridge.zig` |
 | `src/app/root.zig` | the map: what a shell may name |
 | `App.zig` | the owner: its mailbox, its state, what it starts and stops |
 | `Command.zig` | what a shell may ask, and each command's one line of text |

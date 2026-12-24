@@ -1,6 +1,7 @@
 # macOS
 
-What is particular to the first platform. The shell's shape is in [shell.md](shell.md).
+What is particular to the first platform: the Xcode project, signing, permissions. The
+program's shape is in [shell.md](shell.md).
 What is measured is under "Known"; the rest is **Proposed**.
 
 ## Known
@@ -20,30 +21,64 @@ is the code that lives with these.
 
 ## The build
 
-`build/macos.zig`.
+`build/macos.zig`, `platforms/macos/`.
 
 | Topic | |
 |---|---|
-| One command | `zig build` makes `zig-out/ZLKTR.app` for a macOS target; no Xcode project and no second build system |
-| Needs | Zig 0.17.1 and the macOS SDK (Xcode's or the command-line tools') for the frameworks' headers and stubs |
-| Objective-C | compiled by Zig's C compiler as a source of the shell's module, with ARC and `-Wall -Wextra -Werror` |
-| Frameworks | AppKit |
-| The other architecture | `-Dtarget=x86_64-macos` (or `aarch64-macos`) with `-Dmacos-sdk=<path>`: off the host's own architecture Zig is not given the SDK and must be told. Built from an arm64 host, the x86_64 bundle passes `--smoke` under Rosetta |
-| The bundle | `Contents/MacOS/zlktr` and `Contents/Info.plist` |
-| The signature | the linker's ad-hoc one |
+| Two halves | Zig builds the application, Core and the bridge as one static library, `libzlktr.a`. The Xcode project `platforms/macos/ZLKTR.xcodeproj` builds the program in Swift, links the library, and makes, signs and tests the bundle |
+| One way | `zig build` runs `xcodebuild` on the project's one scheme and installs `ZLKTR.app` under the prefix. The project's first build phase runs `platforms/macos/build-library.sh`, which runs `zig build lib`. So a build started in Xcode and one started by `zig build` are the same build |
+| Needs | Zig 0.17.1 and Xcode 16 or later |
+| The library | `zig build lib`, for one architecture: the target Xcode names, for the system `MACOSX_DEPLOYMENT_TARGET` names. Debug for Xcode's Debug, `safe` for Release. It needs no SDK: nothing in it names a framework. Every module comes from the Zig build, and a module's C sources are compiled into the same archive, so Xcode compiles and links nothing of Core's |
+| Architectures | Debug builds this computer's; Release builds arm64 and x86_64 and the script joins the two libraries |
+| The header | `platforms/macos/zlktr.h` is the library's declarations and the Swift target's bridging header. The Zig build translates it and checks `Bridge.zig` against it ([shell.md](shell.md)) |
+| Sources | `platforms/macos/App` and `Tests` are folders the project follows: a file added there is built, and the project file names none |
+| Where it builds | Run by `zig build`, Xcode writes everything under the checkout's `.zig-cache/xcode`. Opened in Xcode, under Xcode's own derived data, which is kept apart for each checkout's path. Two worktrees share nothing |
+| Zig, for Xcode | the `ZIG` setting: `zig build` gives its own; opened in Xcode, `zig` on `PATH`, then `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`; or name it in `Local.xcconfig` |
 
-### Info.plist
+### Settings
 
-Made by the build, from `build/macos.zig`.
+`platforms/macos/Config/ZLKTR.xcconfig` holds what every build shares; the project file
+holds only what differs between Debug and Release and between the two targets.
+
+| Setting | Value | For |
+|---|---|---|
+| `PRODUCT_BUNDLE_IDENTIFIER` | `com.zlktr.desktop` | |
+| `MACOSX_DEPLOYMENT_TARGET` | 14.0 | the oldest system the program and the library are built for; `LSMinimumSystemVersion` follows it |
+| `SWIFT_VERSION` | 6.0 | |
+| `ENABLE_USER_SCRIPT_SANDBOXING` | NO | the build phase runs Zig, which keeps a cache and fetches Core at a checkout's first build |
+| `ENABLE_HARDENED_RUNTIME` | YES, in Release | |
+
+`Info.plist` is made by Xcode from the settings, with `platforms/macos/Info.plist` for the
+one key a setting cannot carry.
 
 | Key | Value | For |
 |---|---|---|
-| `CFBundleIdentifier` | `com.zlktr.desktop` | |
-| `CFBundleExecutable` | `zlktr` | |
-| `LSMinimumSystemVersion` | the oldest system of the build's target: this host's own unless `-Dtarget` names one, as `aarch64-macos.13.0` does | the program is built for that system and no older |
 | `NSLocalNetworkUsageDescription` | a sentence saying controllers are found and served on the local network | the permission's prompt |
 | `NSBonjourServices` | `_zlktr._tcp` | the same |
-| `NSHighResolutionCapable` | true | |
+| `LSApplicationCategoryType` | music | |
+
+### Signing
+
+| With | Signature | Consequence |
+|---|---|---|
+| nothing set: a clean clone, and origin's checks | signed to run locally (`CODE_SIGN_IDENTITY = -`), no certificate | builds and runs on the computer that built it. A rebuilt program is a new identity to the system: a permission granted may be asked again |
+| a team, in `Local.xcconfig` | Xcode's automatic signing with that team's development certificate | the same identity from build to build and from every checkout, so a permission is kept |
+| a Developer ID, the hardened runtime, notarisation | for anyone else's computer | not set up: [Open](#open) |
+
+A computer's settings are never in Git. `platforms/macos/Config/Local.xcconfig` is ignored,
+and `Local.example.xcconfig` beside it shows what it may hold: `DEVELOPMENT_TEAM`,
+`CODE_SIGN_IDENTITY`, another `PRODUCT_BUNDLE_IDENTIFIER`, `ZIG`. Keep them once a computer
+in `~/.config/zlktr/desktop.xcconfig`: `zig build` links that file as `Local.xcconfig` in
+any checkout that has none, so a new worktree signs as the others do after its first
+`zig build`.
+
+### Checks
+
+| Check | Shows |
+|---|---|
+| `platforms/macos/Bridge.zig`'s test, in `zig build test` | the library opened on loopback, asked, read and closed, and opened again with what it kept |
+| `platforms/macos/Tests`, run by Xcode in `zig build test` | the Swift side over the library: a command changes what is published, what is kept outlasts the application, a line that is no command is shown with why, one application a process, a code shown and withdrawn. The tests are hosted by the program, which starts nothing of its own under them |
+| Measured 2026-12-24, arm64, macOS 26.6, Xcode 27.3, Zig 0.17.1 | `zig build` and `zig build test`; the program started with `ZLKTR_DATA` set, listening and sharing the folder its file named; `zig build -Doptimize=safe` made a program for both architectures with the hardened runtime, and its x86_64 half started under Rosetta and kept its uid |
 
 ## Proposed
 
@@ -53,13 +88,6 @@ Made by the build, from `build/macos.zig`.
 |---|---|---|
 | Local network | at the first announcement or the first connection to a controller: seen | refused: discovery reports it in the window's own words and keeps retrying; a person who allows it later needs no restart. Not tried |
 | Folders | none while the application is not sandboxed: a folder chosen in the panel is read by path | |
-
-### Signing
-
-| Stage | Signature | Consequence |
-|---|---|---|
-| Development | the linker's ad-hoc signature | a rebuilt binary is a new identity to the system: a permission granted may be asked again |
-| For anyone else's computer | a Developer ID, the hardened runtime, notarisation | needs a team identity; none is installed on the workstation |
 
 ### Secrets
 
@@ -77,9 +105,9 @@ assertion against idle sleep and App Nap, and the window says so.
 
 | |
 |---|
-| Whether a bundle signed with a team identity behaves as the ad-hoc one does for local-network permission: to be checked with the first signed build |
+| Whether a program signed with a team keeps its local-network permission across builds, as the system is documented to: no team is installed on the workstation, so the first build signed with one is the check |
 | Whether to sandbox: a sandboxed application keeps a security-scoped bookmark a root and a keychain access group |
-| A team identity, notarisation, and how an installed copy is updated |
-| The oldest system supported: nothing has been built or run for one older than the workstation's |
+| A Developer ID, notarisation, and how an installed copy is updated |
+| The program is built for macOS 14 and has been run on 26.6 alone |
 | An unattended computer (a venue's): a user's keychain is locked after a restart until someone logs in |
-| An icon; `Contents/Resources` |
+| An icon: an asset catalogue in `platforms/macos/App` |

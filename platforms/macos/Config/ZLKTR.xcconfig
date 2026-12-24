@@ -1,0 +1,30 @@
+// What every build of the macOS program shares (docs/spec/macos.md, The Xcode project).
+// A machine's own settings (a signing team, another bundle identifier, where Zig is) go
+// in Local.xcconfig beside this file, which Git ignores: see Local.example.xcconfig.
+
+PRODUCT_BUNDLE_IDENTIFIER = com.zlktr.desktop
+MARKETING_VERSION = 0.0.0
+CURRENT_PROJECT_VERSION = 0
+
+// The oldest system the program runs on. The library is built for the same one.
+MACOSX_DEPLOYMENT_TARGET = 14.0
+SWIFT_VERSION = 6.0
+
+// With no team named the program is signed to run on the computer that built it, which
+// needs no certificate. A team makes the signature the same from build to build.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+SDKROOT = macosx
+ALWAYS_SEARCH_USER_PATHS = NO
+DEAD_CODE_STRIPPING = YES
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
+// The build phase that makes the library runs Zig, which keeps a cache and, at a
+// checkout's first build, fetches Core: neither fits the sandbox for build scripts.
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+
+// The Zig that builds the library: a name on PATH, or a path.
+ZIG = zig
+
+#include? "Local.xcconfig"

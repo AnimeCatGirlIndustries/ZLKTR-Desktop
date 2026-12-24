@@ -1,6 +1,7 @@
-//! The entry for every target: `std.Io` and the allocator from the process, the shell the
-//! build chose for the target, the application's owner started, the shell run on this
-//! thread until the person is done, the owner stopped (docs/spec/app.md).
+//! The entry of the program Zig makes whole, `zlktr`: `std.Io` and the allocator from the
+//! process, the headless shell, the application's owner started, the shell run on this
+//! thread until the person is done, the owner stopped (docs/spec/app.md). The macOS
+//! program's entry is Swift's (platforms/macos).
 const std = @import("std");
 const Io = std.Io;
 const app = @import("app");
@@ -23,9 +24,6 @@ pub fn main(process: std.process.Init) !u8 {
     defer process.gpa.destroy(application);
     application.init(io, process.gpa, shell.host(), .{ .trace = &log });
 
-    // A shell that is only being looked at has its window filled from what `init`
-    // published, and nothing is started: no port is listened on.
-    if (shell.inspect_only) return shell.run(application);
     var owner = try io.concurrent(app.App.run, .{application});
     const status = shell.run(application);
     owner.cancel(io) catch {};

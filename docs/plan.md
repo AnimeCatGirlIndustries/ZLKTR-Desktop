@@ -10,9 +10,9 @@ files while the pairing key is available. The desktop has no durable
 play-report endpoint yet.
 
 Run [local checks](../README.md) before changing the network path.
-Loopback tests cover the protocol. The macOS smoke test starts the app.
-Neither verifies multicast permissions, physical playback or reconnect
-behavior. See [network checks](spec/net.md) for the tested combinations.
+Loopback tests cover the protocol. Xcode's tests drive the macOS program's
+side of the library. Neither verifies multicast permissions, physical
+playback or reconnect behavior, and none draws the window. See [network checks](spec/net.md) for the tested combinations.
 
 ## Next change · roots and cancellable scanning
 
@@ -34,7 +34,8 @@ memory and isolate it from the later database service.
 
 | Area | Dependency | Acceptance check |
 |---|---|---|
-| Signing | Developer ID and hardened runtime configuration | A notarized bundle announces and serves on another computer |
+| Signing | A development team named in `~/.config/zlktr/desktop.xcconfig` ([macOS](spec/macos.md#signing)) | Local-network permission granted once is kept across rebuilds and worktrees |
+| Distribution | Developer ID and notarization | A notarized bundle announces and serves on another computer |
 | Local library | Core catalogue placement, schema and version decisions, query service and MP3 identity | Import and reconcile a scan with bounded queries while serving |
 | Play counts | Core's `played` grammar and the holder's durable write path | A retried report counts once, or returns an explicit refusal |
 | Removable drives | Stable library format and safe writes | A controller opens a synced drive after clean eject |

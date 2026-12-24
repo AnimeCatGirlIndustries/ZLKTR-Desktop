@@ -15,7 +15,9 @@ with independent clones. Keep edits in the active worktree.
 - Keep shared formats and pure deck logic in Core. `build.zig.zon` names
   the Core commit. Move it with `zig fetch --save`, then verify the build.
 - Run `zig fmt --check src build build.zig platforms` and `zig build test`.
-  Build affected shells. Update the contract and record remaining checks
+  Build affected shells. On macOS that one command also builds the program
+  with Xcode and runs its tests. Add Swift files under `platforms/macos/App`
+  or `Tests` and Xcode takes them: the project file lists no source. Update the contract and record remaining checks
   in the development guide.
 - Keep personal identifiers, credentials, recordings, raw captures and
   machine paths private. Land and push verified changes without a separate
