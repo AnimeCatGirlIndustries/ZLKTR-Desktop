@@ -48,16 +48,13 @@ pub const Xcode = struct {
     b: *std.Build,
     /// Debug for a debug build; Release, for both architectures, for any other.
     configuration: []const u8,
+    /// The Core checkout this build was given with `--fork`, which the library Xcode asks
+    /// for is then built against as well; null for the commit `build.zig.zon` names.
+    fork: ?[]const u8,
+    /// Done before any `xcodebuild`.
+    local: *std.Build.Step,
 
     const derived = "xcode";
-
-    pub fn init(b: *std.Build, optimize: std.lang.Optimize) Xcode {
-        return .{ .b = b, .configuration = if (optimize == .debug) "Debug" else "Release" };
-    }
-
-    fn cached(sub_path: []const u8) std.Build.LazyPath {
-        return .{ .relative = .{ .base = .local_cache, .sub_path = sub_path } };
-    }
 
     /// A computer's own settings for Xcode, kept once outside every checkout
     /// (docs/spec/macos.md, Signing): linked into this checkout when it has none.
@@ -67,12 +64,44 @@ pub const Xcode = struct {
         \\[ -e "$1/Config/Local.xcconfig" ] || [ -L "$1/Config/Local.xcconfig" ] || ln -s "$HOME/.config/zlktr/desktop.xcconfig" "$1/Config/Local.xcconfig"
     ;
 
-    fn run(x: Xcode, action: []const u8) *std.Build.Step.Run {
-        const b = x.b;
+    /// Xcode's tests, with what they said kept in a file: the failures and the count are
+    /// shown, and a run that executed no test is a failure.
+    const run_tests =
+        \\log=$1/test.log
+        \\shift
+        \\mkdir -p "$(dirname "$log")"
+        \\"$@" >"$log" 2>&1
+        \\status=$?
+        \\if [ $status != 0 ]; then
+        \\    grep -E "error:|Test Case .* failed|^\s*Executed [0-9]+ tests" "$log" | grep -v "DVT\|CoreDevice\|CoreSimulator" | sort -u
+        \\    echo "xcodebuild test failed: see $log" >&2
+        \\    exit $status
+        \\fi
+        \\grep -E "Executed [1-9][0-9]* tests?, with 0 failures" "$log" | tail -1 | sed "s/^[[:space:]]*/Xcode: /" | grep . || { echo "xcodebuild ran no test: see $log" >&2; exit 1; }
+    ;
+
+    pub fn init(b: *std.Build, optimize: std.lang.Optimize, core: *std.Build.Dependency) Xcode {
         const local = b.addSystemCommand(&.{ "/bin/sh", "-c", link_local, "link" });
         local.addDirectoryArg(b.path(dir));
         local.has_side_effects = true;
-        const command = b.addSystemCommand(&.{ "xcodebuild", action, "-quiet", "-scheme", "ZLKTR", "-configuration", x.configuration });
+        // A fetched package is under zig-pkg/; any other root is a checkout named by --fork.
+        const root = core.builder.root.root_dir.path orelse ".";
+        return .{
+            .b = b,
+            .configuration = if (optimize == .debug) "Debug" else "Release",
+            .fork = if (std.mem.startsWith(u8, root, "zig-pkg")) null else root,
+            .local = &local.step,
+        };
+    }
+
+    fn cached(sub_path: []const u8) std.Build.LazyPath {
+        return .{ .relative = .{ .base = .local_cache, .sub_path = sub_path } };
+    }
+
+    /// `command`, given `xcodebuild` and its arguments for `action` in `configuration`.
+    fn xcodebuild(x: Xcode, command: *std.Build.Step.Run, action: []const u8, configuration: []const u8) void {
+        const b = x.b;
+        command.addArgs(&.{ "xcodebuild", action, "-scheme", "ZLKTR", "-configuration", configuration });
         // this computer, by its own architecture: Xcode offers Rosetta's as well
         command.addArgs(&.{ "-destination", b.fmt("platform=macOS,arch={s}", .{switch (b.graph.host.result.cpu.arch) {
             .aarch64 => "arm64",
@@ -82,18 +111,20 @@ pub const Xcode = struct {
         command.addDirectoryArg(b.path(dir ++ "ZLKTR.xcodeproj"));
         command.addArg("-derivedDataPath");
         command.addDirectoryArg(cached(derived));
-        // the Zig that Xcode's own build phase runs is this one
+        // the Zig that Xcode's own build phase runs is this one, with this build's Core
         command.addPrefixedFileArg("ZIG=", .zig_exe);
+        if (x.fork) |fork| command.addArg(b.fmt("ZIG_FORK={s}", .{fork}));
         command.has_side_effects = true;
-        command.step.dependOn(&local.step);
-        return command;
+        command.step.dependOn(x.local);
     }
 
     /// The program built, and put under the install prefix as `ZLKTR.app` with its
     /// signature as Xcode made it.
     pub fn install(x: Xcode) *std.Build.Step {
         const b = x.b;
-        const build = x.run("build");
+        const build = b.addSystemCommand(&.{"/usr/bin/env"});
+        x.xcodebuild(build, "build", x.configuration);
+        build.addArg("-quiet");
         const put = b.addSystemCommand(&.{ "/bin/sh", "-c", "rm -rf \"$2\" && mkdir -p \"$(dirname \"$2\")\" && /usr/bin/ditto \"$1\" \"$2\"", "put" });
         put.addDirectoryArg(cached(b.pathJoin(&.{ derived, "Build/Products", x.configuration, "ZLKTR.app" })));
         put.addDirectoryArg(.{ .relative = .{ .base = .install_prefix, .sub_path = "ZLKTR.app" } });
@@ -102,10 +133,13 @@ pub const Xcode = struct {
         return &put.step;
     }
 
-    /// The Xcode project's tests, after `built` so that two builds never write the same
-    /// directory at once.
+    /// The Xcode project's tests, which are of the Debug build whatever is installed,
+    /// after `built` so that two builds never write the same directory at once.
     pub fn @"test"(x: Xcode, built: *std.Build.Step) *std.Build.Step {
-        const tests = x.run("test");
+        const b = x.b;
+        const tests = b.addSystemCommand(&.{ "/bin/sh", "-c", run_tests, "test" });
+        tests.addDirectoryArg(cached(derived));
+        x.xcodebuild(tests, "test", "Debug");
         tests.step.dependOn(built);
         return &tests.step;
     }

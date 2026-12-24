@@ -34,7 +34,7 @@ memory and isolate it from the later database service.
 
 | Area | Dependency | Acceptance check |
 |---|---|---|
-| Signing | A development team named in `~/.config/zlktr/desktop.xcconfig` ([macOS](spec/macos.md#signing)) | Local-network permission granted once is kept across rebuilds and worktrees |
+| Signing | A development team in the computer's [own settings](spec/macos.md#signing) | Local-network permission granted once is kept across rebuilds and worktrees |
 | Distribution | Developer ID and notarization | A notarized bundle announces and serves on another computer |
 | Local library | Core catalogue placement, schema and version decisions, query service and MP3 identity | Import and reconcile a scan with bounded queries while serving |
 | Play counts | Core's `played` grammar and the holder's durable write path | A retried report counts once, or returns an explicit refusal |

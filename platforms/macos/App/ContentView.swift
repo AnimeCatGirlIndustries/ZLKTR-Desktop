@@ -28,10 +28,16 @@ struct ThisComputerView: View {
         Form {
             TextField("Name", text: $name)
                 .focused($typingName)
-                .onSubmit { engine.post("name \(name)") }
-                // A field being typed in is the person's until they are done with it.
+                .onSubmit(postName)
+                // A field being typed in is the person's until they are done with it:
+                // leaving it posts what was typed, and it then shows what is published.
                 .onChange(of: engine.this.name, initial: true) { if !typingName { name = engine.this.name } }
-                .onChange(of: typingName) { if !typingName { name = engine.this.name } }
+                .onChange(of: typingName) {
+                    if !typingName {
+                        postName()
+                        name = engine.this.name
+                    }
+                }
 
             LabeledContent("Sharing") {
                 HStack {
@@ -41,7 +47,6 @@ struct ThisComputerView: View {
                         .help(engine.share.folder)
                     Button("Choose…") { choosingFolder = true }
                     Button("Stop Sharing") { engine.post("share") }
-                        .disabled(engine.share.folder.isEmpty)
                 }
             }
             .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { chosen in
@@ -65,23 +70,30 @@ struct ThisComputerView: View {
             }
 
             LabeledContent("Pairing code") {
-                if let code = engine.pairing.code {
-                    Text(code)
-                        .font(.body.monospacedDigit().weight(.semibold))
-                        .textSelection(.enabled)
-                    Text("\(engine.pairing.secondsLeft) s, \(engine.pairing.triesLeft) tries left")
-                        .foregroundStyle(.secondary)
-                    Button("Hide") { engine.post("hide_code") }
-                } else {
-                    Text("None shown")
-                        .foregroundStyle(.secondary)
+                HStack {
+                    if let code = engine.pairing.code {
+                        Text(code)
+                            .font(.body.monospacedDigit().weight(.semibold))
+                            .textSelection(.enabled)
+                        Text("\(engine.pairing.secondsLeft) s, \(engine.pairing.triesLeft) tries left")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("None shown")
+                            .foregroundStyle(.secondary)
+                    }
                     Button("Show Code") { engine.post("show_code") }
+                    Button("Hide") { engine.post("hide_code") }
                 }
             }
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The name typed, posted when it is not the one published.
+    private func postName() {
+        if name != engine.this.name { engine.post("name \(name)") }
     }
 
     private var announcedOn: Binding<String> {

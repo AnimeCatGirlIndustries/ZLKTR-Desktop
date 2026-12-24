@@ -29,8 +29,14 @@ the program is signed to run on the computer that built it; name a
 | Core, as fetched | `zig-pkg/` | `rm -rf zig-pkg`; the next build fetches it |
 
 Every one is inside the checkout and ignored by Git, so a worktree's builds are
-its own and removing a worktree removes them. To keep one built program at one
-place for a computer, install there: `zig build -p /some/where`.
+its own and removing a worktree removes them. Zig's global cache alone is
+outside (`zig env` names it): compiled pieces any checkout may reuse, which Zig
+makes again when they are removed. To keep one built program at one place for a
+computer, install there: `zig build -p /some/where`.
+
+A debug build is for this computer: its bundle holds Xcode's debug library
+beside a small program. `zig build -Doptimize=safe` makes the one to hand on,
+whole and for both architectures. The tests are of the debug build either way.
 
 Origin runs the format check, the build and the tests on every pushed branch and
 tag, on macOS and on Linux with the headless shell, against the Core commit
@@ -53,7 +59,9 @@ zig fetch --save=zlktr_core git+https://github.com/AnimeCatGirlIndustries/ZLKTR-
 ```
 
 To build against a Core checkout while changing both, pass
-`--fork=../zlktr-core` to `zig build`.
+`--fork=../zlktr-core` to `zig build`: the macOS program's library is built
+against it as well. Built from Xcode, name the checkout as `ZIG_FORK` in
+`platforms/macos/Config/Local.xcconfig`.
 
 | Path | Holds |
 |---|---|

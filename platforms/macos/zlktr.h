@@ -81,12 +81,15 @@ typedef struct {
 /* ---- the application's life */
 
 /* Something was published or said: read the sections and take the events. Called from any
- * thread, and must return at once. */
+ * thread, and must return at once. Never NULL. */
 typedef void (*ZlWake)(void);
 
 /* Starts the application with its files in the directory `data` names, made if it is not
  * there. With `loopback` it listens on this computer alone, which is for checks. NULL when
- * it started; else why it did not, as static NUL-terminated words to show. */
+ * it started; else why it did not, as static NUL-terminated words to show.
+ *
+ * While it is open the process ignores SIGPIPE and SIGIO through handlers that do nothing,
+ * which the application's threads are interrupted by; zl_close puts back what was there. */
 const char *zl_open(const char *data, size_t len, bool loopback, ZlWake wake);
 
 /* Stops it in order: the announcement withdrawn, connections closed, every task ended.

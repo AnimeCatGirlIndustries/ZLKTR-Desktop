@@ -27,9 +27,11 @@ is the code that lives with these.
 |---|---|
 | Two halves | Zig builds the application, Core and the bridge as one static library, `libzlktr.a`. The Xcode project `platforms/macos/ZLKTR.xcodeproj` builds the program in Swift, links the library, and makes, signs and tests the bundle |
 | One way | `zig build` runs `xcodebuild` on the project's one scheme and installs `ZLKTR.app` under the prefix. The project's first build phase runs `platforms/macos/build-library.sh`, which runs `zig build lib`. So a build started in Xcode and one started by `zig build` are the same build |
+| What `zig build` passes on | its own Zig as `ZIG`, and a Core checkout it was given with `--fork` as `ZIG_FORK`. Of `-Dtarget` it uses the system alone and of `-Doptimize` whether it is debug: Xcode chooses the architectures |
 | Needs | Zig 0.17.1 and Xcode 16 or later |
 | The library | `zig build lib`, for one architecture: the target Xcode names, for the system `MACOSX_DEPLOYMENT_TARGET` names. Debug for Xcode's Debug, `safe` for Release. It needs no SDK: nothing in it names a framework. Every module comes from the Zig build, and a module's C sources are compiled into the same archive, so Xcode compiles and links nothing of Core's |
 | Architectures | Debug builds this computer's; Release builds arm64 and x86_64 and the script joins the two libraries |
+| The bundle | Release: the program whole, with the hardened runtime. Debug: Xcode's own arrangement, a small program beside `ZLKTR.debug.dylib`, for this computer and not to hand on |
 | The header | `platforms/macos/zlktr.h` is the library's declarations and the Swift target's bridging header. The Zig build translates it and checks `Bridge.zig` against it ([shell.md](shell.md)) |
 | Sources | `platforms/macos/App` and `Tests` are folders the project follows: a file added there is built, and the project file names none |
 | Where it builds | Run by `zig build`, Xcode writes everything under the checkout's `.zig-cache/xcode`. Opened in Xcode, under Xcode's own derived data, which is kept apart for each checkout's path. Two worktrees share nothing |
@@ -63,7 +65,7 @@ one key a setting cannot carry.
 |---|---|---|
 | nothing set: a clean clone, and origin's checks | signed to run locally (`CODE_SIGN_IDENTITY = -`), no certificate | builds and runs on the computer that built it. A rebuilt program is a new identity to the system: a permission granted may be asked again |
 | a team, in `Local.xcconfig` | Xcode's automatic signing with that team's development certificate | the same identity from build to build and from every checkout, so a permission is kept |
-| a Developer ID, the hardened runtime, notarisation | for anyone else's computer | not set up: [Open](#open) |
+| a Developer ID and notarisation | for anyone else's computer | not set up: [Open](#open). Release already has the hardened runtime |
 
 A computer's settings are never in Git. `platforms/macos/Config/Local.xcconfig` is ignored,
 and `Local.example.xcconfig` beside it shows what it may hold: `DEVELOPMENT_TEAM`,
@@ -77,8 +79,10 @@ any checkout that has none, so a new worktree signs as the others do after its f
 | Check | Shows |
 |---|---|
 | `platforms/macos/Bridge.zig`'s test, in `zig build test` | the library opened on loopback, asked, read and closed, and opened again with what it kept |
-| `platforms/macos/Tests`, run by Xcode in `zig build test` | the Swift side over the library: a command changes what is published, what is kept outlasts the application, a line that is no command is shown with why, one application a process, a code shown and withdrawn. The tests are hosted by the program, which starts nothing of its own under them |
-| Measured 2026-12-24, arm64, macOS 26.6, Xcode 27.3, Zig 0.17.1 | `zig build` and `zig build test`; the program started with `ZLKTR_DATA` set, listening and sharing the folder its file named; `zig build -Doptimize=safe` made a program for both architectures with the hardened runtime, and its x86_64 half started under Rosetta and kept its uid |
+| `platforms/macos/Tests`, run by Xcode in `zig build test` | the Swift side over the library: a command changes what is published, what is kept outlasts the application, a line that is no command is shown with why, one application a process, a code shown and withdrawn. They are of the Debug build, whatever `-Doptimize` says. The step prints Xcode's count and fails when no test ran; what Xcode said is kept in `.zig-cache/xcode/test.log` |
+| The program hosts those tests | Xcode starts the program, which shows its window for the run. The scheme sets `ZLKTR_HOSTS_TESTS`, under which the program starts no application of its own; a test shows it did not |
+| Not checked by any test | the program's own start: which directory it chooses, `ZLKTR_DATA`, the alert when the application cannot start. The window's drawing. Both were looked at by a person on the date below |
+| Measured 2026-12-24 on the revision that added the project, with Core a3c7ecc: arm64, macOS 26.6, Xcode 27.3, Zig 0.17.1 | `zig build` and `zig build test`, debug and `-Doptimize=safe`; `zig build --fork=../zlktr-core` with a Core that does not compile failed in Xcode's build phase; the program started with `ZLKTR_DATA` set, listening and sharing the folder its file named; `zig build -Doptimize=safe` made a program for both architectures with the hardened runtime, and its x86_64 half started under Rosetta and kept its uid |
 
 ## Proposed
 

@@ -4,12 +4,16 @@
 # (docs/spec/macos.md, The Xcode project). Xcode gives the settings named here.
 set -eu
 
+# ZIG names Zig. Left as the bare `zig`, it is looked for where Xcode's own PATH does not
+# reach; a path that was named and is not there is an error, never replaced by another.
 zig=$(command -v "${ZIG:-zig}" || true)
-for candidate in "$HOME/.local/bin/zig" /opt/homebrew/bin/zig /usr/local/bin/zig; do
-    [ -z "$zig" ] && [ -x "$candidate" ] && zig=$candidate
-done
+if [ "${ZIG:-zig}" = zig ]; then
+    for candidate in "$HOME/.local/bin/zig" /opt/homebrew/bin/zig /usr/local/bin/zig; do
+        if [ -z "$zig" ] && [ -x "$candidate" ]; then zig=$candidate; fi
+    done
+fi
 [ -n "$zig" ] || {
-    echo "error: Zig was not found: set ZIG to its path in platforms/macos/Config/Local.xcconfig" >&2
+    echo "error: Zig was not found as ${ZIG:-zig}: set ZIG to its path in platforms/macos/Config/Local.xcconfig" >&2
     exit 1
 }
 
@@ -25,7 +29,9 @@ for arch in $ARCHS; do
         x86_64) cpu=x86_64 ;;
         *) echo "error: no Zig target is known for the architecture $arch" >&2; exit 1 ;;
     esac
-    (cd "$SRCROOT/../.." && "$zig" build lib "-Dtarget=$cpu-macos.$MACOSX_DEPLOYMENT_TARGET" "-Doptimize=$optimize" --prefix "$DERIVED_FILE_DIR/zig-$arch")
+    # ZIG_FORK, when set, is a Core checkout to build against in place of the commit
+    # build.zig.zon names: a path, relative to this component's root.
+    (cd "$SRCROOT/../.." && "$zig" build lib ${ZIG_FORK:+"--fork=$ZIG_FORK"} "-Dtarget=$cpu-macos.$MACOSX_DEPLOYMENT_TARGET" "-Doptimize=$optimize" --prefix "$DERIVED_FILE_DIR/zig-$arch")
     set -- "$@" "$DERIVED_FILE_DIR/zig-$arch/lib/libzlktr.a"
 done
 

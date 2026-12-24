@@ -21,9 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = Engine()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Hosting the project's tests, the program starts nothing: a test opens the
-        // application itself, with files of its own.
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        // Hosting the project's tests, which the scheme says by ZLKTR_HOSTS_TESTS, the
+        // program starts nothing: a test opens the application itself, with files of its
+        // own.
+        guard ProcessInfo.processInfo.environment["ZLKTR_HOSTS_TESTS"] == nil else { return }
         // Its files: where the environment's ZLKTR_DATA names, as the headless program's
         // are, so that a build being tried keeps its own; else the person's.
         let data = ProcessInfo.processInfo.environment["ZLKTR_DATA"].map { URL(filePath: $0, directoryHint: .isDirectory) }

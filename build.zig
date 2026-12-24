@@ -9,7 +9,9 @@
 //! |                   | project's tests as well                                       |
 //! | `zig build lib`   | macOS: `zig-out/lib/libzlktr.a`, which Xcode's build asks for |
 //!
-//! The platform is chosen from the target, never the build host.
+//! The platform is chosen from the target's system, never the build host. The macOS
+//! program is Xcode's to make: for this computer in a debug build, for both architectures
+//! in any other (docs/spec/macos.md).
 const std = @import("std");
 const macos = @import("build/macos.zig");
 
@@ -18,7 +20,8 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     // Core's own build.zig makes its modules: one recipe for every consumer.
-    const zlktr_core = b.dependency("zlktr_core", .{ .target = target, .optimize = optimize }).module("zlktr_core");
+    const core = b.dependency("zlktr_core", .{ .target = target, .optimize = optimize });
+    const zlktr_core = core.module("zlktr_core");
 
     const app = b.addModule("app", .{
         .root_source_file = b.path("src/app/root.zig"),
@@ -102,7 +105,7 @@ pub fn build(b: *std.Build) void {
         b.installArtifact(exe);
         return;
     }
-    const xcode: macos.Xcode = .init(b, optimize);
+    const xcode: macos.Xcode = .init(b, optimize, core);
     const program = xcode.install();
     b.getInstallStep().dependOn(program);
     test_step.dependOn(xcode.@"test"(program));

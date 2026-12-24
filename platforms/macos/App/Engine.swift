@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// The application, as the program sees it (docs/spec/shell.md, The macOS shell): started
 /// and stopped, asked by a command's line of text, and read as what it last published and
@@ -82,9 +83,19 @@ final class Engine {
         if activity.count > Engine.activityMost { activity.removeFirst(activity.count - Engine.activityMost) }
     }
 
+    /// A read is queued and has not begun.
+    private static let readQueued = OSAllocatedUnfairLock(initialState: false)
+
     /// The library's wake, from any thread: the open application is read on the main one.
+    /// One read is queued at a time; a wake that finds one waiting adds nothing.
     private static let woke: ZlWake = {
+        let queued = readQueued.withLock { queued in
+            defer { queued = true }
+            return queued
+        }
+        if queued { return }
         DispatchQueue.main.async {
+            readQueued.withLock { $0 = false }
             MainActor.assumeIsolated { Engine.open?.refresh() }
         }
     }

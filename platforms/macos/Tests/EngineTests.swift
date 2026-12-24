@@ -17,9 +17,18 @@ final class EngineTests: XCTestCase {
         try FileManager.default.removeItem(at: data)
     }
 
+    func testTheProgramHostingTheTestsStartedNothing() {
+        // were the program's own application open, this one would be refused
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        engine.close()
+    }
+
     func testACommandChangesWhatIsPublishedAndWhatIsKeptOutlastsTheApplication() async throws {
         let engine = Engine()
         XCTAssertNil(engine.open(data: data, loopback: true))
+        // closing twice does nothing: this one covers a wait that throws
+        defer { engine.close() }
         try await until("listening") { engine.this.port != 0 }
         let uid = engine.this.uid
         XCTAssertNotEqual(uid, 0)

@@ -214,6 +214,11 @@ test "the application is opened, asked, read and closed, and opened again with w
         }
     };
 
+    // a directory that cannot be made, under a file: said, and nothing is left open
+    var under_file_buffer: [State.Path.max + 16]u8 = undefined;
+    const under_file = try std.fmt.bufPrint(&under_file_buffer, "{s}/desktop.conf/x", .{path});
+    try t.expectEqualStrings("the directory for the application's files cannot be made or opened", std.mem.span(zl_open(under_file.ptr, under_file.len, true, Woken.wake)));
+
     try t.expect(zl_open(path.ptr, path.len, true, Woken.wake) == null);
     try t.expectEqualStrings("the application is already open", std.mem.span(zl_open(path.ptr, path.len, true, Woken.wake)));
     var this: c.ZlThis = undefined;
@@ -231,6 +236,10 @@ test "the application is opened, asked, read and closed, and opened again with w
     try t.expectEqual(1, event.number);
 
     zl_close();
+    // nothing started by the application outlives the call: no wake follows it
+    const woken = Woken.times.load(.monotonic);
+    try io.sleep(.fromMilliseconds(20), .awake);
+    try t.expectEqual(woken, Woken.times.load(.monotonic));
     try t.expect(!zl_read_this(&this));
     try t.expectEqualStrings("the application is not running", std.mem.span(zl_post("show_code", 9)));
 

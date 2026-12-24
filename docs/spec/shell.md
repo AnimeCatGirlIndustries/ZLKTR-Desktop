@@ -97,9 +97,10 @@ the settings and signing are in [macos.md](macos.md).
 | Commands and state | plain C functions. Swift posts a command as its line of text, the same line the headless shell reads, and is given why if it was not taken; it copies each section out and takes each event. Swift names nothing of Core's or of `src/app` |
 | The header is checked, not trusted | the Zig build translates `zlktr.h`; `Bridge.zig` fills the header's own structs and compares, at compile time, every function it exports with the header's declaration of it. A wrong argument is a build failure; so is a size in the header that differs from the application's |
 | A new section | its value in `src/app/State.zig`, its struct and reader in `zlktr.h`, the copy in `Bridge.zig`, its Swift value in `Sections.swift`. An optional crosses as a value and a flag, text as bytes and a length |
-| The wake | the library calls `wake` from any thread; the program queues a read on the main queue. The read copies the five sections and takes the events; a section that met a write keeps what was read before and is read again at once |
+| The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the five sections and takes the events; a section that met a write keeps what was read before and is read again at once |
 | Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes |
-| A field being typed in | is not overwritten by what is published until the person is done with it |
+| A field being typed in | is not overwritten by what is published until the person is done with it. Return, or leaving the field, posts what was typed when it differs; the field then shows what is published |
+| Controls | every command's control is always offered, and the application says when it cannot be done. `Pair…` alone waits for a row that has an address and for no pairing under way, which are the command's own arguments |
 | Quitting | the program's end stops the application first, in order |
 | Its files | `~/Library/Application Support/ZLKTR`, or the directory the environment's `ZLKTR_DATA` names, as for the headless shell |
 | The log | the process's standard error: the trace's lines |
