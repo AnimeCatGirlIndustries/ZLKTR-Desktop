@@ -16,5 +16,5 @@
 // ZIG = /path/to/zig
 
 // Build against a Core checkout from Xcode, as `zig build --fork=../zlktr-core` does:
-// a path, relative to this component's root. For one checkout's Local.xcconfig alone.
+// a path, whole or relative to this component's root. For one checkout's Local.xcconfig alone.
 // ZIG_FORK = ../zlktr-core

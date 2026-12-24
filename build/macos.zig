@@ -80,16 +80,27 @@ pub const Xcode = struct {
         \\grep -E "Executed [1-9][0-9]* tests?, with 0 failures" "$log" | tail -1 | sed "s/^[[:space:]]*/Xcode: /" | grep . || { echo "xcodebuild ran no test: see $log" >&2; exit 1; }
     ;
 
+    /// Runs the command after its first argument, a Core checkout or nothing, with that
+    /// checkout named whole as ZIG_FORK: Xcode's build phase runs somewhere else.
+    const with_fork =
+        \\fork=$1
+        \\shift
+        \\[ -z "$fork" ] || set -- "$@" "ZIG_FORK=$(cd "$fork" && pwd)"
+        \\exec "$@"
+    ;
+
     pub fn init(b: *std.Build, optimize: std.lang.Optimize, core: *std.Build.Dependency) Xcode {
         const local = b.addSystemCommand(&.{ "/bin/sh", "-c", link_local, "link" });
         local.addDirectoryArg(b.path(dir));
         local.has_side_effects = true;
-        // A fetched package is under zig-pkg/; any other root is a checkout named by --fork.
+        // A fetched package's directory is named by its hash, wherever packages are kept;
+        // any other root is a checkout named by --fork, as this build's own directory saw it.
         const root = core.builder.root.root_dir.path orelse ".";
+        const fetched = std.mem.eql(u8, std.fs.path.basename(root), core.builder.pkg_hash);
         return .{
             .b = b,
             .configuration = if (optimize == .debug) "Debug" else "Release",
-            .fork = if (std.mem.startsWith(u8, root, "zig-pkg")) null else root,
+            .fork = if (fetched) null else root,
             .local = &local.step,
         };
     }
@@ -101,6 +112,8 @@ pub const Xcode = struct {
     /// `command`, given `xcodebuild` and its arguments for `action` in `configuration`.
     fn xcodebuild(x: Xcode, command: *std.Build.Step.Run, action: []const u8, configuration: []const u8) void {
         const b = x.b;
+        command.addArgs(&.{ "/bin/sh", "-c", with_fork, "fork" });
+        if (x.fork) |fork| command.addDirectoryArg(.{ .relative = .{ .base = .cwd, .sub_path = fork } }) else command.addArg("");
         command.addArgs(&.{ "xcodebuild", action, "-scheme", "ZLKTR", "-configuration", configuration });
         // this computer, by its own architecture: Xcode offers Rosetta's as well
         command.addArgs(&.{ "-destination", b.fmt("platform=macOS,arch={s}", .{switch (b.graph.host.result.cpu.arch) {
@@ -111,9 +124,8 @@ pub const Xcode = struct {
         command.addDirectoryArg(b.path(dir ++ "ZLKTR.xcodeproj"));
         command.addArg("-derivedDataPath");
         command.addDirectoryArg(cached(derived));
-        // the Zig that Xcode's own build phase runs is this one, with this build's Core
+        // the Zig that Xcode's own build phase runs is this one
         command.addPrefixedFileArg("ZIG=", .zig_exe);
-        if (x.fork) |fork| command.addArg(b.fmt("ZIG_FORK={s}", .{fork}));
         command.has_side_effects = true;
         command.step.dependOn(x.local);
     }

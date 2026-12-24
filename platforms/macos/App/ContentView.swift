@@ -21,6 +21,8 @@ struct ContentView: View {
 struct ThisComputerView: View {
     @Environment(Engine.self) private var engine
     @State private var name = ""
+    /// The name last posted from the field: one the application refused is not posted again.
+    @State private var namePosted: String?
     @FocusState private var typingName: Bool
     @State private var choosingFolder = false
 
@@ -93,7 +95,9 @@ struct ThisComputerView: View {
 
     /// The name typed, posted when it is not the one published.
     private func postName() {
-        if name != engine.this.name { engine.post("name \(name)") }
+        guard name != engine.this.name, name != namePosted else { return }
+        namePosted = name
+        engine.post("name \(name)")
     }
 
     private var announcedOn: Binding<String> {
