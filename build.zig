@@ -105,7 +105,9 @@ pub fn build(b: *std.Build) void {
         b.installArtifact(exe);
         return;
     }
-    const xcode: macos.Xcode = .init(b, optimize, core);
+    // A build's width is the host's to bound: Zig's own -j does not reach Xcode.
+    const jobs = b.option(u32, "jobs", "The most tasks Xcode, and the Zig it runs for the library, do at once (default: theirs)");
+    const xcode: macos.Xcode = .init(b, optimize, core, jobs);
     const program = xcode.install();
     b.getInstallStep().dependOn(program);
     test_step.dependOn(xcode.@"test"(program));

@@ -29,9 +29,10 @@ for arch in $ARCHS; do
         x86_64) cpu=x86_64 ;;
         *) echo "error: no Zig target is known for the architecture $arch" >&2; exit 1 ;;
     esac
-    # ZIG_FORK, when set, is a Core checkout to build against in place of the commit
-    # build.zig.zon names: a path, whole or relative to this component's root.
-    (cd "$SRCROOT/../.." && "$zig" build lib ${ZIG_FORK:+"--fork=$ZIG_FORK"} "-Dtarget=$cpu-macos.$MACOSX_DEPLOYMENT_TARGET" "-Doptimize=$optimize" --prefix "$DERIVED_FILE_DIR/zig-$arch")
+    # ZIG_JOBS, when set, is the most this build does at once. ZIG_FORK, when set, is a
+    # Core checkout to build against in place of the commit build.zig.zon names: a path,
+    # whole or relative to this component's root.
+    (cd "$SRCROOT/../.." && "$zig" build lib ${ZIG_JOBS:+"-j$ZIG_JOBS"} ${ZIG_FORK:+"--fork=$ZIG_FORK"} "-Dtarget=$cpu-macos.$MACOSX_DEPLOYMENT_TARGET" "-Doptimize=$optimize" --prefix "$DERIVED_FILE_DIR/zig-$arch")
     set -- "$@" "$DERIVED_FILE_DIR/zig-$arch/lib/libzlktr.a"
 done
 

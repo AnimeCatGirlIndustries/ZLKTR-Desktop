@@ -52,6 +52,9 @@ pub const Xcode = struct {
     /// for is then built against as well; null for the commit `build.zig.zon` names. The
     /// build runner says where it is when the command is run.
     fork: ?std.Build.LazyPath,
+    /// The most tasks Xcode does at once, and the Zig its build phase runs: null for their
+    /// own choice.
+    jobs: ?u32,
     /// Done before any `xcodebuild`.
     local: *std.Build.Step,
 
@@ -100,7 +103,7 @@ pub const Xcode = struct {
         \\exec "$@"
     ;
 
-    pub fn init(b: *std.Build, optimize: std.lang.Optimize, core: *std.Build.Dependency) Xcode {
+    pub fn init(b: *std.Build, optimize: std.lang.Optimize, core: *std.Build.Dependency, jobs: ?u32) Xcode {
         const local = b.addSystemCommand(&.{ "/bin/sh", "-c", link_local, "link" });
         local.addDirectoryArg(b.path(dir));
         local.has_side_effects = true;
@@ -112,6 +115,7 @@ pub const Xcode = struct {
             .b = b,
             .configuration = if (optimize == .debug) "Debug" else "Release",
             .fork = if (fetched) null else core.path(""),
+            .jobs = jobs,
             .local = &local.step,
         };
     }
@@ -137,6 +141,7 @@ pub const Xcode = struct {
         command.addDirectoryArg(cached(derived));
         // the Zig that Xcode's own build phase runs is this one
         command.addPrefixedFileArg("ZIG=", .zig_exe);
+        if (x.jobs) |jobs| command.addArgs(&.{ "-jobs", b.fmt("{d}", .{jobs}), b.fmt("ZIG_JOBS={d}", .{jobs}) });
         command.has_side_effects = true;
         command.step.dependOn(x.local);
     }
