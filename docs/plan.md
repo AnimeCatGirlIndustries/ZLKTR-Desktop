@@ -56,3 +56,6 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
   the default checks.
 - Decide how to revoke a key, expose the listening port and prevent sleep
   during serving. IPv6 remains outside the current serving path.
+- A bounded build (`-Djobs`, [macos.md](spec/macos.md)): a release build for both
+  architectures has not been run with it, and what Xcode does with `-jobs` was sampled
+  once on one computer (one Swift compiler at a time at 1, eight with none).

@@ -91,6 +91,11 @@ pub fn build(b: *std.Build) void {
     // windows where the target has one, the headless one elsewhere or when asked for.
     const Choice = enum { native, headless };
     const choice = b.option(Choice, "shell", "The shell: the target's own (default), or the one with no window") orelse .native;
+    // A build's width is the host's to bound, and Zig's own -j does not reach Xcode. Taken
+    // by every build, so a host may give it to all alike: it bounds what the Xcode project
+    // does and is nothing to a build with no Xcode in it.
+    const jobs = b.option(u32, "jobs", "The most tasks Xcode does at once, and the most the Zig it runs for the library does (default: theirs). Give -j as well to bound this build's own steps");
+    if (jobs == 0) @panic("-Djobs is the most tasks done at once: at least 1");
     if (target.result.os.tag != .macos) {
         b.installArtifact(exe);
         return;
@@ -105,8 +110,6 @@ pub fn build(b: *std.Build) void {
         b.installArtifact(exe);
         return;
     }
-    // A build's width is the host's to bound: Zig's own -j does not reach Xcode.
-    const jobs = b.option(u32, "jobs", "The most tasks Xcode, and the Zig it runs for the library, do at once (default: theirs)");
     const xcode: macos.Xcode = .init(b, optimize, core, jobs);
     const program = xcode.install();
     b.getInstallStep().dependOn(program);

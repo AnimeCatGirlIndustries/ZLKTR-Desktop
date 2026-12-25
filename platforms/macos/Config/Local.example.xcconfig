@@ -18,3 +18,7 @@
 // Build against a Core checkout from Xcode, as `zig build --fork=../zlktr-core` does:
 // a path, whole or relative to this component's root. For one checkout's Local.xcconfig alone.
 // ZIG_FORK = ../zlktr-core
+
+// The most the library's Zig does at once when Xcode builds it, on a computer that
+// bounds its builds. Xcode's own width is its setting, not this one.
+// ZIG_JOBS = 2

@@ -26,8 +26,8 @@ ENABLE_USER_SCRIPT_SANDBOXING = NO
 
 // The Zig that builds the library: a name on PATH, or a path. ZIG_FORK, when set, is a
 // Core checkout the library is built against, as `zig build --fork` is given one.
-// ZIG_JOBS, when set, is the most that build does at once (`zig build -Djobs=N` sets it,
-// with Xcode's own -jobs).
+// ZIG_JOBS, when set, is the most that build does at once, at least 1 (`zig build
+// -Djobs=N` sets it, with Xcode's own -jobs, over any value here or in Local.xcconfig).
 ZIG = zig
 ZIG_FORK =
 ZIG_JOBS =
