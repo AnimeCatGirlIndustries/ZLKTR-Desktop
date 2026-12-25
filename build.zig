@@ -95,7 +95,7 @@ pub fn build(b: *std.Build) void {
     // by every build, so a host may give it to all alike: it bounds what the Xcode project
     // does and is nothing to a build with no Xcode in it.
     const jobs = b.option(u32, "jobs", "The most tasks Xcode does at once, and the most the Zig it runs for the library does (default: theirs). Give -j as well to bound this build's own steps");
-    if (jobs == 0) @panic("-Djobs is the most tasks done at once: at least 1");
+    if (jobs == 0) std.process.fatal("-Djobs is the most tasks done at once: at least 1", .{});
     if (target.result.os.tag != .macos) {
         b.installArtifact(exe);
         return;
