@@ -104,7 +104,10 @@ const Folder = struct {
 
     fn close(self: *Folder, io: Io) void {
         self.listener.deinit(io);
-        self.shared.root.?.close(io);
+        const root = self.shared.root.?;
+        // every connection is over: what was held converted is let go
+        self.shared.share(null, "");
+        root.close(io);
         self.tmp.cleanup();
     }
 
@@ -288,4 +291,298 @@ test "a receive waiting on an idle peer is canceled, and says so" {
     defer accepted.close(io);
     var reading = try io.concurrent(waitForBytes, .{ io, accepted });
     try testing.expectError(error.Canceled, reading.cancel(io));
+}
+
+const form = core.audio.form;
+const form_tags = core.audio.form_tags;
+const converting = core.audio.converting;
+const Converting = converting.Converting(@import("zlktr_mp3").Decoder);
+
+/// A 16-bit stereo WAV at `rate` of `frames` frames, a sawtooth left and half its negative
+/// right; with `tagged`, an ID3 chunk after the audio holding a tempo, a title and a cover.
+fn wavOf(list: *std.ArrayList(u8), rate: u32, frames: u32, tagged: bool) !void {
+    const a = testing.allocator;
+    var word: [4]u8 = undefined;
+    try list.appendSlice(a, "RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00");
+    std.mem.writeInt(u32, &word, rate, .little);
+    try list.appendSlice(a, &word);
+    std.mem.writeInt(u32, &word, rate * 4, .little);
+    try list.appendSlice(a, &word);
+    try list.appendSlice(a, "\x04\x00\x10\x00data");
+    std.mem.writeInt(u32, &word, frames * 4, .little);
+    try list.appendSlice(a, &word);
+    for (0..frames) |i| {
+        const left: i16 = @intCast(@as(i32, @intCast(i * 257 % 60_000)) - 30_000);
+        std.mem.writeInt(i16, word[0..2], left, .little);
+        std.mem.writeInt(i16, word[2..4], -@divTrunc(left, 2), .little);
+        try list.appendSlice(a, &word);
+    }
+    if (!tagged) return;
+    // an ID3v2.3 tag of three frames, each a name, a length, two flag bytes and a body
+    const tag_frames = "TBPM\x00\x00\x00\x04\x00\x00\x00126" ++ "TIT2\x00\x00\x00\x07\x00\x00\x00A song" ++
+        "APIC\x00\x00\x00\x17\x00\x00\x00image/jpeg\x00\x03\x00\xff\xd8cover\xff\xd9";
+    try list.appendSlice(a, "id3 ");
+    std.mem.writeInt(u32, &word, 10 + tag_frames.len, .little);
+    try list.appendSlice(a, &word);
+    try list.appendSlice(a, "ID3\x03\x00\x00\x00\x00\x00" ++ .{tag_frames.len});
+    try list.appendSlice(a, tag_frames);
+    if (tag_frames.len & 1 == 1) try list.append(a, 0);
+}
+
+/// The page-form file core makes of `source`, a file whose version is `version`: every part
+/// by core's own functions, the file held whole. What a served file is held against.
+fn pageForm(source: []const u8, version: u32, out: *std.ArrayList(u8)) !void {
+    const a = testing.allocator;
+    const from: core.tags.Bytes = .{ .bytes = source };
+    const header = try core.audio.parse(from);
+    const room = try a.alloc(u8, form_tags.texts_bytes + form_tags.bytes_most);
+    defer a.free(room);
+    const tag = try form_tags.write(from, source.len, room[0..form_tags.texts_bytes], room[form_tags.texts_bytes..]);
+    var count: form_tags.Pictures = .{};
+    while (try count.next(from, source.len)) |_| {}
+    const layout: form.Layout = .{ .frames = converting.framesOf(header).?, .tags = @intCast(tag.len), .pictures = count.chunkBytes() };
+
+    try out.appendSlice(a, &layout.head(.{ .converter = core.constants.audio_form.converter_version, .version = version, .rate = header.rate(), .frames = header.frames() }));
+    if (tag.len != 0) {
+        try out.appendSlice(a, &layout.tagsHead());
+        try out.appendSlice(a, tag);
+        if (tag.len & 1 == 1) try out.append(a, 0);
+    }
+    try out.appendSlice(a, &layout.dataHead());
+    const made = try a.create(Converting);
+    defer a.destroy(made);
+    made.* = .{};
+    made.begin(header);
+    var rows: std.ArrayList(u8) = .empty;
+    defer rows.deinit(a);
+    var chunk: [converting.chunk_bytes]u8 = undefined;
+    var chunk_rows: [converting.chunk_rows]core.model.waveform.Column = undefined;
+    while (true) switch (made.step(.{ .bytes = source, .file_bytes = source.len, .read_end = true }, &chunk, &chunk_rows)) {
+        .made => |m| {
+            try out.appendSlice(a, chunk[0 .. m.frames * form.frame_bytes]);
+            try rows.appendSlice(a, std.mem.sliceAsBytes(chunk_rows[0..m.rows]));
+        },
+        .done => break,
+        .wait, .lost => return error.TestUnexpectedResult,
+    };
+    try out.appendSlice(a, &layout.waveformHead());
+    try out.appendSlice(a, std.mem.sliceAsBytes(&made.overview.columns));
+    try out.appendSlice(a, rows.items);
+    if (count.chunkBytes() != 0) {
+        try out.appendSlice(a, &layout.picturesHead());
+        try out.appendSlice(a, &count.tagHead());
+        var walk: form_tags.Pictures = .{};
+        var head: [form_tags.Picture.head_most]u8 = undefined;
+        while (try walk.next(from, source.len)) |picture| {
+            try out.appendSlice(a, picture.head(&head));
+            try out.appendSlice(a, source[@intCast(picture.bytes().offset)..][0..@intCast(picture.bytes().len)]);
+        }
+        if (count.chunkBytes() & 1 == 1) try out.append(a, 0);
+    }
+    try testing.expectEqual(layout.size(), out.items.len);
+}
+
+/// The entry called `name` in the directory at `path`.
+fn entryOf(remote: *Remote, path: []const u8, name: []const u8) !struct { bytes: u64, version: u32 } {
+    const listing = try remote.readPath(path, testing.allocator);
+    defer testing.allocator.free(listing);
+    var at: usize = 0;
+    while (try core.listing.next(listing, &at)) |e| if (std.mem.eql(u8, e.name, name)) return .{ .bytes = e.bytes, .version = e.version };
+    return error.TestUnexpectedResult;
+}
+
+test "a file a deck takes is served in a deck's page form: its size in a listing and at its open before a sample is made, its bytes core's, read in order or from its end first" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    // 48,000 Hz: converted. Several chunks, and several reads at a deck's 64 KiB.
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(testing.allocator);
+    try wavOf(&source, 48_000, 60_000, true);
+    try folder.tmp.dir.createDirPath(io, "crate");
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/song.wav", .data = source.items });
+    var plain: std.ArrayList(u8) = .empty;
+    defer plain.deinit(testing.allocator);
+    try wavOf(&plain, 44_100, 5000, false);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "plain.wav", .data = plain.items });
+
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x2122_2324_2526_2728));
+    defer remote.deinit();
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+    var crate_buffer: [96]u8 = undefined;
+    const crate = try std.fmt.bufPrint(&crate_buffer, "{s}/crate", .{audio});
+    var path_buffer: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, "{s}/song.wav", .{crate});
+
+    // the listing says the served size and the source's version, with nothing converted
+    const listed = try entryOf(&remote, crate, "song.wav");
+    try testing.expectEqual(@as(u64, 0), folder.shared.converted.?.heldBytes());
+    var expected: std.ArrayList(u8) = .empty;
+    defer expected.deinit(testing.allocator);
+    try pageForm(source.items, listed.version, &expected);
+    try testing.expectEqual(@as(u64, expected.items.len), listed.bytes);
+    try testing.expect(listed.bytes != source.items.len);
+
+    // from its end first: the pictures' chunk, made last, is waited for
+    const opened = try remote.openPath(path);
+    try testing.expectEqual(listed.bytes, opened.bytes);
+    try testing.expectEqual(listed.version, opened.version);
+    var tail: [40]u8 = undefined;
+    const tail_at = expected.items.len - tail.len;
+    try testing.expectEqual(@as(u32, tail.len), (try remote.request(.{ .read = .{ .file = opened.file, .offset = tail_at, .into = &tail } })).read);
+    try testing.expectEqualSlices(u8, expected.items[tail_at..], &tail);
+    const got = try remote.readAll(opened.file, testing.allocator);
+    defer testing.allocator.free(got);
+    try testing.expectEqualSlices(u8, expected.items, got);
+    try remote.close(opened.file);
+
+    // what a deck reads of it: the form by its first 84 bytes, the source by its mark, its
+    // tempo from the tags before the audio and its cover from the pictures after
+    const mark = (try form.markOf(got[0..form.head_bytes])).?;
+    try testing.expectEqual(@as(u32, 48_000), mark.source_rate);
+    try testing.expectEqual(@as(u64, 60_000), mark.source_frames);
+    try testing.expectEqual(@as(u64, 55_125), mark.frames);
+    try testing.expectEqual(listed.version, mark.source_version);
+    try testing.expectEqual(@as(?u32, 126_000_000), try core.tags.tempo(core.tags.Bytes{ .bytes = got }));
+    var cover: [16]u8 = undefined;
+    var find: core.audio.picture.Find = .of(try core.audio.parse(core.tags.Bytes{ .bytes = got }));
+    try testing.expectEqual(core.audio.picture.Result{ .jpeg = 9 }, find.step(core.tags.Bytes{ .bytes = got }, got.len, &cover));
+
+    // a second open is the same track, held once
+    const again = try remote.readPath(path, testing.allocator);
+    defer testing.allocator.free(again);
+    try testing.expectEqualSlices(u8, expected.items, again);
+    try testing.expectEqual(@as(u64, expected.items.len), folder.shared.converted.?.heldBytes());
+
+    // a file already at a deck's rate, with no tags: its own samples, a zero byte under
+    // each, and no chunk of tags or pictures
+    var plain_path: [96]u8 = undefined;
+    const plain_got = try remote.readPath(try std.fmt.bufPrint(&plain_path, "{s}/plain.wav", .{audio}), testing.allocator);
+    defer testing.allocator.free(plain_got);
+    try testing.expectEqual(form.head_bytes + 8 + 5000 * 6 + form.Wave.lead_bytes + form.Wave.overview_bytes + 4 * 12, plain_got.len);
+    for (0..5000) |i| {
+        const from = plain.items[44 + i * 4 ..][0..4];
+        try testing.expectEqualSlices(u8, &.{ 0, from[0], from[1], 0, from[2], from[3] }, plain_got[form.head_bytes + 8 + i * 6 ..][0..6]);
+    }
+}
+
+test "what a deck does not take is served as it is; a source that changes is another track at its next open, and an open file's bytes do not change" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    // 64,000 Hz is no rate a deck takes
+    var odd: std.ArrayList(u8) = .empty;
+    defer odd.deinit(testing.allocator);
+    try wavOf(&odd, 64_000, 3000, true);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "odd.wav", .data = odd.items });
+    var first: std.ArrayList(u8) = .empty;
+    defer first.deinit(testing.allocator);
+    try wavOf(&first, 48_000, 20_000, false);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = first.items });
+
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x3132_3334_3536_3738));
+    defer remote.deinit();
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+
+    var odd_path: [96]u8 = undefined;
+    try testing.expectEqual(@as(u64, odd.items.len), (try entryOf(&remote, audio, "odd.wav")).bytes);
+    const odd_got = try remote.readPath(try std.fmt.bufPrint(&odd_path, "{s}/odd.wav", .{audio}), testing.allocator);
+    defer testing.allocator.free(odd_got);
+    try testing.expectEqualSlices(u8, odd.items, odd_got);
+    try testing.expectEqual(@as(u64, 0), folder.shared.converted.?.heldBytes());
+
+    var path_buffer: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, "{s}/song.wav", .{audio});
+    const held = try remote.openPath(path);
+    var expected: std.ArrayList(u8) = .empty;
+    defer expected.deinit(testing.allocator);
+    try pageForm(first.items, held.version, &expected);
+    try testing.expectEqual(@as(u64, expected.items.len), held.bytes);
+
+    // the source is written again, longer, while the first open stands
+    var second: std.ArrayList(u8) = .empty;
+    defer second.deinit(testing.allocator);
+    try wavOf(&second, 48_000, 30_000, false);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = second.items });
+    const later = try remote.openPath(path);
+    var expected_now: std.ArrayList(u8) = .empty;
+    defer expected_now.deinit(testing.allocator);
+    try pageForm(second.items, later.version, &expected_now);
+    try testing.expectEqual(@as(u64, expected_now.items.len), later.bytes);
+    try testing.expectEqual(later.bytes, (try entryOf(&remote, audio, "song.wav")).bytes);
+    const got_now = try remote.readAll(later.file, testing.allocator);
+    defer testing.allocator.free(got_now);
+    try testing.expectEqualSlices(u8, expected_now.items, got_now);
+    // the first open still reads the conversion it opened
+    const got_held = try remote.readAll(held.file, testing.allocator);
+    defer testing.allocator.free(got_held);
+    try testing.expectEqualSlices(u8, expected.items, got_held);
+    try remote.close(held.file);
+    try remote.close(later.file);
+}
+
+test "converted tracks are held up to the limit: past it the one opened longest ago goes first, never one that is open" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    var sizes: [3]u64 = undefined;
+    inline for (.{ "a.wav", "b.wav", "c.wav" }, 0..) |name, i| {
+        var source: std.ArrayList(u8) = .empty;
+        defer source.deinit(testing.allocator);
+        try wavOf(&source, 44_100, 10_000 + 1000 * @as(u32, i), false);
+        try folder.tmp.dir.writeFile(io, .{ .sub_path = name, .data = source.items });
+    }
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x4142_4344_4546_4748));
+    defer remote.deinit();
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+    const cache = &folder.shared.converted.?;
+    var paths: [3][96]u8 = undefined;
+    var names_of: [3][]const u8 = undefined;
+    inline for (.{ "a.wav", "b.wav", "c.wav" }, 0..) |name, i| {
+        names_of[i] = try std.fmt.bufPrint(&paths[i], "{s}/{s}", .{ audio, name });
+        sizes[i] = (try entryOf(&remote, audio, name)).bytes;
+    }
+
+    // room for any two of them
+    folder.shared.setConvertedLimit(sizes[1] + sizes[2] + 1);
+    const a = try remote.openPath(names_of[0]);
+    const whole_a = try remote.readAll(a.file, testing.allocator);
+    defer testing.allocator.free(whole_a);
+    const b = try remote.openPath(names_of[1]);
+    const whole_b = try remote.readAll(b.file, testing.allocator);
+    defer testing.allocator.free(whole_b);
+    try testing.expectEqual(sizes[0] + sizes[1], cache.heldBytes());
+    // both open: the third is held past the limit, and neither goes
+    const c = try remote.openPath(names_of[2]);
+    const whole_c = try remote.readAll(c.file, testing.allocator);
+    defer testing.allocator.free(whole_c);
+    try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], cache.heldBytes());
+    try remote.close(a.file);
+    try remote.close(b.file);
+    try remote.close(c.file);
+    // nothing goes at a close; at the next open, the one opened longest ago does
+    try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], cache.heldBytes());
+    const b_again = try remote.openPath(names_of[1]);
+    try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], cache.heldBytes());
+    try remote.close(b_again.file);
+    folder.shared.setConvertedLimit(sizes[1] + sizes[2] + 1);
+    try testing.expectEqual(sizes[1] + sizes[2], cache.heldBytes());
+    // a smaller limit still: `c`, opened before `b` was opened again, goes next
+    folder.shared.setConvertedLimit(sizes[1]);
+    try testing.expectEqual(sizes[1], cache.heldBytes());
+    const a_again = try remote.readPath(names_of[0], testing.allocator);
+    defer testing.allocator.free(a_again);
+    try testing.expectEqualSlices(u8, whole_a, a_again);
 }

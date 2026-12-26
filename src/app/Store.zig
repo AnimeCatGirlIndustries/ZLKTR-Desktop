@@ -1,6 +1,6 @@
 //! What the application keeps between runs, in one text file in the directory its host
-//! gives: this computer's uid, its name, the port, the folder shared and the interface
-//! announced (docs/spec/app.md, What is kept between runs). One `key = value` a line; `#`
+//! gives: this computer's uid, its name, the port, the folder shared, the interface
+//! announced and the memory converted tracks may take (docs/spec/app.md, What is kept between runs). One `key = value` a line; `#`
 //! starts a comment. A pairing key is never kept.
 const std = @import("std");
 const Io = std.Io;
@@ -13,6 +13,8 @@ const bytes_most = 4096;
 
 pub const default_name = "zlktr desktop";
 pub const default_port: u16 = 5640;
+/// The most memory converted tracks are held in, in MiB (docs/spec/net.md, Converted files).
+pub const default_converted_mib: u32 = @import("net/Converted.zig").limit_default / (1024 * 1024);
 
 pub const Kept = struct {
     /// Drawn once, at the first run.
@@ -25,6 +27,9 @@ pub const Kept = struct {
     /// A person, or the first run, has said where discovery runs or that it does not:
     /// until then the application may choose.
     interface_chosen: bool = false,
+    /// The most memory converted tracks are held in, in MiB. Written to the file only when
+    /// it is not the default.
+    converted_mib: u32 = default_converted_mib,
 };
 
 /// What the file holds. A file that is not there, or a line that is not understood, leaves
@@ -56,6 +61,8 @@ fn parse(bytes: []const u8) Kept {
             // the key alone says discovery was chosen off
             kept.interface_chosen = true;
             kept.interface = if (value.len != 0) State.Interface.of(value) else null;
+        } else if (std.mem.eql(u8, key, "converted_mib")) {
+            if (std.fmt.parseInt(u32, value, 10)) |mib| kept.converted_mib = mib else |_| {}
         }
     }
     return kept;
@@ -67,6 +74,7 @@ fn format(kept: *const Kept, buffer: *[bytes_most]u8) []const u8 {
     w.print("name = {s}\nport = {d}\n", .{ kept.name.slice(), kept.port }) catch unreachable;
     if (kept.share) |share| w.print("share = {s}\n", .{share.slice()}) catch unreachable;
     if (kept.interface_chosen) w.print("interface = {s}\n", .{if (kept.interface) |interface| interface.slice() else ""}) catch unreachable;
+    if (kept.converted_mib != default_converted_mib) w.print("converted_mib = {d}\n", .{kept.converted_mib}) catch unreachable;
     return w.buffered();
 }
 
@@ -87,6 +95,7 @@ test "what is saved is what is loaded" {
     try t.expect(fresh.uid == null and fresh.share == null and fresh.interface == null and !fresh.interface_chosen);
     try t.expectEqualStrings(default_name, fresh.name.slice());
     try t.expectEqual(default_port, fresh.port);
+    try t.expectEqual(@as(u32, 2048), fresh.converted_mib);
 
     const kept: Kept = .{
         .uid = .from(0x0123_4567_89ab_cdef),
@@ -95,6 +104,7 @@ test "what is saved is what is loaded" {
         .share = State.Path.of("/Music/Sets = 2026").?,
         .interface = State.Interface.of("en0").?,
         .interface_chosen = true,
+        .converted_mib = 512,
     };
     try save(t.io, tmp.dir, &kept);
     const again = load(t.io, tmp.dir);
@@ -104,6 +114,7 @@ test "what is saved is what is loaded" {
     // a value may hold an equals sign: only the first on a line divides
     try t.expectEqualStrings("/Music/Sets = 2026", again.share.?.slice());
     try t.expectEqualStrings("en0", again.interface.?.slice());
+    try t.expectEqual(@as(u32, 512), again.converted_mib);
 
     // discovery chosen off is kept as chosen: the application does not choose again
     var off = kept;
@@ -126,4 +137,7 @@ test "a line that is not understood changes nothing" {
     // written in lower case, sixteen digits
     var buffer: [bytes_most]u8 = undefined;
     try t.expectEqualStrings("uid = 00000000000000a7\nname = " ++ default_name ++ "\nport = 0\n", format(&.{ .uid = .from(0xa7), .port = 0 }, &buffer));
+    // the memory for converted tracks: a number of MiB, or the default
+    try t.expectEqual(@as(u32, 256), parse("converted_mib = 256\n").converted_mib);
+    try t.expectEqual(default_converted_mib, parse("converted_mib = lots\n").converted_mib);
 }

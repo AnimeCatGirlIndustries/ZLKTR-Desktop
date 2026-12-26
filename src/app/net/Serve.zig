@@ -21,6 +21,7 @@ const core = @import("zlktr_core");
 const Server = @import("Server.zig");
 const Report = @import("Report.zig");
 const Log = @import("Log.zig");
+const Converted = @import("Converted.zig");
 
 const ninep = core.ninep;
 const p = ninep.protocol;
@@ -54,6 +55,12 @@ pub const Shared = struct {
     /// shared. Changed by `share` only, while `run` is not running.
     root: ?Io.Dir = null,
     library_text: [16]u8 = @splat('0'),
+    /// The folder's audio as a deck's page form, while a folder is shared: which files
+    /// are served converted, and the converted tracks held. Changed by `share` only.
+    converted: ?Converted = null,
+    /// The most bytes of converted tracks held, for the folder shared next and, through
+    /// `setConvertedLimit`, the one shared now.
+    converted_limit: u64 = Converted.limit_default,
     /// Each accepted connection's socket options: the platform's.
     accepted: ?*const fn (Io.net.Stream) void = null,
     /// Where each message's type is said for a connection accepted while `tracing`.
@@ -70,11 +77,19 @@ pub const Shared = struct {
 
     /// The folder to serve from the next `run` on, or none. `real` is its real path: the
     /// library's name is made from it, so a deck pointed at a folder keeps the same path
-    /// across restarts.
+    /// across restarts. What was held converted of the folder before is let go.
     pub fn share(self: *Shared, root: ?Io.Dir, real: []const u8) void {
+        if (self.converted) |*held| held.clear();
+        self.converted = if (root != null) .{ .io = self.io, .gpa = self.gpa, .limit = self.converted_limit } else null;
         self.root = root;
         const library: Uid = .from(std.hash.XxHash64.hash(0, real));
         _ = std.fmt.bufPrint(&self.library_text, "{x:0>16}", .{library.value()}) catch unreachable;
+    }
+
+    /// The most bytes of converted tracks held, from now on.
+    pub fn setConvertedLimit(self: *Shared, bytes: u64) void {
+        self.converted_limit = bytes;
+        if (self.converted) |*held| held.setLimit(bytes);
     }
 
     /// `name` is one `core.discovery.nameOk` takes.
@@ -191,8 +206,10 @@ const Slot = struct {
     /// Below the folder, for `.audio`; empty for the folder itself.
     path_len: u16 = 0,
     path: [path_max]u8 = undefined,
-    /// An opened file's handle.
+    /// An opened file's handle, of a file served as it is.
     file: ?Io.File = null,
+    /// An opened file's converted track, of a file served in a deck's page form.
+    track: ?*Converted.Track = null,
     /// An opened folder's entries, as a read gives them.
     listing: ?[]u8 = null,
     /// Tasks at work on it; let go when they are done, if it was clunked meanwhile.
@@ -241,8 +258,9 @@ pub const Host = struct {
         slot: ?Node = null,
         what: union(enum) {
             walk: Walk,
-            stat: struct { text: []u8, facts: ?Io.File.Stat = null },
-            open: struct { file: ?Io.File = null, listing: ?[]u8 = null, facts: ?Io.File.Stat = null, refused: core.Refusal = .read_failed },
+            /// `length` is a converted file's size, which is not the source's.
+            stat: struct { text: []u8, facts: ?Io.File.Stat = null, length: ?u64 = null },
+            open: struct { file: ?Io.File = null, track: ?*Converted.Track = null, listing: ?[]u8 = null, facts: ?Io.File.Stat = null, refused: core.Refusal = .read_failed },
             read: struct { offset: u64, into: []u8, n: ?u32 = null },
         } = undefined,
     };
@@ -267,6 +285,7 @@ pub const Host = struct {
         for (&self.table) |*s| {
             s.used = false;
             s.file = null;
+            s.track = null;
             s.listing = null;
             s.busy = 0;
             s.doomed = false;
@@ -306,6 +325,7 @@ pub const Host = struct {
 
     fn release(self: *Host, s: *Slot) void {
         if (s.file) |f| f.close(self.shared.io);
+        if (s.track) |t| self.shared.converted.?.close(t);
         if (s.listing) |l| self.shared.gpa.free(l);
         s.* = .{};
     }
@@ -494,7 +514,7 @@ pub const Host = struct {
             },
             .root, .lib, .library => self.fixedListing(s.kind, &fixed),
             .audio => if (s.dir) s.listing orelse return .{ .refused = .not_open } else {
-                if (s.file == null) return .{ .refused = .not_open };
+                if (s.file == null and s.track == null) return .{ .refused = .not_open };
                 const index = self.freeJob() orelse return .{ .refused = .busy };
                 return if (self.start(index, token, node, .{ .read = .{ .offset = offset, .into = into } })) .pending else .{ .refused = .busy };
             },
@@ -571,14 +591,30 @@ pub const Host = struct {
         const scratch = self.piece(index);
         switch (job.what) {
             .walk => |*w| self.walkDisk(w, scratch),
-            .stat => |*st| st.facts = self.facts(&self.table[job.slot.?]),
+            .stat => |*st| {
+                const s = &self.table[job.slot.?];
+                st.facts = self.facts(s);
+                // no memory to read a file's converted size: the stat is refused, never
+                // answered with the source's
+                if (st.facts) |found| st.length = self.length(s, found) catch {
+                    st.facts = null;
+                    return self.finish(job, scratch);
+                };
+            },
             .open => |*o| self.openDisk(&self.table[job.slot.?], o),
             .read => |*r| {
                 const want = @min(r.into.len, scratch.len);
-                r.n = if (self.table[job.slot.?].file.?.readPositionalAll(io, scratch[0..want], r.offset)) |n| @intCast(n) else |_| null;
+                const s = &self.table[job.slot.?];
+                r.n = if (s.track) |track|
+                    if (track.read(r.offset, scratch[0..want])) |n| @intCast(n) else null
+                else if (s.file.?.readPositionalAll(io, scratch[0..want], r.offset)) |n| @intCast(n) else |_| null;
             },
         }
+        self.finish(job, scratch);
+    }
 
+    /// A job's work is done: its request answered, with the connection's lock held.
+    fn finish(self: *Host, job: *Job, scratch: []u8) void {
         self.conn.lock();
         defer self.conn.unlock();
         const live = job.state == .running;
@@ -618,7 +654,7 @@ pub const Host = struct {
                 const name = std.fs.path.basenamePosix(s.rel());
                 if (st.text.len < name.len) return .{ .refused = .read_failed };
                 @memcpy(st.text[0..name.len], name);
-                return .{ .stat = statFrom(found, st.text[0..name.len], qidPath(s.rel())) };
+                return .{ .stat = statFrom(found, st.text[0..name.len], qidPath(s.rel()), st.length) };
             },
             .open => |*o| {
                 const s = &self.table[job.slot.?];
@@ -627,8 +663,9 @@ pub const Host = struct {
                     return .{ .refused = o.refused };
                 };
                 s.file = o.file;
+                s.track = o.track;
                 s.listing = o.listing;
-                const qid = if (s.path_len == 0) fixedQid(.audio) else statFrom(found, "", qidPath(s.rel())).qid;
+                const qid = if (s.path_len == 0) fixedQid(.audio) else statFrom(found, "", qidPath(s.rel()), null).qid;
                 return .{ .opened = .{ .node = job.slot.?, .qid = qid, .iounit = 0 } };
             },
             .read => |r| {
@@ -644,8 +681,10 @@ pub const Host = struct {
         switch (job.what) {
             .open => |*o| {
                 if (o.file) |f| f.close(self.shared.io);
+                if (o.track) |t| self.shared.converted.?.close(t);
                 if (o.listing) |l| self.shared.gpa.free(l);
                 o.file = null;
+                o.track = null;
                 o.listing = null;
             },
             .walk, .stat, .read => {},
@@ -663,8 +702,19 @@ pub const Host = struct {
     fn facts(self: *Host, s: *const Slot) ?Io.File.Stat {
         const io = self.shared.io;
         if (s.file) |f| return f.stat(io) catch null;
+        if (s.track) |t| return t.stat();
         if (s.path_len == 0) return self.shared.root.?.stat(io) catch null;
         return self.statNoFollow(s.rel());
+    }
+
+    /// A file's size as it is served: a converted file's, which a stat gives before a
+    /// sample is made; null for a folder or a file served as it is, whose size is its own.
+    fn length(self: *Host, s: *const Slot, found: Io.File.Stat) error{OutOfMemory}!?u64 {
+        if (found.kind != .file) return null;
+        if (s.track) |t| return t.size();
+        if (s.file != null) return null;
+        const planned = try self.shared.converted.?.plan(self.shared.root.?, s.rel(), found, null) orelse return null;
+        return planned.size();
     }
 
     /// Each name the plan left to the disk, in order: its qid, until one is not there or a
@@ -674,7 +724,7 @@ pub const Host = struct {
             if (w.lens[i] != 0) {
                 const rel = paths[i * path_max ..][0..w.lens[i]];
                 const st = self.statNoFollow(rel) orelse return;
-                w.qids[i] = statFrom(st, "", qidPath(rel)).qid;
+                w.qids[i] = statFrom(st, "", qidPath(rel), null).qid;
                 w.final_dir = st.kind == .directory;
                 w.count = @intCast(i + 1);
                 if (st.kind != .directory and i + 1 < w.names) return;
@@ -708,7 +758,20 @@ pub const Host = struct {
             file.close(io);
             return;
         }
-        o.file = file;
+        // a file a deck plays is served in its page form, converted from here on; any
+        // other as it is
+        const converted = &self.shared.converted.?;
+        const planned = converted.plan(self.shared.root.?, s.rel(), after, file) catch {
+            file.close(io);
+            o.refused = .out_of_memory;
+            return;
+        };
+        if (planned) |plan| {
+            o.track = converted.open(s.rel(), after, plan, file) orelse {
+                o.refused = .out_of_memory;
+                return;
+            };
+        } else o.file = file;
         o.facts = after;
     }
 
@@ -726,15 +789,13 @@ pub const Host = struct {
             if (s.path_len + 1 + entry.name.len > path_max) continue;
             const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch continue;
             if (st.kind != .file and st.kind != .directory) continue;
-            var hash = std.hash.XxHash64.init(0);
-            if (s.path_len != 0) {
-                hash.update(s.rel());
-                hash.update("/");
-            }
-            hash.update(entry.name);
+            var path: [path_max]u8 = undefined;
+            const rel = if (s.path_len == 0) entry.name else std.fmt.bufPrint(&path, "{s}/{s}", .{ s.rel(), entry.name }) catch unreachable;
+            // a file's size is the served one's: read from the file once, then kept
+            const served: ?u64 = if (st.kind != .file) null else if (try self.shared.converted.?.plan(self.shared.root.?, rel, st, null)) |plan| plan.size() else null;
             try bytes.ensureUnusedCapacity(gpa, p.stat_fixed_bytes + entry.name.len);
             // a name 9P's text cannot carry is not listed
-            const wrote = ninep.codec.encodeStat(bytes.unusedCapacitySlice(), statFrom(st, entry.name, hash.final() | (1 << 63))) catch continue;
+            const wrote = ninep.codec.encodeStat(bytes.unusedCapacitySlice(), statFrom(st, entry.name, qidPath(rel), served)) catch continue;
             bytes.items.len += wrote.len;
         }
         return bytes.toOwnedSlice(gpa);
@@ -746,16 +807,11 @@ fn qidPath(rel: []const u8) u64 {
     return std.hash.XxHash64.hash(0, rel) | (1 << 63);
 }
 
-fn secondsOf(st: Io.File.Stat) u32 {
-    const s = @divFloor(st.mtime.nanoseconds, std.time.ns_per_s);
-    return @intCast(std.math.clamp(s, 0, std.math.maxInt(u32)));
-}
-
 /// A file's or a folder's stat as 9P carries it. A change of its time is a new version,
-/// as a row compares it.
-fn statFrom(st: Io.File.Stat, name: []const u8, qid_path: u64) p.Stat {
+/// as a row compares it. `length` is a converted file's size; null for the file's own.
+fn statFrom(st: Io.File.Stat, name: []const u8, qid_path: u64, length: ?u64) p.Stat {
     const dir = st.kind == .directory;
-    const seconds = secondsOf(st);
+    const seconds = Converted.versionOf(st);
     return .{
         .type = 0,
         .dev = 0,
@@ -763,7 +819,7 @@ fn statFrom(st: Io.File.Stat, name: []const u8, qid_path: u64) p.Stat {
         .mode = if (dir) p.dm.dir | 0o555 else 0o444,
         .atime = seconds,
         .mtime = seconds,
-        .length = if (dir) 0 else st.size,
+        .length = if (dir) 0 else length orelse st.size,
         .name = name,
         .uid = "",
         .gid = "",

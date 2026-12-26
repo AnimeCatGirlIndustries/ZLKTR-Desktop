@@ -113,6 +113,7 @@ stopped answering); as a server, that the connection closed.
 |---|---|
 | `uid`, drawn at the first run and written as sixteen hexadecimal digits; a line that is not sixteen hexadecimal digits is read as none, and a new uid is then drawn and kept: this computer is another device to those it was paired with | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
 | `name`, `port` (5640 until set), `share`, `interface`: where discovery runs, or empty for off | a code |
+| `converted_mib`: the most memory converted tracks are held in ([net.md](net.md#converted-files)), in MiB; 2048 until set, and written only when it is not. No command sets it: it is read at a start | a converted track |
 
 A file that is not there, or a line that is not understood, leaves its default: the
 application starts either way.

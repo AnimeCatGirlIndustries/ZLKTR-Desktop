@@ -6,7 +6,9 @@ One application owner accepts [commands](spec/app.md), maintains device and
 share state and publishes updates to the [macOS and headless shells](spec/shell.md).
 The application serves a single folder, announces it over IPv4 and pairs
 with controllers on the local network. A controller can resume and read
-files while the pairing key is available. The desktop has no durable
+files while the pairing key is available. A file a deck plays is
+[served converted](spec/net.md#converted-files) to the deck's form, at its
+open; a deck stores such a file without decoding once its byte path is built. The desktop has no durable
 play-report endpoint yet.
 
 Run [local checks](../README.md) before changing the network path.
@@ -61,7 +63,9 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
   uid is unpinned.
 - Exercise headless discovery on a direct LAN, including late publication,
   lost links, re-pairing after restart and selection changes during a load.
-- Measure transfer and load time on the sealed link. Verify both decks
+- Converting ahead for the prepare playlists waits for the library to supply
+  their paths. No command sets the converted tracks' limit.
+- Measure transfer and load time on the sealed link, and a track's conversion time. Verify both decks
   individually, then simultaneous use. Keep physical trials separate from
   the default checks.
 - Decide how to revoke a key, expose the listening port and prevent sleep

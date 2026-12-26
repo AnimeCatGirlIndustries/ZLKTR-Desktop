@@ -129,6 +129,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
         .trace = options.trace,
     };
     self.shared.setName(self.kept.name.slice());
+    self.shared.setConvertedLimit(@as(u64, self.kept.converted_mib) * 1024 * 1024);
     if (fresh) self.keep();
     self.networks_len = host.network.networks(io, &self.networks);
     self.publish();
@@ -182,7 +183,8 @@ fn stop(self: *App) void {
     if (self.listener) |*listener| listener.deinit(io);
     self.listener = null;
     if (self.shared.root) |root| root.close(io);
-    self.shared.root = null;
+    // and what was held converted of it is let go
+    self.shared.share(null, "");
 }
 
 // ---- what reaches the owner

@@ -17,6 +17,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | `Remote.zig` | a device reached as a client: core's `ninep.link.Client` (16 files, 8 requests) over one stream. Its opening pairs by a code or resumes by a key; requests may be outstanding together |
 | `Outward.zig` | the three things this computer asks of another device, each one connection: pair by the code it shows, list a directory, read a file whole. A failure is given in words |
 | `Server.zig` | one accepted connection: core's `ninep.link.Server` over one stream, a task of its own, one lock a connection. A host that answers later does its work in tasks and calls `complete` |
+| `Converted.zig` | the shared folder's audio in a deck's page form: which files are served converted, each one's size before a sample is made, the conversion, and the converted tracks held ([Converted files](#converted-files)) |
 | `Serve.zig` | the tree served, the accept loop, and what every connection shares: the folder, this device's name, the pairs table |
 | `Discovery.zig` | core's `discovery` machine driven on one interface: the socket, the interface check, the answer's hold, retry |
 | `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard |
@@ -30,7 +31,8 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 ```
 /device                      core's Device record: uid, kind desktop, name, program, connections free
 /lib/                        one library; empty while nothing is shared
-/lib/<library>/audio/<path>  the shared folder's files and folders, read-only
+/lib/<library>/audio/<path>  the shared folder's files and folders, read-only: a file a deck
+                             plays in a deck's page form, any other as it is
 ```
 
 | Behaviour | |
@@ -40,14 +42,40 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | Connections | eight at once, each a task; a ninth is closed as it is accepted. `device` says how many are free |
 | A connection's limits | message size up to 128 KiB (a controller asks 64 KiB); 32 fids; 8 requests answered later at once; 64 nodes |
 | The disk is never waited on while a request is answered | a walk's stats, a stat, an open and a read are each a task; the request is answered when its task ends, in whatever order they end |
-| A file is read at the offset asked, through the handle its open made | nothing of a file is held in memory. A folder's entries are held while it is open |
+| A file served as it is is read at the offset asked, through the handle its open made | nothing of it is held in memory. A folder's entries are held while it is open. A converted file is held whole ([Converted files](#converted-files)) |
 | What is served | regular files and folders under the shared folder. Names beginning with a dot, links, and anything else are not listed and not walked |
 | A file swapped for a link between its walk and its open is refused | the open checks the inode it stat'ed without following |
 | Read-only | create, write, remove and wstat are refused `read_only`; an open for anything but reading is refused |
-| A version | a file's qid version is its modification time in seconds, so a changed file is a new version |
+| A version | a file's qid version is its modification time in seconds, so a changed file is a new version. A converted file's is its source's |
 | A library's name | sixteen hex digits from a hash of the shared folder's real path: the same across restarts |
 | A vanished peer | keep-alive probes after 10 s idle, every 5 s, three times: let go in about 25 s |
 | Sealed | every connection, from `Tattach` on, by core's link. There is no unsealed mode |
+
+## Converted files
+
+A controller plays 44,100 Hz stereo 24-bit audio. A file it plays is served already in
+that form, under the same path: core's page form (`../zlktr-core/docs/spec/audio-form.md`),
+which a deck stores as it arrives with no decode and no conversion. The form, the
+conversion, the tags' translation and every size are core's (`audio.form`,
+`audio.converting`, `audio.form_tags`); `Converted.zig` reads the source, runs them and
+holds the result.
+
+| Behaviour | |
+|---|---|
+| Which files | one whose header core reads (`audio.parse`: WAV, AIFF, FLAC, MP3), at a rate a deck takes (`constants.audio.file_rates_hz`), whose length the conversion counts and whose served form fits core's layout. Any other file is served as it is: a deck refuses audio at another rate as it did. A file a deck would refuse for its length alone (over an hour) is served converted, and the deck refuses it |
+| What is served | the file core's layout gives: the header and the conversion's mark, the source's tags as an `id3 ` chunk, the audio, the waveform a deck draws, and the source's pictures. The mark names the converter's version, the source's version, rate and length |
+| The size, before a sample is made | a listing, a stat and an open give the served file's exact size. It is worked out from the source's header, its tags and its pictures, read once and kept by the path and the file's inode, size and modification time: 16,384 paths, all forgotten together past that. A changed source is read again |
+| When it is converted | at its open: one task a track, front to back, into memory of the file's whole size. Not at a stat or a listing: a browsed folder converts nothing |
+| A read | waits until the bytes it asks are made, then is answered from memory. Reads are answered in the order their bytes are made: a read of the file's end waits for the whole conversion. A conversion that fails (the source cut short, changed under it, or not decoded) refuses the reads that wait and every later one `read_failed`; the track is let go at its last close and the next open converts again |
+| One conversion a source | a second open of the same path, while the source is unchanged, reads the same track. A source changed between two opens is another track; the first open keeps the bytes it opened |
+| What is held | converted tracks stay in memory after their close, up to a limit: 2 GiB until set, `converted_mib` in `desktop.conf` ([app.md](app.md)). An open that would pass it lets go first the track opened longest ago, never one that is open or still being made: with enough tracks open at once more than the limit is held |
+| Sharing another folder, or none | stops every conversion and lets go of everything held |
+
+Not built: converting ahead for the prepare playlists (about 5 s from a track's start and
+from each cue point and loop start, core's `audio-form.md`, "The desktop's side"), which
+waits for the library to supply their paths. A range made out of order, for a deck that
+asks a cue point's audio before the track's start has been made, is not built either: the
+conversion is front to back.
 
 ## Pairing
 
@@ -77,13 +105,16 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 20 in `src/app`, 9 in `platforms/posix`, 1 in
+`zig build test` on the host, loopback only: 24 in `src/app`, 9 in `platforms/posix`, 1 in
 `platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
 |---|---|
 | a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
 | a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
+| a file a deck takes is served in a deck's page form: its size in a listing and at its open before a sample is made, its bytes core's, read in order or from its end first | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other waits and is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; a 44,100 Hz file's samples arrive unchanged |
+| what a deck does not take is served as it is; a source that changes is another track at its next open, and an open file's bytes do not change | a 64,000 Hz file byte for byte; a source rewritten under an open file |
+| converted tracks are held up to the limit: past it the one opened longest ago goes first, never one that is open | the limit, at an open and when it is set |
 | a second connection is served while the first is open and idle; requests outstanding together are each answered | a task a connection; answers out of order |
 | a receive waiting on an idle peer is canceled, and says so | cancellation |
 | `platforms/posix`: a port one server listens on is refused to a second, and is free again when the first has gone | the listener |
@@ -157,5 +188,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 | More than one interface at once; probing and conflict; known-answer suppression; unicast replies |
 | The `/dev`-like tree's files, and whether this computer serves the same shape: core's `tree.md`, with `zlktr-xz` |
 | This computer serves no `ctl`, so a play made from what it serves is not kept: core's rule is that a holder with no `ctl` is a play forgotten. Whether a play is kept before the library has a database, when keeping it means rewriting a tag in the person's audio file, is undecided |
-| A read is not held to a deadline here. A controller drops a connection whose read takes too long, so audio a controller has loaded may need reading ahead |
+| A read is not held to a deadline here, and a read of a converted file waits for its conversion. A controller drops a connection whose read takes too long, so audio a controller has loaded may need reading ahead |
+| Converted files, not tested: a conversion that fails part way; an MP3 or a FLAC source through the server (core tests their decoding and their tags); a folder shared again while a track is read. Not measured: how fast a track converts, and a load on the unit |
+| The limit counts converted tracks only. The memory a conversion works in (about 4 MiB a track being made) and the sizes kept by path are beside it |
 | What happens when the person refuses the platform's local-network permission ([macos.md](macos.md)) |

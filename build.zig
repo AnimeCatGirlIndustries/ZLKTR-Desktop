@@ -29,6 +29,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "zlktr_core", .module = zlktr_core },
+            // the MP3 decoder, which links C: a module of core's own, for the files
+            // converted as they are served
+            .{ .name = "zlktr_mp3", .module = core.module("zlktr_mp3") },
         },
     });
 
