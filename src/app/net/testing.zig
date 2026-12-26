@@ -255,7 +255,7 @@ fn statOf(self: *Host, node: Tree, text: []u8) ?p.Stat {
 fn directory(self: *Host, out: []u8, children: []const Tree) ?[]const u8 {
     var at: usize = 0;
     for (children) |child| {
-        var text: [16]u8 = undefined;
+        var text: [core.ids.Uid.text_bytes]u8 = undefined;
         const st = statOf(self, child, &text) orelse return null;
         at += (ninep.codec.encodeStat(out[at..], st) catch return null).len;
     }

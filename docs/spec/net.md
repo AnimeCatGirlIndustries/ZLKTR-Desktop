@@ -43,7 +43,8 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | A connection's limits | message size up to 128 KiB (a controller asks 64 KiB); 32 fids; 8 requests answered later at once; 64 nodes |
 | The disk is never waited on while a request is answered | a walk's stats, a stat, an open and a read are each a task; the request is answered when its task ends, in whatever order they end |
 | A file served as it is is read at the offset asked, through the handle its open made | nothing of it is held in memory. A folder's entries are held while it is open. A converted file is held whole ([Converted files](#converted-files)) |
-| What is served | regular files and folders under the shared folder. Names beginning with a dot, links, and anything else are not listed and not walked |
+| What is served | regular files and folders under the shared folder. Names beginning with a dot (Core's `listing.hidden`), links, and anything else are not listed and not walked |
+| A path below the folder | held to Core's rule and caps (`files.op.wellFormed`, `constants.files`: a name at most 765 bytes, the path at most 4,096). A path within the cap that this system will not open, as macOS will not past its own limit, is answered as not there. A test walks one of 2,000 bytes and one at the cap, each not there; none longer than the system's limit has been served |
 | A file swapped for a link between its walk and its open is refused | the open checks the inode it stat'ed without following |
 | Read-only | create, write, remove and wstat are refused `read_only`; an open for anything but reading is refused |
 | A version | a file's qid version is its modification time in seconds, so a changed file is a new version. A converted file's is its source's |

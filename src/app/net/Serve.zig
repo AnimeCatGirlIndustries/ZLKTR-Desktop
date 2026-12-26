@@ -39,7 +39,9 @@ pub const msize: u32 = 128 * 1024;
 const capacity: server.Capacity = .{ .fids = 32, .pending = 8 };
 /// Nodes one connection may hold: walked or opened files.
 const slots = 64;
-const path_max = 1024;
+/// The longest path below the folder a node holds: the one cap every device holds
+/// (`core.constants.files`). The system may refuse to open one within it; then it is not there.
+const path_max = core.constants.files.path_bytes;
 /// Connections served at once; one more is closed as it is accepted.
 pub const connections_most = 8;
 /// The `device` record's room: its fixed fields, a name of 32 bytes and the program.
@@ -55,7 +57,7 @@ pub const Shared = struct {
     /// The folder served, and its library's name in the tree; none while nothing is
     /// shared. Changed by `share` only, while `run` is not running.
     root: ?Io.Dir = null,
-    library_text: [16]u8 = @splat('0'),
+    library_text: [Uid.text_bytes]u8 = @splat('0'),
     /// The folder's audio as a deck's page form, while a folder is shared: which files
     /// are served converted, and the converted tracks held. Changed by `share` only.
     converted: ?Converted = null,
@@ -84,7 +86,7 @@ pub const Shared = struct {
         self.converted = if (root != null) .{ .io = self.io, .gpa = self.gpa, .limit = self.converted_limit } else null;
         self.root = root;
         const library: Uid = .from(std.hash.XxHash64.hash(0, real));
-        _ = std.fmt.bufPrint(&self.library_text, "{x:0>16}", .{library.value()}) catch unreachable;
+        self.library_text = library.text();
     }
 
     /// The most bytes of converted tracks held, from now on.
@@ -381,7 +383,7 @@ pub const Host = struct {
         };
         var at: usize = 0;
         for (children) |child| {
-            var text: [16]u8 = undefined;
+            var text: [Uid.text_bytes]u8 = undefined;
             const st = self.fixedStat(child, &text) orelse continue;
             at += (ninep.codec.encodeStat(buffer[at..], st) catch break).len;
         }
@@ -407,7 +409,9 @@ pub const Host = struct {
             at.dir = true;
             return true;
         }
-        if (name.len == 0 or name[0] == '.' or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.indexOfScalar(u8, name, 0) != null) return false;
+        // one name a path may hold (not empty, `.` or `..`, no zero byte, no longer than a
+        // drive's), and not a hidden one
+        if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or !core.files.op.wellFormed(name) or core.listing.hidden(name)) return false;
         switch (at.kind) {
             .root => if (std.mem.eql(u8, name, "device")) {
                 at.kind = .device;
@@ -792,7 +796,7 @@ pub const Host = struct {
         errdefer bytes.deinit(gpa);
         var it = dir.iterate();
         while (try it.next(io)) |entry| {
-            if (entry.name.len == 0 or entry.name[0] == '.') continue;
+            if (entry.name.len == 0 or core.listing.hidden(entry.name)) continue;
             if (s.path_len + 1 + entry.name.len > path_max) continue;
             const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch continue;
             if (st.kind != .file and st.kind != .directory) continue;

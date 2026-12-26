@@ -52,10 +52,8 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 ## Open integration checks
 
 - Core's names not yet taken: the macOS shell writes a device's uid by its own format
-  (`Sections.swift`), which Swift cannot ask of Core without a bridge function; `Serve.zig`
-  has its own text for a library's name (a uid), hidden-name tests and a 1,024-byte path
-  limit. A path on another
-  device (`list`, `fetch`) is held to 1,024 bytes, under Core's cap of 4,096: the headless
+  (`Sections.swift`), which Swift cannot ask of Core without a bridge function. A path on
+  another device (`list`, `fetch`) is held to 1,024 bytes, under Core's cap of 4,096: the headless
   shell's line is 2,048 bytes and an event's text 506. The event already cuts the answer
   for a path past about 460 bytes (a fetch's hash first, then its length; by the line's
   format, not tried over a connection), so a path's limit and an answer's room are both open.

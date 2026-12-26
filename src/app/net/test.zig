@@ -197,6 +197,25 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
     try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
     try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/track.wav/x", .{audio})));
     try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/gone.wav", .{audio})));
+    // a path within Core's cap is walked to the disk, which holds no such file, however
+    // long; a name longer than a drive's is no name; one past the cap is not sent at all
+    var long: [core.constants.files.path_bytes + 1]u8 = undefined;
+    @memcpy(long[0..audio.len], audio);
+    // names of four bytes after the library's own, none empty wherever the path is cut below
+    for (long[audio.len..], 0..) |*c, i| c.* = if (i % 5 == 0) '/' else 'a';
+    for ([_]usize{ 2000, core.constants.files.path_bytes, long.len }) |cut| {
+        if (long[cut - 1] == '/') long[cut - 1] = 'a';
+    }
+    try testing.expectError(error.Refused, remote.openPath(long[0..core.constants.files.path_bytes]));
+    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
+    try testing.expectError(error.Refused, remote.openPath(long[0..2000]));
+    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
+    var named: [audio_buffer.len + 1 + core.constants.files.name_bytes + 1]u8 = @splat('n');
+    @memcpy(named[0..audio.len], audio);
+    named[audio.len] = '/';
+    try testing.expectError(error.Refused, remote.openPath(named[0 .. audio.len + 1 + core.constants.files.name_bytes + 1]));
+    try testing.expectError(error.Refused, remote.openPath(&long));
+    try testing.expectEqual(@as(?core.Refusal, .malformed), remote.refused);
     try testing.expectError(error.Refused, remote.request(.{ .open = .{ .path = track_path, .access = .write } }));
     try testing.expectEqual(@as(?core.Refusal, .read_only), remote.refused);
 
