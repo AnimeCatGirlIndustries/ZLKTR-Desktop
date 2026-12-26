@@ -637,9 +637,9 @@ test "a track nobody has open is let go while it is still being made, and a read
     try testing.expectEqual(@as(u64, 0), cache.heldBytes());
 
     // a source cut short before its conversion begins, opened with the size kept of it
-    // whole: the missing audio is silence to the conversion, which fails at its end on the
-    // file's size. The read that waited and the read of what was made are refused, and
-    // the size kept is forgotten
+    // whole: the conversion makes what is there and fails where the file ends short of
+    // the size it was opened with. The read that waited and the read of what was made are
+    // refused, and the size kept is forgotten
     cache.setLimit(Converted.limit_default);
     // (the stop forgot the size too: it is kept again)
     try testing.expectEqual(@as(?Converted.Plan, plan), try cache.plan(tmp.dir, "long.wav", st, null));
