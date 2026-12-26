@@ -293,6 +293,7 @@ test "a receive waiting on an idle peer is canceled, and says so" {
     try testing.expectError(error.Canceled, reading.cancel(io));
 }
 
+const Converted = @import("Converted.zig");
 const form = core.audio.form;
 const form_tags = core.audio.form_tags;
 const converting = core.audio.converting;
@@ -391,7 +392,7 @@ fn entryOf(remote: *Remote, path: []const u8, name: []const u8) !struct { bytes:
     return error.TestUnexpectedResult;
 }
 
-test "a file a deck takes is served in a deck's page form: its size in a listing and at its open before a sample is made, its bytes core's, read in order or from its end first" {
+test "a file a deck takes is served in a deck's page form: its size in a listing before a sample is made and the same at its open, its bytes core's, read from its end first or in order" {
     const io = testing.io;
     var folder: Folder = undefined;
     try folder.make(io);
@@ -427,7 +428,7 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     try testing.expectEqual(@as(u64, expected.items.len), listed.bytes);
     try testing.expect(listed.bytes != source.items.len);
 
-    // from its end first: the pictures' chunk, made last, is waited for
+    // from its end first: the pictures' chunk is made last
     const opened = try remote.openPath(path);
     try testing.expectEqual(listed.bytes, opened.bytes);
     try testing.expectEqual(listed.version, opened.version);
@@ -506,6 +507,16 @@ test "what a deck does not take is served as it is; a source that changes is ano
     defer expected.deinit(testing.allocator);
     try pageForm(first.items, held.version, &expected);
     try testing.expectEqual(@as(u64, expected.items.len), held.bytes);
+    // read whole, so its conversion has ended: a source written while it is converted
+    // fails the conversion instead
+    const got_first = try remote.readAll(held.file, testing.allocator);
+    defer testing.allocator.free(got_first);
+    try testing.expectEqualSlices(u8, expected.items, got_first);
+
+    // a header that counts more audio than the file holds: served as it is, as a deck
+    // refuses it, and no memory taken on its word
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "short.wav", .data = first.items[0 .. first.items.len / 2] });
+    try testing.expectEqual(@as(u64, first.items.len / 2), (try entryOf(&remote, audio, "short.wav")).bytes);
 
     // the source is written again, longer, while the first open stands
     var second: std.ArrayList(u8) = .empty;
@@ -521,11 +532,16 @@ test "what a deck does not take is served as it is; a source that changes is ano
     const got_now = try remote.readAll(later.file, testing.allocator);
     defer testing.allocator.free(got_now);
     try testing.expectEqualSlices(u8, expected_now.items, got_now);
-    // the first open still reads the conversion it opened
+    // the first open still reads the conversion it opened, and nothing of the old source
+    // is held once it is closed
     const got_held = try remote.readAll(held.file, testing.allocator);
     defer testing.allocator.free(got_held);
     try testing.expectEqualSlices(u8, expected.items, got_held);
     try remote.close(held.file);
+    try testing.expectEqual(@as(u64, expected.items.len + expected_now.items.len), folder.shared.converted.?.heldBytes());
+    const third = try remote.openPath(path);
+    try testing.expectEqual(@as(u64, expected_now.items.len), folder.shared.converted.?.heldBytes());
+    try remote.close(third.file);
     try remote.close(later.file);
 }
 
@@ -569,20 +585,67 @@ test "converted tracks are held up to the limit: past it the one opened longest 
     const whole_c = try remote.readAll(c.file, testing.allocator);
     defer testing.allocator.free(whole_c);
     try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], cache.heldBytes());
+    // at a close what is past the limit goes: the one just closed, the only one not open
     try remote.close(a.file);
+    try testing.expectEqual(sizes[1] + sizes[2], cache.heldBytes());
     try remote.close(b.file);
     try remote.close(c.file);
-    // nothing goes at a close; at the next open, the one opened longest ago does
-    try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], cache.heldBytes());
-    const b_again = try remote.openPath(names_of[1]);
-    try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], cache.heldBytes());
-    try remote.close(b_again.file);
-    folder.shared.setConvertedLimit(sizes[1] + sizes[2] + 1);
     try testing.expectEqual(sizes[1] + sizes[2], cache.heldBytes());
-    // a smaller limit still: `c`, opened before `b` was opened again, goes next
-    folder.shared.setConvertedLimit(sizes[1]);
-    try testing.expectEqual(sizes[1], cache.heldBytes());
-    const a_again = try remote.readPath(names_of[0], testing.allocator);
-    defer testing.allocator.free(a_again);
-    try testing.expectEqualSlices(u8, whole_a, a_again);
+    // at an open that needs room, the one opened longest ago goes: `b`, and `c` stays
+    const a_again = try remote.openPath(names_of[0]);
+    try testing.expectEqual(sizes[0] + sizes[2], cache.heldBytes());
+    const whole_again = try remote.readAll(a_again.file, testing.allocator);
+    defer testing.allocator.free(whole_again);
+    try testing.expectEqualSlices(u8, whole_a, whole_again);
+    // an open of one held makes it the latest: `c` is opened and closed, then with room
+    // for neither, only the open one stays
+    const c_again = try remote.openPath(names_of[2]);
+    try remote.close(c_again.file);
+    folder.shared.setConvertedLimit(0);
+    try testing.expectEqual(sizes[0], cache.heldBytes());
+    try remote.close(a_again.file);
+    try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+}
+
+test "a track nobody has open is let go while it is still being made, and a read of a conversion that failed is refused whatever was made" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // long enough that its conversion is many chunks
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(testing.allocator);
+    try wavOf(&source, 48_000, 2_000_000, false);
+    try tmp.dir.writeFile(io, .{ .sub_path = "long.wav", .data = source.items });
+    var cache: Converted = .{ .io = io, .gpa = testing.allocator };
+    defer cache.clear();
+
+    const first = try tmp.dir.openFile(io, "long.wav", .{});
+    const st = try first.stat(io);
+    const plan = (try cache.plan(tmp.dir, "long.wav", st, first)).?;
+    const track = cache.open("long.wav", st, plan, first).?;
+    var head: [84]u8 = undefined;
+    try testing.expectEqual(@as(?usize, 84), track.read(0, &head));
+    // with room for nothing, its close stops the conversion, and its bytes go
+    cache.setLimit(0);
+    cache.close(track);
+    cache.mutex.lockUncancelable(io);
+    while (cache.held != 0) cache.changed.wait(io, &cache.mutex) catch unreachable;
+    cache.mutex.unlock(io);
+    try testing.expectEqual(@as(usize, 0), cache.tracks.items.len);
+
+    // a source cut short under its conversion: the reads that wait and the reads of what
+    // was made are refused, and the next open reads the file's size again
+    cache.setLimit(Converted.limit_default);
+    const second = try tmp.dir.openFile(io, "long.wav", .{});
+    const again = cache.open("long.wav", st, plan, second).?;
+    try testing.expectEqual(@as(?usize, 84), again.read(0, &head));
+    try tmp.dir.writeFile(io, .{ .sub_path = "long.wav", .data = source.items[0..4096] });
+    var tail: [16]u8 = undefined;
+    try testing.expectEqual(@as(?usize, null), again.read(again.size() - tail.len, &tail));
+    try testing.expectEqual(@as(?usize, null), again.read(0, &head));
+    cache.close(again);
+    try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+    const cut = try tmp.dir.openFile(io, "long.wav", .{});
+    defer cut.close(io);
+    try testing.expectEqual(@as(?Converted.Plan, null), try cache.plan(tmp.dir, "long.wav", try cut.stat(io), cut));
 }

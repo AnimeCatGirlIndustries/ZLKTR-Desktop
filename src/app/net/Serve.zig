@@ -8,9 +8,10 @@
 //! Every connection is a task of its own (`Server.zig`) over zlktr-core's server link, with
 //! its own fids and nodes. Nothing that touches the disk is done while a request is being
 //! answered: a walk's stats, a stat, an open and a file's read are each a task, and the
-//! request is answered when its task finishes, in whatever order they finish. A file is
-//! read at the offset asked, through the handle its open made; nothing of it is held in
-//! memory. A folder's entries are held while it is open. Dot names and links are not
+//! request is answered when its task finishes, in whatever order they finish. A file served
+//! as it is is read at the offset asked, through the handle its open made, and nothing of
+//! it is held in memory; a file a deck plays is served converted, from memory
+//! (`Converted.zig`). A folder's entries are held while it is open. Dot names and links are not
 //! served.
 //!
 //! A code is shown only when asked for (`Shared.showCode`), never by a `Tauth`. Sealed from
@@ -594,8 +595,8 @@ pub const Host = struct {
             .stat => |*st| {
                 const s = &self.table[job.slot.?];
                 st.facts = self.facts(s);
-                // no memory to read a file's converted size: the stat is refused, never
-                // answered with the source's
+                // no memory to read a file's converted size: the stat is refused
+                // (`read_failed`), never answered with the source's
                 if (st.facts) |found| st.length = self.length(s, found) catch {
                     st.facts = null;
                     return self.finish(job, scratch);
@@ -662,6 +663,12 @@ pub const Host = struct {
                     self.discard(job);
                     return .{ .refused = o.refused };
                 };
+                // a second open of a fid, asked before the first was answered: what the
+                // first made stays the fid's, and this one's is let go
+                if (s.file != null or s.track != null or s.listing != null) {
+                    self.discard(job);
+                    return .{ .refused = .busy };
+                }
                 s.file = o.file;
                 s.track = o.track;
                 s.listing = o.listing;

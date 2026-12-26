@@ -9,7 +9,8 @@
 //! is converted when it is opened: one task a track, front to back, into memory of the
 //! file's whole size; a read waits for the bytes it asks until they are made. What is held
 //! is bounded by `limit`: past it the track least recently opened goes first, never one
-//! that is open or still being made.
+//! that is open. A track still being made that nobody has open goes like any other: its
+//! conversion is told to stop.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
@@ -24,7 +25,7 @@ const Column = core.model.waveform.Column;
 
 const Cache = @This();
 
-/// The most held when nothing sets it: about ten tracks of ten minutes.
+/// The most held when nothing sets it: about twelve tracks of ten minutes.
 pub const limit_default: u64 = 2 * 1024 * 1024 * 1024;
 /// Sizes kept, by path; past it all are let go and read again when asked.
 const plans_most = 16 * 1024;
@@ -104,12 +105,13 @@ pub fn plan(self: *Cache, root: Io.Dir, rel: []const u8, st: Io.File.Stat, opene
         if (self.plans.get(rel)) |kept| if (kept.key.eql(key)) return kept.plan;
     }
     const made = made: {
-        if (opened) |file| break :made try self.planOf(file, st);
+        // a read that failed says nothing of the file: nothing is kept, and it is asked again
+        if (opened) |file| break :made self.planOf(file, st) catch |e| return if (e == error.ReadFailed) null else error.OutOfMemory;
         const file = root.openFile(self.io, rel, .{}) catch return null;
         defer file.close(self.io);
         const now = file.stat(self.io) catch return null;
         if (now.kind != .file or !Key.of(now).eql(key)) return null;
-        break :made try self.planOf(file, st);
+        break :made self.planOf(file, st) catch |e| return if (e == error.ReadFailed) null else error.OutOfMemory;
     };
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
@@ -123,24 +125,40 @@ pub fn plan(self: *Cache, root: Io.Dir, rel: []const u8, st: Io.File.Stat, opene
     return made;
 }
 
+/// With the lock held: the size kept for `rel` is read again when next asked.
+fn forgetPlan(self: *Cache, rel: []const u8) void {
+    if (self.plans.fetchRemove(rel)) |kv| self.gpa.free(kv.key);
+}
+
 fn forgetPlans(self: *Cache) void {
     var keys = self.plans.keyIterator();
     while (keys.next()) |k| self.gpa.free(k.*);
     self.plans.clearRetainingCapacity();
 }
 
-/// A file's plan from its bytes: its header, its tags and its pictures read once.
-fn planOf(self: *Cache, file: Io.File, st: Io.File.Stat) error{OutOfMemory}!?Plan {
+/// The fewest bytes a second of MP3 takes: 8 kbit/s, the lowest rate a frame's header names.
+const mp3_second_bytes = 1000;
+
+/// A file's plan from its bytes: its header, its tags and its pictures read once. None for
+/// a file whose header counts more audio than the file can hold: a deck refuses it, and
+/// memory is never taken on a header's word alone.
+fn planOf(self: *Cache, file: Io.File, st: Io.File.Stat) error{ OutOfMemory, ReadFailed }!?Plan {
     const source: Source = .{ .io = self.io, .file = file };
-    const header = audio.parse(source) catch return null;
+    const header = audio.parse(source) catch |e| return if (e == error.ReadFailed) error.ReadFailed else null;
     if (std.mem.indexOfScalar(u32, &core.constants.audio.file_rates_hz, header.rate()) == null) return null;
+    switch (header) {
+        .pcm => |info| if (info.audio_bytes > st.size -| info.audio_offset) return null,
+        .mp3 => |info| if (info.frames / info.rate > (st.size -| info.audio_offset) / mp3_second_bytes) return null,
+        // a FLAC's frames have no least size to hold its count to
+        .flac => {},
+    }
     const frames = converting.framesOf(header) orelse return null;
     const room = try self.gpa.alloc(u8, form_tags.texts_bytes + form_tags.bytes_most);
     defer self.gpa.free(room);
-    const tag = form_tags.write(source, st.size, room[0..form_tags.texts_bytes], room[form_tags.texts_bytes..]) catch return null;
+    const tag = try form_tags.write(source, st.size, room[0..form_tags.texts_bytes], room[form_tags.texts_bytes..]);
     var pictures: form_tags.Pictures = .{};
-    while (pictures.next(source, st.size) catch return null) |_| {}
-    const layout: form.Layout = .{ .frames = frames, .tags = @intCast(tag.len), .waveform = true, .pictures = pictures.chunkBytes() };
+    while (try pictures.next(source, st.size)) |_| {}
+    const layout: form.Layout = .{ .frames = frames, .tags = @intCast(tag.len), .pictures = pictures.chunkBytes() };
     if (!layout.fits()) return null;
     return .{
         .layout = layout,
@@ -177,7 +195,7 @@ pub const Track = struct {
 
     /// The file's bytes at `offset` into `into`, as many as it has there up to `into`'s
     /// room, waited for until they are made. None at or past its end; null when the
-    /// conversion failed short of them, or the wait was canceled.
+    /// conversion failed, whatever it had made, or the wait was canceled.
     pub fn read(self: *Track, offset: u64, into: []u8) ?usize {
         if (offset >= self.bytes.len) return 0;
         const n: usize = @intCast(@min(into.len, self.bytes.len - offset));
@@ -185,8 +203,9 @@ pub const Track = struct {
         {
             c.mutex.lockUncancelable(c.io);
             defer c.mutex.unlock(c.io);
-            while (self.made < offset + n) {
+            while (true) {
                 if (self.state == .failed) return null;
+                if (self.made >= offset + n) break;
                 c.changed.wait(c.io, &c.mutex) catch return null;
             }
         }
@@ -204,12 +223,21 @@ pub fn open(self: *Cache, rel: []const u8, st: Io.File.Stat, planned: Plan, file
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     self.tick += 1;
-    for (self.tracks.items) |t| {
-        if (t.state != .failed and t.key.eql(key) and std.mem.eql(u8, t.path, rel)) {
+    var i: usize = 0;
+    while (i < self.tracks.items.len) {
+        const t = self.tracks.items[i];
+        i += 1;
+        if (t.state == .failed or !std.mem.eql(u8, t.path, rel)) continue;
+        if (t.key.eql(key)) {
             t.opens += 1;
             t.used = self.tick;
             file.close(self.io);
             return t;
+        }
+        // of the source as it was: no open can ask for it again
+        if (t.opens == 0) {
+            self.letGo(t);
+            i = 0;
         }
     }
     const size: usize = std.math.cast(usize, planned.size()) orelse return self.refused(file);
@@ -244,25 +272,41 @@ fn refused(self: *Cache, file: Io.File) ?*Track {
     return null;
 }
 
-/// A fid let the track go. A track that failed is not kept past its last.
+/// A fid let the track go. A track that failed is not kept past its last, and what is
+/// held past the limit goes as soon as nobody has it open.
 pub fn close(self: *Cache, track: *Track) void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     track.opens -= 1;
-    if (track.opens == 0 and track.state == .failed) self.drop(track);
+    if (track.opens == 0 and track.state == .failed and track.file == null) self.drop(track);
+    self.makeRoom(0);
 }
 
-/// With the lock held: tracks nobody has open and that are whole are let go, the least
-/// recently opened first, until `more` bytes fit under the limit or none is left to go.
+/// With the lock held: tracks nobody has open are let go, the least recently opened
+/// first, until `more` bytes fit under the limit or none is left to go.
 fn makeRoom(self: *Cache, more: u64) void {
-    while (self.held + more > self.limit) {
+    // what a stopped conversion still holds is counted as gone: it goes within a chunk
+    var going: u64 = 0;
+    for (self.tracks.items) |t| {
+        if (t.opens == 0 and t.state == .failed) going += t.bytes.len;
+    }
+    while (self.held - going + more > self.limit) {
         var oldest: ?*Track = null;
         for (self.tracks.items) |t| {
-            if (t.opens != 0 or t.state == .making) continue;
+            if (t.opens != 0 or t.state == .failed) continue;
             if (oldest == null or t.used < oldest.?.used) oldest = t;
         }
-        self.drop(oldest orelse return);
+        const t = oldest orelse return;
+        if (t.state == .making) going += t.bytes.len;
+        self.letGo(t);
     }
+}
+
+/// With the lock held: a track no fid holds, out of the cache now when it is whole. One
+/// still being made is marked failed, which its task sees at its next chunk: the task
+/// then takes it out.
+fn letGo(self: *Cache, track: *Track) void {
+    if (track.state == .making) track.state = .failed else self.drop(track);
 }
 
 /// With the lock held: a track no fid holds and no task makes, out of the cache.
@@ -330,26 +374,34 @@ fn convert(track: *Track) void {
     defer self.mutex.unlock(self.io);
     if (track.file) |f| f.close(self.io);
     track.file = null;
-    if (ok) {
+    // told to stop (`letGo`) is no fault of the source's; any other failure may be a size
+    // kept that is no longer true, so the size is read again
+    const stopped = track.state == .failed;
+    if (ok and !stopped) {
         track.made = track.bytes.len;
         track.state = .whole;
     } else {
         track.state = .failed;
+        if (!stopped) self.forgetPlan(track.path);
     }
     self.changed.broadcast(self.io);
     // nobody waited for it to fail: a failed track is kept only while a fid holds it
-    if (!ok and track.opens == 0) self.drop(track);
+    if (track.state == .failed and track.opens == 0) self.drop(track);
 }
 
-fn publish(self: *Cache, track: *Track, made: u64) void {
+/// More of the track is made. False when the conversion was told to stop.
+fn publish(self: *Cache, track: *Track, made: u64) bool {
     self.mutex.lockUncancelable(self.io);
-    track.made = made;
+    const going = track.state == .making;
+    if (going) track.made = made;
     self.mutex.unlock(self.io);
     self.changed.broadcast(self.io);
+    return going;
 }
 
-/// False when the source is no longer the file the plan was of, its bytes fail, or the
-/// task is canceled.
+/// False when the source is no longer the file the plan was of (by its header, its tags,
+/// its pictures, or its size and time at the end), its bytes fail, or the conversion is
+/// canceled or told to stop.
 fn make(self: *Cache, track: *Track) bool {
     const io = self.io;
     const file = track.file.?;
@@ -374,7 +426,7 @@ fn make(self: *Cache, track: *Track) bool {
         @memcpy(bytes[at + 8 ..][0..tag.len], tag);
     }
     bytes[audio_at - 8 ..][0..8].* = layout.dataHead();
-    self.publish(track, audio_at);
+    if (!self.publish(track, audio_at)) return false;
 
     // the audio, a chunk a step, and the waveform's rows as they are finished
     const waveform_at: usize = @intCast(layout.waveformAt());
@@ -395,7 +447,7 @@ fn make(self: *Cache, track: *Track) bool {
                 at += n;
                 @memcpy(bytes[rows_at + row * @sizeOf(Column) ..][0 .. made.rows * @sizeOf(Column)], std.mem.sliceAsBytes(work.rows[0..made.rows]));
                 row += made.rows;
-                self.publish(track, at);
+                if (!self.publish(track, at)) return false;
             },
             .wait => {
                 // what the chunks still to make do not want is let go, and more is read
@@ -447,5 +499,7 @@ fn make(self: *Cache, track: *Track) bool {
         bytes[tag_head..][0..10].* = walk.tagHead();
         if (to < bytes.len) bytes[to] = 0;
     }
-    return true;
+    // a source written in place while it was read is part one file, part another
+    const after = file.stat(io) catch return false;
+    return Key.of(after).eql(track.key);
 }
