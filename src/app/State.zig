@@ -32,7 +32,11 @@ pub fn Text(comptime most: usize) type {
 }
 
 pub const Name = Text(core.discovery.name_most);
+/// A path on this computer: the folder shared, as the system names it.
 pub const Path = Text(1024);
+/// A path on another device, from its volume's root: at most the one cap every device
+/// holds (`core.constants.files`).
+pub const PeerPath = Text(core.constants.files.path_bytes);
 pub const Interface = Text(std.Io.net.Interface.Name.max_len);
 
 /// This computer on the network.

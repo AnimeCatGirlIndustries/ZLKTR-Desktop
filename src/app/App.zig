@@ -222,7 +222,7 @@ fn take(self: *App, message: Message) void {
         .report => |report| self.heard(report),
         .paired => |p| {
             self.remember(p.uid, p.address);
-            self.say("paired with {x:0>16}: its key is kept for its connection back", .{p.uid.value()});
+            self.say("paired with {s}: its key is kept for its connection back", .{&p.uid.text()});
         },
         .pairing_over => self.pairing_outward = false,
         .say => |line| self.say("{s}", .{line.slice()}),
@@ -407,7 +407,7 @@ fn pair(self: *App, address: Io.net.IpAddress, code: [State.Pairing.digits]u8) I
     self.send(.pairing_over);
 }
 
-fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.Path) Io.Cancelable!void {
+fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.PeerPath) Io.Cancelable!void {
     var why: []const u8 = "";
     const Entries = struct {
         app: *App,
@@ -416,17 +416,17 @@ fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.Path) Io.C
         }
     };
     if (Outward.list(&self.shared, peer, address, path.slice(), Entries{ .app = self }, &why)) |count| {
-        self.sendLine("listed {x:0>16} /{s}: {d} entries", .{ peer.value(), path.slice(), count });
+        self.sendLine("listed {s} /{s}: {d} entries", .{ &peer.text(), path.slice(), count });
     } else |e| switch (e) {
         error.Canceled => return error.Canceled,
         error.Failed => self.sendLine("list failed: {s}", .{why}),
     }
 }
 
-fn fetch(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.Path) Io.Cancelable!void {
+fn fetch(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.PeerPath) Io.Cancelable!void {
     var why: []const u8 = "";
     if (Outward.fetch(&self.shared, peer, address, path.slice(), &why)) |fetched| {
-        self.sendLine("fetched {x:0>16} /{s}: {d} bytes, hash {x:0>16}", .{ peer.value(), path.slice(), fetched.bytes, fetched.hash });
+        self.sendLine("fetched {s} /{s}: {d} bytes, hash {x:0>16}", .{ &peer.text(), path.slice(), fetched.bytes, fetched.hash });
     } else |e| switch (e) {
         error.Canceled => return error.Canceled,
         error.Failed => self.sendLine("fetch failed: {s}", .{why}),
@@ -450,7 +450,7 @@ fn heard(self: *App, report: Report.Report) void {
             .closed => self.say("connection closed", .{}),
             .turned_away => self.say("a connection was turned away: {d} are being served", .{Serve.connections_most}),
         },
-        .attached => |a| self.say("attached, sealed: {x:0>16} by {s}", .{ a.client.value(), switch (a.proved) {
+        .attached => |a| self.say("attached, sealed: {s} by {s}", .{ &a.client.text(), switch (a.proved) {
             .code => "the code shown",
             .session => "its key",
         } }),
@@ -477,7 +477,7 @@ fn devicesAre(self: *App, table: *const Report.Devices) void {
         const still = for (table) |entry| {
             if (entry) |peer| if (peer.uid == k.uid) break true;
         } else false;
-        if (k.heard and !still) self.say("{x:0>16} is no longer heard", .{k.uid.value()});
+        if (k.heard and !still) self.say("{s} is no longer heard", .{&k.uid.text()});
         k.heard = still;
     };
     for (table) |entry| if (entry) |peer| {
@@ -493,8 +493,8 @@ fn devicesAre(self: *App, table: *const Report.Devices) void {
         };
         if (!was_heard) {
             if (peer.address4) |a| {
-                self.say("heard {s} \"{s}\" {x:0>16} at {d}.{d}.{d}.{d}:{d}", .{ @tagName(peer.kind), peer.nameText(), peer.uid.value(), a[0], a[1], a[2], a[3], peer.port });
-            } else self.say("heard {s} \"{s}\" {x:0>16}, with no IPv4 address", .{ @tagName(peer.kind), peer.nameText(), peer.uid.value() });
+                self.say("heard {s} \"{s}\" {s} at {d}.{d}.{d}.{d}:{d}", .{ @tagName(peer.kind), peer.nameText(), &peer.uid.text(), a[0], a[1], a[2], a[3], peer.port });
+            } else self.say("heard {s} \"{s}\" {s}, with no IPv4 address", .{ @tagName(peer.kind), peer.nameText(), &peer.uid.text() });
         }
     };
     self.forgetUnreachable();
@@ -649,7 +649,7 @@ fn publish(self: *App) void {
     if (seen.view.ended) |why| if (seen.view.ended_at.value() != self.code_ended_at) {
         self.code_ended_at = seen.view.ended_at.value();
         switch (why) {
-            .paired => if (seen.view.paired) |uid| self.say("code spent: {x:0>16} paired by it", .{uid.value()}) else self.say("code spent: a device paired by it", .{}),
+            .paired => if (seen.view.paired) |uid| self.say("code spent: {s} paired by it", .{&uid.text()}) else self.say("code spent: a device paired by it", .{}),
             .expired => self.say("code lapsed: its minute ran out", .{}),
             .refused => self.say("code ended: its tries were spent", .{}),
             .cancelled => self.say("code withdrawn", .{}),

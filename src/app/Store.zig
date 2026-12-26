@@ -45,7 +45,7 @@ fn parse(bytes: []const u8) Kept {
         const key = std.mem.trim(u8, text[0..equals], " \t");
         const value = std.mem.trim(u8, text[equals + 1 ..], " \t");
         if (std.mem.eql(u8, key, "uid")) {
-            if (std.fmt.parseInt(u64, value, 16)) |uid| kept.uid = .from(uid) else |_| {}
+            if (core.ids.Uid.parse(value)) |uid| kept.uid = uid;
         } else if (std.mem.eql(u8, key, "name")) {
             if (core.discovery.nameOk(value)) kept.name = State.Name.of(value).?;
         } else if (std.mem.eql(u8, key, "port")) {
@@ -63,7 +63,7 @@ fn parse(bytes: []const u8) Kept {
 
 fn format(kept: *const Kept, buffer: *[bytes_most]u8) []const u8 {
     var w: Io.Writer = .fixed(buffer);
-    if (kept.uid) |uid| w.print("uid = {x:0>16}\n", .{uid.value()}) catch unreachable;
+    if (kept.uid) |uid| w.print("uid = {s}\n", .{&uid.text()}) catch unreachable;
     w.print("name = {s}\nport = {d}\n", .{ kept.name.slice(), kept.port }) catch unreachable;
     if (kept.share) |share| w.print("share = {s}\n", .{share.slice()}) catch unreachable;
     if (kept.interface_chosen) w.print("interface = {s}\n", .{if (kept.interface) |interface| interface.slice() else ""}) catch unreachable;
@@ -119,4 +119,8 @@ test "a line that is not understood changes nothing" {
     try t.expect(kept.uid == null);
     try t.expectEqualStrings(default_name, kept.name.slice());
     try t.expectEqual(@as(u16, 0), kept.port);
+    // a uid is sixteen hexadecimal digits and nothing else (core.ids.Uid.parse)
+    for ([_][]const u8{ "uid = a7\n", "uid = +0000000000000a7\n", "uid = 0000000_000000a7\n" }) |text|
+        try t.expect(parse(text).uid == null);
+    try t.expectEqual(core.ids.Uid.from(0xa7), parse("uid = 00000000000000A7\n").uid.?);
 }

@@ -32,7 +32,7 @@ pub const Command = union(enum) {
     /// `trace on` or `trace off`: each 9P message's type and size, to the log.
     trace: bool,
 
-    pub const Read = struct { device: Device, path: State.Path };
+    pub const Read = struct { device: Device, path: State.PeerPath };
 
     /// A device named by its uid (16 hex digits), or by where it is (`ADDRESS:PORT`).
     pub const Device = union(enum) {
@@ -40,9 +40,7 @@ pub const Command = union(enum) {
         address: std.Io.net.IpAddress,
 
         fn parse(text: []const u8) ?Device {
-            if (text.len == 16) {
-                if (std.fmt.parseInt(u64, text, 16)) |value| return .{ .uid = .from(value) } else |_| {}
-            }
+            if (Uid.parse(text)) |uid| return .{ .uid = uid };
             const colon = std.mem.lastIndexOfScalar(u8, text, ':') orelse return null;
             const port = std.fmt.parseInt(u16, text[colon + 1 ..], 10) catch return null;
             if (port == 0) return null;
@@ -103,7 +101,7 @@ pub const Command = union(enum) {
         if (eql(word, "list") or eql(word, "fetch")) {
             if (rest.len == 0) return error.Missing;
             const target, const path = two(rest) orelse .{ rest, "" };
-            const read: Read = .{ .device = Device.parse(target) orelse return error.Wrong, .path = State.Path.of(path) orelse return error.Wrong };
+            const read: Read = .{ .device = Device.parse(target) orelse return error.Wrong, .path = State.PeerPath.of(path) orelse return error.Wrong };
             if (eql(word, "list")) return .{ .list = read };
             if (path.len == 0) return error.Missing;
             return .{ .fetch = read };
@@ -162,6 +160,19 @@ test "a line that is no command says why" {
     try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:564 12345"));
     try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:564 12345a"));
     try t.expectError(error.Wrong, Command.parse("pair nowhere 123456"));
+    // a uid is sixteen hexadecimal digits and nothing else (core.ids.Uid.parse)
+    try t.expectError(error.Wrong, Command.parse("pair 0000000_000000a7 123456"));
+    try t.expectError(error.Wrong, Command.parse("pair +0000000000000a7 123456"));
+    // a path on another device is at most Core's cap, and may be longer than this system's
+    var line: [core.constants.files.path_bytes + 32]u8 = undefined;
+    const head = "list 00000000000000a7 ";
+    @memcpy(line[0..head.len], head);
+    for (line[head.len..], 0..) |*c, i| c.* = if (i % 5 == 4) '/' else 'a';
+    const most = head.len + core.constants.files.path_bytes;
+    line[most - 1] = 'a';
+    try t.expectEqual(core.constants.files.path_bytes, (try Command.parse(line[0..most])).list.path.slice().len);
+    line[most] = 'a';
+    try t.expectError(error.Wrong, Command.parse(line[0 .. most + 1]));
     try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:0 123456"));
     try t.expectError(error.Missing, Command.parse("fetch 00000000000000a7"));
     try t.expectError(error.Wrong, Command.parse("port many"));

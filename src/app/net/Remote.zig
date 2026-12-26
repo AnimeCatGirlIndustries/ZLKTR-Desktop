@@ -182,10 +182,3 @@ pub fn readPath(self: *Remote, path: []const u8, gpa: std.mem.Allocator) Error![
     try self.close(opened.file);
     return bytes;
 }
-
-/// A uid as `Tauth` and `Tattach` carry it: 16 hexadecimal digits.
-pub fn uname(uid: Uid) [16]u8 {
-    var text: [16]u8 = undefined;
-    _ = std.fmt.bufPrint(&text, "{x:0>16}", .{uid.value()}) catch unreachable;
-    return text;
-}
