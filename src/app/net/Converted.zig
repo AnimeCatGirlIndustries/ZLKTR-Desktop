@@ -278,7 +278,7 @@ pub fn close(self: *Cache, track: *Track) void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     track.opens -= 1;
-    if (track.opens == 0 and track.state == .failed and track.file == null) self.drop(track);
+    if (track.opens == 0 and track.state == .failed) self.drop(track);
     self.makeRoom(0);
 }
 
@@ -303,8 +303,8 @@ fn makeRoom(self: *Cache, more: u64) void {
 }
 
 /// With the lock held: a track no fid holds, out of the cache now when it is whole. One
-/// still being made is marked failed, which its task sees at its next chunk: the task
-/// then takes it out.
+/// still being made is marked failed, which its task sees when it next makes audio, or
+/// at its end: the task then takes it out.
 fn letGo(self: *Cache, track: *Track) void {
     if (track.state == .making) track.state = .failed else self.drop(track);
 }
@@ -374,15 +374,14 @@ fn convert(track: *Track) void {
     defer self.mutex.unlock(self.io);
     if (track.file) |f| f.close(self.io);
     track.file = null;
-    // told to stop (`letGo`) is no fault of the source's; any other failure may be a size
-    // kept that is no longer true, so the size is read again
-    const stopped = track.state == .failed;
-    if (ok and !stopped) {
+    // a failure may be a size kept that is no longer true, so the size is read again; a
+    // conversion told to stop (`letGo`) may have failed too
+    if (ok and track.state == .making) {
         track.made = track.bytes.len;
         track.state = .whole;
     } else {
         track.state = .failed;
-        if (!stopped) self.forgetPlan(track.path);
+        self.forgetPlan(track.path);
     }
     self.changed.broadcast(self.io);
     // nobody waited for it to fail: a failed track is kept only while a fid holds it

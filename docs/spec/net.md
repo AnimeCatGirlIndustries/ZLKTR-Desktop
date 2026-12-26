@@ -68,7 +68,7 @@ holds the result.
 | When it is converted | at its open: one task a track, front to back, into memory of the file's whole size. Not at a stat or a listing: a browsed folder converts nothing |
 | A read | waits until the bytes it asks are made, then is answered from memory. Reads are answered in the order their bytes are made: a read of the file's end waits for the whole conversion. A conversion fails when the source is cut short or not decoded, when its header, tags or pictures are no longer what its size was worked out from, or when its inode, size or modification time at the end are not those at its open. Every read of it from then on is refused `read_failed`, whatever had been made; the track is let go at its last close and the next open converts again |
 | One conversion a source | a second open of the same path, while the source is unchanged, reads the same track. A source changed between two opens is another track; an open whose conversion had ended keeps the bytes it opened, and the old track goes at the first open of the path after its last close |
-| What is held | converted tracks stay in memory after their close, up to a limit: 2 GiB until set, `converted_mib` in `desktop.conf` ([app.md](app.md)). An open that would pass it, a close that leaves more than it held, and a smaller limit set each let go first the track opened longest ago, never one that is open: with enough tracks open at once more than the limit is held. A track still being made that nobody has open goes the same way: its conversion stops at its next chunk |
+| What is held | converted tracks stay in memory after their close, up to a limit: 2 GiB until set, `converted_mib` in `desktop.conf` ([app.md](app.md)). An open that would pass it, a close that leaves more than it held, and a smaller limit set each let go first the track opened longest ago, never one that is open: with enough tracks open at once more than the limit is held. A track still being made that nobody has open goes the same way: its conversion stops when it next makes audio, and its bytes go then |
 | Sharing another folder, or none | stops every conversion and lets go of everything held |
 
 Not built: converting ahead for the prepare playlists (about 5 s from a track's start and
@@ -105,7 +105,7 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 24 in `src/app`, 9 in `platforms/posix`, 1 in
+`zig build test` on the host, loopback only: 25 in `src/app`, 9 in `platforms/posix`, 1 in
 `platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
@@ -115,7 +115,7 @@ its own.
 | a file a deck takes is served in a deck's page form: its size in a listing and at its open before a sample is made, its bytes core's, read in order or from its end first | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; a 44,100 Hz file's samples arrive unchanged |
 | what a deck does not take is served as it is; a source that changes is another track at its next open, and an open file's bytes do not change | a 64,000 Hz file byte for byte; a header that counts more audio than its file holds; a source rewritten under an open file whose conversion had ended |
 | converted tracks are held up to the limit: past it the one opened longest ago goes first, never one that is open | the limit, at a close, at an open and when it is set |
-| a track nobody has open is let go while it is still being made, and a read of a conversion that failed is refused whatever was made | on the cache alone: a conversion stopped at its close; a source cut short under its conversion |
+| a track nobody has open is let go while it is still being made, and a read of a conversion that failed is refused whatever was made | on the cache alone: a conversion stopped at its close (the stop is not tried if the conversion has already ended: it is 450 chunks long); a source cut short between its size being kept and its open, which fails at the conversion's end, and the size kept forgotten |
 | a second connection is served while the first is open and idle; requests outstanding together are each answered | a task a connection; answers out of order |
 | a receive waiting on an idle peer is canceled, and says so | cancellation |
 | `platforms/posix`: a port one server listens on is refused to a second, and is free again when the first has gone | the listener |
@@ -193,7 +193,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 | Converted files, not tested: a source written in place with the same size while it is converted; an MP3 or a FLAC source through the server (core tests their decoding and their tags); a folder shared again while a track is read; two opens of one fid outstanding together (the second is refused `busy`). Not measured: how fast a track converts, and a load on the unit |
 | A source changed with its inode, size and modification time all as they were is not seen: its kept size is used, and its conversion fails or is of both files until the path's size is read again |
 | A listing reads the header, tags and pictures of every file in the folder it has no size for, in the listing's task: a folder of thousands of files on a slow disk makes its first listing long, a folder of more than 16,384 files is read again at every listing, and a file whose bytes are elsewhere (a cloud provider's placeholder) is fetched by a browse |
-| A FLAC whose header counts far more audio than it holds takes memory for the count until its conversion fails. Conversions are not capped in number: every file a client holds open is converted at once |
+| A FLAC whose header counts far more audio than it holds takes memory for the count until its conversion fails, and so does an MP3 within its bound: 10 MB may count 2.8 hours. A conversion told to stop does not see it while it reads the source or copies pictures, and its bytes are counted gone meanwhile. Conversions are not capped in number: every file a client holds open is converted at once |
 | A read of a converted file that its client gave up stays one of the connection's eight until its bytes are made or the conversion fails |
 | The limit counts converted tracks only. The memory a conversion works in (about 4 MiB a track being made) and the sizes kept by path are beside it |
 | What happens when the person refuses the platform's local-network permission ([macos.md](macos.md)) |

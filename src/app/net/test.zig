@@ -628,21 +628,29 @@ test "a track nobody has open is let go while it is still being made, and a read
     // with room for nothing, its close stops the conversion, and its bytes go
     cache.setLimit(0);
     cache.close(track);
+    // (were it not stopped it would end whole, and be held: the wait ends either way. A
+    // conversion that had already ended at the close is let go whole, the stop not tried:
+    // 450 chunks made in the time of two calls)
     cache.mutex.lockUncancelable(io);
-    while (cache.held != 0) cache.changed.wait(io, &cache.mutex) catch unreachable;
+    while (cache.tracks.items.len != 0 and cache.tracks.items[0].state != .whole) cache.changed.wait(io, &cache.mutex) catch unreachable;
     cache.mutex.unlock(io);
-    try testing.expectEqual(@as(usize, 0), cache.tracks.items.len);
+    try testing.expectEqual(@as(u64, 0), cache.heldBytes());
 
-    // a source cut short under its conversion: the reads that wait and the reads of what
-    // was made are refused, and the next open reads the file's size again
+    // a source cut short before its conversion begins, opened with the size kept of it
+    // whole: the missing audio is silence to the conversion, which fails at its end on the
+    // file's size. The read that waited and the read of what was made are refused, and
+    // the size kept is forgotten
     cache.setLimit(Converted.limit_default);
+    // (the stop forgot the size too: it is kept again)
+    try testing.expectEqual(@as(?Converted.Plan, plan), try cache.plan(tmp.dir, "long.wav", st, null));
+    try testing.expect(cache.plans.contains("long.wav"));
+    try tmp.dir.writeFile(io, .{ .sub_path = "long.wav", .data = source.items[0 .. source.items.len / 2] });
     const second = try tmp.dir.openFile(io, "long.wav", .{});
     const again = cache.open("long.wav", st, plan, second).?;
-    try testing.expectEqual(@as(?usize, 84), again.read(0, &head));
-    try tmp.dir.writeFile(io, .{ .sub_path = "long.wav", .data = source.items[0..4096] });
     var tail: [16]u8 = undefined;
     try testing.expectEqual(@as(?usize, null), again.read(again.size() - tail.len, &tail));
     try testing.expectEqual(@as(?usize, null), again.read(0, &head));
+    try testing.expect(!cache.plans.contains("long.wav"));
     cache.close(again);
     try testing.expectEqual(@as(u64, 0), cache.heldBytes());
     const cut = try tmp.dir.openFile(io, "long.wav", .{});
