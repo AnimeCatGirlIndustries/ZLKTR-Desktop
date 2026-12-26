@@ -41,16 +41,16 @@ platforms/headless     no window: commands read as lines, state written as lines
 platforms/posix        socket options and interface facts std.Io does not carry
 ────────────────────── shell contract: post a command, be woken, read a section
 src/main.zig           the headless program's entry: std.Io, the allocator, the App, the shell
-src/app                the application: the owner, the network, the library's jobs
+src/app                the application: the owner, the network; the library's jobs (with the library)
 src/render             the audio callback's code (with playback)
 ────────────────────── core's modules, by path
-zlktr_library          the library's database: SQLite, the statements, the service
+zlktr_library          the library's database (with the library; nothing here imports it yet)
 zlktr_core             types, codecs and machines: no I/O, no clock, no allocation of its own
 ```
 
 | Layer | May import | Knows the platform |
 |---|---|---|
-| `zlktr_core`, `zlktr_library` | `std`; the second links SQLite | no |
+| `zlktr_core`; `zlktr_library` (with the library) | `std`; the second links SQLite | no |
 | `src/app` | core's modules, `std` | no: through `std.Io` and `Host` only |
 | `src/render` | `zlktr_core` | no, and no `std.Io` |
 | `src/main.zig` | `app`, the headless shell | no |
@@ -87,11 +87,11 @@ commit and its hash.
 
 | Rule | Because |
 |---|---|
-| The main thread never waits for the application | a table of forty thousand rows scrolls while a scan runs |
+| The main thread never waits for the application | a table of forty thousand rows is to scroll while a scan runs |
 | Only the owner changes application state; a task tells the owner what happened | no state is guarded by a lock a shell could hold |
-| A call that waits in SQLite is made on that library's thread only | a blocking call on a shared task pool stalls the tasks behind it |
+| A call that waits in SQLite is made on that library's thread only (with the library) | a blocking call on a shared task pool stalls the tasks behind it |
 | The audio callback allocates nothing, takes no lock, makes no system call and never waits for a page | a missing page is silence and counted |
-| The library and playback meet at two points only: a request to load a named file, and the player's published state | a scan, a sync or a slow drive can never be on the callback's path |
+| The library and playback, both proposed, meet at two points only: a request to load a named file, and the player's published state | a scan, a sync or a slow drive can never be on the callback's path |
 | A cancelled task says so; `error.Canceled` is passed on, never swallowed | a swallowed cancellation leaves a task waiting for a second one |
 
 ## How a change reaches the window
@@ -103,8 +103,8 @@ person clicks ─► shell posts Command ─► owner's mailbox ─► owner cha
 shell, on its main thread ─► reads the sections whose generation moved ─► redraws those views
 ```
 
-A list too long to copy whole (the tracks) is read as a window: the shell says which rows
-are on screen, the owner publishes that slice, and the shell draws it. No call from a
+Proposed with the library: a list too long to copy whole (the tracks) is read as a window.
+The shell says which rows are on screen, the owner publishes that slice, and the shell draws it. No call from a
 shell into the application waits on a disk or a socket.
 
 ## Open

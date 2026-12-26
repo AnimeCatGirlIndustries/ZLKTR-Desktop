@@ -89,7 +89,7 @@ shared folder ([net.md](net.md)).
 | Piece | |
 |---|---|
 | The local library | `library.db` in the application's data directory, opened by core's `openLocal` (write-ahead log) |
-| SQLite | core's module `zlktr_library`, taken from core's package. Wanted with threads and the write-ahead log on, which `openLocal` needs; the package builds it with both off, and which options it offers a consumer is open in core (`../zlktr-core/docs/library-development.md`, decision 4) |
+| SQLite | core's module `zlktr_library`, taken from core's package. Wanted with the write-ahead log, which `openLocal` needs, and with threads, which the service's thread needs; the package builds it with both off, and which options it offers a consumer is open in core (`../zlktr-core/docs/library-development.md`, decision 4) |
 | The service | one thread a library open, started by the owner; nothing else calls SQLite. Ops are handed over and results come back as messages |
 | Import | core's function turns a `Scanned` into rows; the owner hands the service a write batch |
 | A scan after the first | core's reconciliation is asked, a file at a time, against the row found for its path |
