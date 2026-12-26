@@ -59,6 +59,13 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
   format, not tried over a connection), so a path's limit and an answer's room are both open.
   No test hears the `heard` and `is no longer heard` lines, and the headless `device` line's
   uid is unpinned.
+- The served folder's path limit (`Serve.path_max`) is tested on macOS only, where it is
+  1,023 bytes. On Linux it is 4,095 by the same expression, and the limit's test skips
+  there, since a client's path (the library's name before it) cannot reach it under Core's
+  4,096; no Linux run has served a path near it. No test serves a name over 765 bytes:
+  APFS holds none over 255, so the server's use of Core's name rule is by reading. The
+  test places its files from the limit, so it holds the limit to what is listed and
+  walked, not to the system's own figure.
 - Exercise headless discovery on a direct LAN, including late publication,
   lost links, re-pairing after restart and selection changes during a load.
 - Converting ahead for the prepare playlists waits for the library to supply

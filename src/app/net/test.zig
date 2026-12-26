@@ -197,25 +197,6 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
     try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
     try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/track.wav/x", .{audio})));
     try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/gone.wav", .{audio})));
-    // a path within Core's cap is walked to the disk, which holds no such file, however
-    // long; a name longer than a drive's is no name; one past the cap is not sent at all
-    var long: [core.constants.files.path_bytes + 1]u8 = undefined;
-    @memcpy(long[0..audio.len], audio);
-    // names of four bytes after the library's own, none empty wherever the path is cut below
-    for (long[audio.len..], 0..) |*c, i| c.* = if (i % 5 == 0) '/' else 'a';
-    for ([_]usize{ 2000, core.constants.files.path_bytes, long.len }) |cut| {
-        if (long[cut - 1] == '/') long[cut - 1] = 'a';
-    }
-    try testing.expectError(error.Refused, remote.openPath(long[0..core.constants.files.path_bytes]));
-    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
-    try testing.expectError(error.Refused, remote.openPath(long[0..2000]));
-    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
-    var named: [audio_buffer.len + 1 + core.constants.files.name_bytes + 1]u8 = @splat('n');
-    @memcpy(named[0..audio.len], audio);
-    named[audio.len] = '/';
-    try testing.expectError(error.Refused, remote.openPath(named[0 .. audio.len + 1 + core.constants.files.name_bytes + 1]));
-    try testing.expectError(error.Refused, remote.openPath(&long));
-    try testing.expectEqual(@as(?core.Refusal, .malformed), remote.refused);
     try testing.expectError(error.Refused, remote.request(.{ .open = .{ .path = track_path, .access = .write } }));
     try testing.expectEqual(@as(?core.Refusal, .read_only), remote.refused);
 
@@ -232,6 +213,69 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
         else => {},
     };
     try testing.expectEqual(@as(usize, 1), attached);
+}
+
+test "a path is served as far as this system opens one: a name at the limit is listed and opens, one a byte past it is neither listed nor walked" {
+    const io = testing.io;
+    const limit = Serve.path_max;
+    // the client's own path holds the library's 27 bytes before it and is held to Core's cap
+    if (limit + 27 > core.constants.files.path_bytes) return error.SkipZigTest;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+
+    // a folder whose path below the shared one is 24 bytes short of the limit, made a name
+    // at a time since no call takes the whole path from outside
+    const target = limit - 24;
+    const whole = (target - 1) / 100;
+    var rel: [core.constants.files.path_bytes]u8 = undefined;
+    var rel_len: usize = 0;
+    var at = try folder.tmp.dir.openDir(io, ".", .{});
+    for (0..whole + 1) |i| {
+        var name: [100]u8 = @splat('d');
+        const len: usize = if (i < whole) 99 else target - 100 * whole;
+        try at.createDir(io, name[0..len], .default_dir);
+        const next = try at.openDir(io, name[0..len], .{});
+        at.close(io);
+        at = next;
+        if (rel_len != 0) {
+            rel[rel_len] = '/';
+            rel_len += 1;
+        }
+        @memcpy(rel[rel_len..][0..len], name[0..len]);
+        rel_len += len;
+    }
+    defer at.close(io);
+    try testing.expectEqual(target, rel_len);
+    const at_limit: [23]u8 = @splat('a');
+    const past_limit: [24]u8 = @splat('b');
+    const folder_past: [30]u8 = @splat('c');
+    try at.writeFile(io, .{ .sub_path = &at_limit, .data = "in" });
+    try at.writeFile(io, .{ .sub_path = &past_limit, .data = "out" });
+    try at.createDir(io, &folder_past, .default_dir);
+
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x2122_2324_2526_2728));
+    defer remote.deinit();
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+    var path: [core.constants.files.path_bytes]u8 = undefined;
+
+    const listing = try remote.readPath(try std.fmt.bufPrint(&path, "{s}/{s}", .{ audio, rel[0..rel_len] }), testing.allocator);
+    defer testing.allocator.free(listing);
+    var found: [4][]const u8 = undefined;
+    try testing.expectEqual(@as(usize, 1), try names(listing, &found));
+    try testing.expectEqualStrings(&at_limit, found[0]);
+
+    const got = try remote.readPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &at_limit }), testing.allocator);
+    defer testing.allocator.free(got);
+    try testing.expectEqualStrings("in", got);
+    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &past_limit })));
+    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
+    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &folder_past })));
+
+    try testing.expectError(error.Canceled, server.cancel(io));
 }
 
 test "a second connection is served while the first is open and idle; requests outstanding together are each answered; no node is lost to opens refused" {

@@ -39,9 +39,11 @@ pub const msize: u32 = 128 * 1024;
 const capacity: server.Capacity = .{ .fids = 32, .pending = 8 };
 /// Nodes one connection may hold: walked or opened files.
 const slots = 64;
-/// The longest path below the folder a node holds: the one cap every device holds
-/// (`core.constants.files`). The system may refuse to open one within it; then it is not there.
-const path_max = core.constants.files.path_bytes;
+/// The longest path below the folder that is served: what this system opens in one call
+/// (its longest path, less the byte that ends it), and never more than the one cap every
+/// device holds (`core.constants.files`). A name whose path would pass it is neither listed
+/// nor walked, so nothing is listed that cannot be opened.
+pub const path_max = @min(core.constants.files.path_bytes, std.fs.max_path_bytes - 1);
 /// Connections served at once; one more is closed as it is accepted.
 pub const connections_most = 8;
 /// The `device` record's room: its fixed fields, a name of 32 bytes and the program.
