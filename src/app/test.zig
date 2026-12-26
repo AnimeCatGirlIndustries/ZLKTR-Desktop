@@ -270,7 +270,7 @@ test "a code is shown only when asked for; a client pairs by it, reads a file, a
     try testing.expect(shell.read("pairing").code == null);
 }
 
-const controller_uid: core.ids.Uid = .from(0x1234);
+const controller_uid: core.ids.Uid = .from(0x12ab);
 var discovery_opens: std.atomic.Value(u32) = .init(0);
 
 fn currentTestInterface(_: Io, name: Io.net.Interface.Name, _: ?[4]u8) !?Discovery.Interface {
@@ -334,7 +334,7 @@ test "the application pairs with a controller, which then resumes into it while 
     const code = ninep.pairing.codeFrom(code_random);
     const controller_port = listener.socket.address.getPort();
     try shell.post(try std.fmt.bufPrint(&line_buffer, "pair 127.0.0.1:{d} {s}", .{ controller_port, &code }));
-    try shell.hear("paired with 0000000000001234");
+    try shell.hear("paired with 00000000000012ab");
     const session = host.pairs.kept[0] orelse return error.NoRetainedSession;
     var table: [State.devices_most]State.Device = undefined;
     const known = shell.devices(&table);
@@ -368,18 +368,18 @@ test "the application pairs with a controller, which then resumes into it while 
         defer testing.allocator.free(actual);
         try testing.expectEqualSlices(u8, track, actual);
     }
-    try shell.hear("attached, sealed: 0000000000001234 by its key");
+    try shell.hear("attached, sealed: 00000000000012ab by its key");
     try testing.expect(discovery_opens.load(.acquire) >= 2);
     try testing.expect(!try shell.has("announced on"));
 
     // the application's own client: the controller's root listed, its record fetched
-    try shell.post("list 0000000000001234");
-    try shell.hear("listed 0000000000001234 /: 2 entries");
+    try shell.post("list 00000000000012ab");
+    try shell.hear("listed 00000000000012ab /: 2 entries");
     try testing.expect(try shell.has("  device\t"));
     try testing.expect(try shell.has("  lib/\t"));
     try shell.post(try std.fmt.bufPrint(&line_buffer, "fetch 127.0.0.1:{d} device", .{controller_port}));
     var expected: [96]u8 = undefined;
-    try shell.hear(try std.fmt.bufPrint(&expected, "fetched 0000000000001234 /device: {d} bytes, hash {x:0>16}", .{ record.len, std.hash.XxHash64.hash(0, record) }));
+    try shell.hear(try std.fmt.bufPrint(&expected, "fetched 00000000000012ab /device: {d} bytes, hash {x:0>16}", .{ record.len, std.hash.XxHash64.hash(0, record) }));
     try serving.await(io);
 
     // a device no key is held for is refused in words

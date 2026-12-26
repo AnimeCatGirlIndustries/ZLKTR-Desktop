@@ -41,6 +41,11 @@ pub fn uidText(uid: u64) [core.ids.Uid.text_bytes]u8 {
     return core.ids.Uid.from(uid).text();
 }
 
+test "a uid's text for a shell is Core's: sixteen digits, lower case" {
+    try std.testing.expectEqualStrings("00000000000000a7", &uidText(0xa7));
+    try std.testing.expectEqualStrings("fedcba9876543210", &uidText(0xfedc_ba98_7654_3210));
+}
+
 /// This computer on the network.
 pub const This = struct {
     uid: u64 = 0,

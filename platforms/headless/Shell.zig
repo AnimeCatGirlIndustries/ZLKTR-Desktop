@@ -267,6 +267,18 @@ test "a line posts its command, what is published is written as lines, a line th
         return error.NotWritten;
     }
 
+    // this computer's uid is written as Core writes one: sixteen digits, lower case
+    {
+        try out.mutex.lock(io);
+        defer out.mutex.unlock(io);
+        const written = writer.buffered();
+        const key = "this uid=";
+        const at = std.mem.indexOf(u8, written, key).? + key.len;
+        const uid = written[at..][0..16];
+        for (uid) |c| try std.testing.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
+        try std.testing.expectEqual(@as(u8, ' '), written[at + 16]);
+    }
+
     // Told to stop while it waits for a line, it stops: the cancelled read ends the task.
     stopped = true;
     if (talking.cancel(io)) |_| return error.TalkEndedUnasked else |_| {}
