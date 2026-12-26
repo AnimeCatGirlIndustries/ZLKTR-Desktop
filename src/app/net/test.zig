@@ -220,6 +220,8 @@ test "a path is served as far as this system opens one: a name at the limit is l
     const limit = Serve.path_max;
     // the client's own path holds the library's 27 bytes before it and is held to Core's cap
     if (limit + 27 > core.constants.files.path_bytes) return error.SkipZigTest;
+    // the limit is the system's own: its longest path, less the byte that ends it
+    try testing.expectEqual(std.fs.max_path_bytes - 1, limit);
     var folder: Folder = undefined;
     try folder.make(io);
     defer folder.close(io);
@@ -274,6 +276,7 @@ test "a path is served as far as this system opens one: a name at the limit is l
     try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &past_limit })));
     try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
     try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &folder_past })));
+    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
 
     try testing.expectError(error.Canceled, server.cancel(io));
 }
