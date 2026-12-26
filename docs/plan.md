@@ -49,6 +49,12 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 
 ## Open integration checks
 
+- Core's names not yet taken: the macOS shell writes a device's uid by its own format
+  (`Sections.swift`), which Swift cannot ask of Core without a bridge function; `Serve.zig`
+  has its own uid text, hidden-name tests and a 1,024-byte path limit. A path on another
+  device (`list`, `fetch`) is held to 1,024 bytes, under Core's cap of 4,096: the headless
+  shell's line is 2,048 bytes and an event's text 506, so a longer path could be neither
+  asked nor answered whole.
 - Exercise headless discovery on a direct LAN, including late publication,
   lost links, re-pairing after restart and selection changes during a load.
 - Measure transfer and load time on the sealed link. Verify both decks

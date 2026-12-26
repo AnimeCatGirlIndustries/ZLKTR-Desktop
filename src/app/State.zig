@@ -32,12 +32,14 @@ pub fn Text(comptime most: usize) type {
 }
 
 pub const Name = Text(core.discovery.name_most);
-/// A path on this computer: the folder shared, as the system names it.
 pub const Path = Text(1024);
-/// A path on another device, from its volume's root: at most the one cap every device
-/// holds (`core.constants.files`).
-pub const PeerPath = Text(core.constants.files.path_bytes);
 pub const Interface = Text(std.Io.net.Interface.Name.max_len);
+
+/// A uid as text, for a shell's line: the published sections hold a uid as its number, and
+/// its text is Core's (`core.ids.Uid.text`).
+pub fn uidText(uid: u64) [core.ids.Uid.text_bytes]u8 {
+    return core.ids.Uid.from(uid).text();
+}
 
 /// This computer on the network.
 pub const This = struct {

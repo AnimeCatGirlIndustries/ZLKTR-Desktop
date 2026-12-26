@@ -153,8 +153,8 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
         var this: State.This = undefined;
         if (state.this.read(&this)) |generation| {
             seen.this = generation;
-            try out.print("this uid={x:0>16} name=\"{s}\" port={d} interface={s} address={d}.{d}.{d}.{d} discovery={s}\n", .{
-                this.uid,                                                        this.name.slice(), this.port,
+            try out.print("this uid={s} name=\"{s}\" port={d} interface={s} address={d}.{d}.{d}.{d} discovery={s}\n", .{
+                &State.uidText(this.uid),                                        this.name.slice(), this.port,
                 if (this.interface.len != 0) this.interface.slice() else "none", this.address[0],   this.address[1],
                 this.address[2],                                                 this.address[3],   @tagName(this.discovery),
             });
@@ -175,10 +175,10 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
             seen.devices = read.generation;
             try out.print("devices {d}\n", .{read.len});
             for (devices[0..read.len]) |d| {
-                try out.print("device {x:0>16} kind={s} name=\"{s}\" address={d}.{d}.{d}.{d}:{d} heard={s} paired={s}\n", .{
-                    d.uid,         @tagName(d.kind), d.name.slice(),
-                    d.address[0],  d.address[1],     d.address[2],
-                    d.address[3],  d.port,           yes(d.heard),
+                try out.print("device {s} kind={s} name=\"{s}\" address={d}.{d}.{d}.{d}:{d} heard={s} paired={s}\n", .{
+                    &State.uidText(d.uid), @tagName(d.kind), d.name.slice(),
+                    d.address[0],          d.address[1],     d.address[2],
+                    d.address[3],          d.port,           yes(d.heard),
                     yes(d.paired),
                 });
             }

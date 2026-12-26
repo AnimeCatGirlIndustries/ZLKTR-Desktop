@@ -120,7 +120,10 @@ test "a line that is not understood changes nothing" {
     try t.expectEqualStrings(default_name, kept.name.slice());
     try t.expectEqual(@as(u16, 0), kept.port);
     // a uid is sixteen hexadecimal digits and nothing else (core.ids.Uid.parse)
-    for ([_][]const u8{ "uid = a7\n", "uid = +0000000000000a7\n", "uid = 0000000_000000a7\n" }) |text|
+    for ([_][]const u8{ "uid = a7\n", "uid = +0000000000000a7\n", "uid = -0000000000000a7\n", "uid = 0000000_000000a7\n", "uid = 000000000000000a7\n" }) |text|
         try t.expect(parse(text).uid == null);
     try t.expectEqual(core.ids.Uid.from(0xa7), parse("uid = 00000000000000A7\n").uid.?);
+    // written in lower case, sixteen digits
+    var buffer: [bytes_most]u8 = undefined;
+    try t.expectEqualStrings("uid = 00000000000000a7\nname = " ++ default_name ++ "\nport = 0\n", format(&.{ .uid = .from(0xa7), .port = 0 }, &buffer));
 }

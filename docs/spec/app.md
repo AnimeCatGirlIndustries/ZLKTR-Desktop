@@ -57,10 +57,9 @@ reads, the window the ones it makes from what the person did.
 | `fetch DEVICE PATH` | a file of a paired device's tree read whole, front to back: an event gives its length and core's content hash (XxHash64, seed 0) |
 | `trace on`, `trace off` | each 9P message's type and size, a line each on the process's log, for connections accepted from then on |
 
-`DEVICE` is a uid as Core writes one (`core.ids.Uid.parse`: exactly sixteen hexadecimal
-digits, no sign and no separator), or `ADDRESS:PORT`. `PATH` is a path on the device, at most
-Core's cap of 4,096 bytes (`core.constants.files`), longer than a path on this computer may
-be. `pair` takes either: a uid is reached where discovery heard it. `list` and `fetch` take a device a key is held for, by
+`DEVICE` is a uid as Core reads one (`core.ids.Uid.parse`: exactly sixteen hexadecimal
+digits in either case, no sign and no separator), or `ADDRESS:PORT`. `pair` takes either: a
+uid is reached where discovery heard it. `list` and `fetch` take a device a key is held for, by
 its uid or by the address it was paired at.
 
 `list` and `fetch` are the application's client side, which browsing a controller's drive
@@ -112,7 +111,7 @@ stopped answering); as a server, that the connection closed.
 
 | Kept | Not kept |
 |---|---|
-| `uid`, drawn at the first run and written as sixteen hexadecimal digits; a line that is not exactly that is read as none | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
+| `uid`, drawn at the first run and written as sixteen hexadecimal digits; a line that is not sixteen hexadecimal digits is read as none, and a new uid is then drawn and kept: this computer is another device to those it was paired with | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
 | `name`, `port` (5640 until set), `share`, `interface`: where discovery runs, or empty for off | a code |
 
 A file that is not there, or a line that is not understood, leaves its default: the

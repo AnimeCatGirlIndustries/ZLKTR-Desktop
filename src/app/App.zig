@@ -407,7 +407,7 @@ fn pair(self: *App, address: Io.net.IpAddress, code: [State.Pairing.digits]u8) I
     self.send(.pairing_over);
 }
 
-fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.PeerPath) Io.Cancelable!void {
+fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.Path) Io.Cancelable!void {
     var why: []const u8 = "";
     const Entries = struct {
         app: *App,
@@ -423,7 +423,7 @@ fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.PeerPath) 
     }
 }
 
-fn fetch(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.PeerPath) Io.Cancelable!void {
+fn fetch(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.Path) Io.Cancelable!void {
     var why: []const u8 = "";
     if (Outward.fetch(&self.shared, peer, address, path.slice(), &why)) |fetched| {
         self.sendLine("fetched {s} /{s}: {d} bytes, hash {x:0>16}", .{ &peer.text(), path.slice(), fetched.bytes, fetched.hash });
