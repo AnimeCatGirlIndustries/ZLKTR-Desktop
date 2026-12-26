@@ -63,7 +63,7 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 | 9P | the codec, pairing, the client and server machines, the link and its seal, the pairs table | sockets, a task a connection, the tree's nodes over this computer's files |
 | Discovery | the mDNS codec, the records, the machine that announces, answers and keeps the devices heard | the socket and its join, the interface's facts, retry |
 | A file's audio | the header readers, a track's text from its tags, Serato's data, the audio key, the decoders | opening the file and handing bytes over |
-| The library | the tables, open and create, the statements, the browse, the write batch, the service; import's mapping from a file's facts to its rows; the scan's reconciliation; the container | the walk of a root, which thread turns each library's service, the jobs and their progress, drives appearing and leaving |
+| The library (proposed; of core's part, open and create are built) | the tables, open and create, the statements, the browse, the write batch, the service; import's mapping from a file's facts to its rows; the scan's reconciliation; the container | the walk of a root, which thread turns each library's service, the jobs and their progress, drives appearing and leaving |
 | Sorting text | the sort key | |
 | Playback | the resampler, the decoders, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean, the deck's step, state and commands; the deck's block when it moves | the audio device, the thread it calls on, the loader's reads |
 | The deck's screen | drawing as a list of commands (`draw`) and the screen as data (`scene`) | a display for it, when a deck runs here |
@@ -80,8 +80,8 @@ commit and its hash.
 |---|---|---|---|
 | main | the shell's run loop | the platform's events, never the application | posting commands; reading a section when woken |
 | owner | `App.run`: the one writer of the application's state | its mailbox | a queue in; published sections and a wake out |
-| tasks (`std.Io`) | a connection each; discovery; a scan's walk; a transfer | sockets and the disk | events to the owner's mailbox |
-| library, one a library open | core's library service | SQLite's file calls, there and nowhere else | ops handed over, results taken later |
+| tasks (`std.Io`) | a connection each; discovery. Proposed: a scan's walk; a transfer | sockets and the disk | events to the owner's mailbox |
+| library, one a library open (proposed) | core's library service | SQLite's file calls, there and nowhere else | ops handed over, results taken later |
 | audio (with playback) | the device's callback, in `src/render` | nothing | core's ring in, core's published value out |
 | loader (with playback) | decoding and filling pages for the player | the disk | the owner's commands; pages the callback reads only when resident |
 

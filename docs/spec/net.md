@@ -169,8 +169,8 @@ computer's part, as the device that holds the library, is not built:
 
 | Change | |
 |---|---|
-| A play made from what this computer serves is counted here | the tree gains a `ctl` file that takes `played <library> <play> track <uid>` or `file <path>`. The write to it succeeds once the play is kept, and a play named by its uid is counted once however often it arrives |
-| Where it is kept | by the library's one write path (core's L15): the database where there is one, else the file's own tag. With only a shared folder and no database, the tag is all there is, and serving is then no longer read-only on this computer's side |
+| A play made from what this computer serves is counted here | the tree gains a `ctl` file that takes `played <library> <play> track <uid>` or `played <library> <play> file <version> <path>` (core's `ctl`). The write to it succeeds once the play is kept, and a play named by its uid is counted once however often it arrives |
+| Where it is kept | by the library's one write path (`../zlktr-core/docs/library-plan.md`, "A track's state written in one place"): the database where there is one, else the file's own tag. With only a shared folder and no database, the tag is all there is, and serving is then no longer read-only on this computer's side |
 | An event | when a play is kept, and when one is refused, with core's word |
 
 Agreed with core and `zlktr-xz`, built when the controller's side is:

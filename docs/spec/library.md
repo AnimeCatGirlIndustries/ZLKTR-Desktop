@@ -15,15 +15,15 @@ around them and what it asks core to hold.
 | Serato's grid, cues and loops | core `tags`, `serato` | built |
 | A track's text: title, artist, album, genre, year, label, remixer, producer, comment, the key's text; its tempo, its rating in stars, its count of plays | core `tags.texts` | built, from ID3v2 in a WAV, an AIFF and an MP3, and from a FLAC's comments |
 | Text ordered the same on every device | core `sortkey` | built |
-| From a file's facts to its rows | core, import | planned (L11) |
-| New, unchanged, changed, moved, missing | core, the scan's reconciliation | planned (L12) |
-| The tables; open and create; the statements; the browse; the write batch | core `zlktr_library` | open and create built; the tables proposed and unsettled; the rest planned (L2, L6) |
-| The database as ops handed over and results taken later | core, the service | planned (L7) |
-| Migration, compaction, what is worked out from plays, a drive checked | core `library_admin` | planned (L9) |
+| From a file's facts to its rows | core, import | planned |
+| New, unchanged, changed, moved, missing | core, the scan's reconciliation | planned |
+| The tables; open and create; the statements; the browse; the write batch | core `zlktr_library` | open and create built; the tables proposed and unsettled; the rest planned |
+| The database as ops handed over and results taken later | core, the service | planned |
+| Migration, compaction, what is worked out from plays, a drive checked | core `library_admin` | planned |
 | Decoding; a file converted to the engine's rate; the overview and detail waveforms | core `audio.pcm`, `audio.flac`, the module `zlktr_mp3`; `audio.convert`; `audio.waveform` | built |
 | A file served in a deck's page form | core `audio.form`, `audio.converting`, `audio.form_tags`; the serving and the tracks held are the desktop's ([net.md](net.md#converted-files)) | built |
 | A directory's page, sorted and bounded | core `listing.Page` | built |
-| The tracks as columns | core, the track store | proposed (L17) |
+| The tracks as columns | core, the track store | proposed |
 | Walking a root; reading a file's bytes; which thread turns a service; jobs and their progress; drives arriving and leaving; folder access | the desktop | this document |
 
 ## The library's form
@@ -31,7 +31,7 @@ around them and what it asks core to hold.
 | Part | Held in | State |
 |---|---|---|
 | Library data: lists, history, sessions, plays, filters | SQLite, one file a library | core's tables, unsettled |
-| Track data | a columnar store that lists refer to by track, read over 9P as any file is | proposed in core (`../zlktr-core/docs/spec/store.md`, its L17): an Arrow file held as an entry of core's container. Nothing of it is built |
+| Track data | a columnar store that lists refer to by track, read over 9P as any file is | proposed in core (`../zlktr-core/docs/spec/store.md`): an Arrow file held as an entry of core's container. Nothing of it is built |
 
 What follows is written against core's tables as they stand. Where track data moves out of
 SQLite, import still makes it and the service still pages it; what changes is where a row
@@ -89,7 +89,7 @@ shared folder ([net.md](net.md)).
 | Piece | |
 |---|---|
 | The local library | `library.db` in the application's data directory, opened by core's `openLocal` (write-ahead log) |
-| SQLite | compiled by this build from core's `third_party/sqlite` with core's shared flags, and with threads and the write-ahead log on. Core's first test build has both off; a second with them on is planned there (L14) |
+| SQLite | core's module `zlktr_library`, taken from core's package. Wanted with threads and the write-ahead log on, which `openLocal` needs; the package builds it with both off, and which options it offers a consumer is open in core (`../zlktr-core/docs/library-development.md`, decision 4) |
 | The service | one thread a library open, started by the owner; nothing else calls SQLite. Ops are handed over and results come back as messages |
 | Import | core's function turns a `Scanned` into rows; the owner hands the service a write batch |
 | A scan after the first | core's reconciliation is asked, a file at a time, against the row found for its path |
