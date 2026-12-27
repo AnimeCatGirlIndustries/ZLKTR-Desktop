@@ -1,5 +1,6 @@
 //! What the tests of the network need and the program does not: a sink that keeps every
-//! report, and a stand-in for a controller's 9P server. Imported by tests alone.
+//! report, a stand-in for a controller's 9P server, and a file read whole or closed over a
+//! `Remote`. Imported by tests alone.
 //!
 //! The controller serves what a deck serves: `/device` as core's `Device` record and an
 //! empty `/lib/`, on a deck's terms (64 KiB, 32 fids), over zlktr-core's server link, each

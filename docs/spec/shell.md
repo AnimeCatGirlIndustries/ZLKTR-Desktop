@@ -134,7 +134,7 @@ The window:
 | No test draws the window: the tests stop at the `Engine` |
 | The window has no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
-| The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run on a network or against a controller (the window has), and `tools/check-discovery.py`, changed to start it, has not been run since |
+| The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run against a controller (the window has), and no packet it sent on a network has been checked: [net.md](net.md) says how far `tools/check-discovery.py` ran |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |
 | Accessibility labels and keyboard paths for every control; drag and drop onto the window |

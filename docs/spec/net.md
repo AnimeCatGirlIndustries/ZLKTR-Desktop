@@ -22,7 +22,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | `Discovery.zig` | core's `discovery` machine driven on one interface: the socket, the interface check, the answer's hold, retry |
 | `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard |
 | `Log.zig` | whole lines from concurrent tasks: the trace |
-| `testing.zig` | the tests' own: a controller's server on core's machine, and a sink that keeps every report |
+| `testing.zig` | the tests' own: a controller's server on core's machine, a sink that keeps every report, and a file read whole or closed over a `Remote` |
 | `platforms/posix/Network.zig` | what `std.Io` does not carry: the multicast socket's options, a datagram's interface, destination and TTL, an accepted socket's keep-alive, signals |
 | `platforms/posix/Interfaces.zig` | a snapshot of the local interfaces, and the choice of one by name |
 
