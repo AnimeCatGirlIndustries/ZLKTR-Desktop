@@ -880,30 +880,72 @@ test "a track nobody has open is let go while it is still being made, and a read
     try testing.expectEqual(@as(?Converted.Plan, null), try cache.plan(tmp.dir, "long.wav", try cut.stat(io), cut));
 }
 
-test "a source whose modification time moves between its open and its conversion's end fails the conversion, though every byte of it can be read" {
+test "a source appended to or written in place between its open and its conversion's end fails the conversion; one replaced is converted as it was opened, and the next open is of the new file" {
     const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
+    const gpa = testing.allocator;
     var source: std.ArrayList(u8) = .empty;
-    defer source.deinit(testing.allocator);
+    defer source.deinit(gpa);
     try wavOf(&source, 48_000, 20_000, false);
-    try tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = source.items });
-    var cache: Converted = .{ .io = io, .gpa = testing.allocator, .limit = 0 };
-    defer cache.clear();
+    var other: std.ArrayList(u8) = .empty;
+    defer other.deinit(gpa);
+    try other.appendSlice(gpa, source.items);
+    for (other.items[44..]) |*b| b.* ^= 0x55;
 
-    // the file as it is, then with its time moved once its facts were taken
-    for ([_]bool{ false, true }) |moved| {
+    for ([_]enum { left, time_moved, appended, written_in_place, replaced }{ .left, .time_moved, .appended, .written_in_place, .replaced }) |change| {
+        errdefer std.debug.print("the source {s}\n", .{@tagName(change)});
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = source.items });
+        var cache: Converted = .{ .io = io, .gpa = gpa, .limit = 0 };
+        defer cache.clear();
+
         const file = try tmp.dir.openFile(io, "song.wav", .{});
+        // written long enough ago that a write now is at another time, however coarse the
+        // file system's clock
+        const written = (try file.stat(io)).mtime.nanoseconds - 10 * std.time.ns_per_s;
+        try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = written } } });
         const st = try file.stat(io);
         const planned = (try cache.plan(tmp.dir, "song.wav", st, file)).?;
-        if (moved) try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = st.mtime.nanoseconds + std.time.ns_per_s } } });
+        switch (change) {
+            .left => {},
+            .time_moved => try file.setTimestamps(io, .{ .modify_timestamp = .now }),
+            .appended, .written_in_place => {
+                const writer = try tmp.dir.openFile(io, "song.wav", .{ .mode = .read_write });
+                defer writer.close(io);
+                if (change == .appended) try writer.writePositionalAll(io, "more", source.items.len) else try writer.writePositionalAll(io, other.items[44..], 44);
+            },
+            .replaced => {
+                try tmp.dir.writeFile(io, .{ .sub_path = "new.wav", .data = other.items });
+                try tmp.dir.rename("new.wav", tmp.dir, "song.wav", io);
+            },
+        }
         const track = cache.open("song.wav", st, planned, file).?;
-        var last: [1]u8 = undefined;
-        const n = track.read(track.size() - 1, &last);
+        const whole = try gpa.alloc(u8, @intCast(track.size()));
+        defer gpa.free(whole);
+        const n = track.read(0, whole);
         cache.close(track);
-        try testing.expectEqual(if (moved) null else @as(?usize, 1), n);
         try cache.workers.await(io);
         try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+        switch (change) {
+            .left, .replaced => {
+                try testing.expectEqual(@as(?usize, whole.len), n);
+                var expected: std.ArrayList(u8) = .empty;
+                defer expected.deinit(gpa);
+                try pageForm(source.items, Converted.versionOf(st), &expected);
+                try testing.expectEqualSlices(u8, expected.items, whole);
+            },
+            .time_moved, .appended, .written_in_place => try testing.expectEqual(@as(?usize, null), n),
+        }
+        if (change != .replaced) continue;
+        const next = try tmp.dir.openFile(io, "song.wav", .{});
+        const facts = try next.stat(io);
+        const again = cache.open("song.wav", facts, (try cache.plan(tmp.dir, "song.wav", facts, next)).?, next).?;
+        defer cache.close(again);
+        const n2 = again.read(0, whole);
+        var expected: std.ArrayList(u8) = .empty;
+        defer expected.deinit(gpa);
+        try pageForm(other.items, Converted.versionOf(facts), &expected);
+        try testing.expectEqualSlices(u8, expected.items, whole[0..n2.?]);
     }
 }
 

@@ -66,7 +66,7 @@ and says as lines on standard output. It has no flags and decides nothing.
 | Behaviour | |
 |---|---|
 | Its files | the directory the environment's `ZLKTR_DATA` names, made if it is not there. With none named the process says so and exits 2 |
-| Ending | a `quit` line, or SIGINT or SIGTERM, whether or not its input is still open: what was said last is written, and the status is 0. The end of the input does not end it: a script may say what it wants and leave the application serving |
+| Ending | a `quit` line, or SIGINT or SIGTERM, whether or not its input is still open: what was said before it is written, what is said while the application stops may not be, and the status is 0. The end of the input does not end it: a script may say what it wants and leave the application serving |
 | What it serves and announces at the start | what `desktop.conf` in that directory holds, so a check writes that file and starts the process |
 | The log | the process's standard error: the trace's lines |
 
