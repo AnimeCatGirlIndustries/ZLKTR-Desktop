@@ -72,6 +72,25 @@ holds the result.
 | What is held | converted tracks stay in memory after their close, up to a limit: 2 GiB until set, `converted_mib` in `desktop.conf` ([app.md](app.md)). An open that would pass it, a close that leaves more than it held, and a smaller limit set each let go first the track opened longest ago, never one that is open: with enough tracks open at once more than the limit is held. A track still being made that nobody has open goes the same way: its conversion stops when it next makes audio, and its bytes go then |
 | Sharing another folder, or none | stops every conversion and lets go of everything held |
 
+How long a conversion takes, read once on 2026-12-27: an M1 of 8 processors with other work
+on it (load 4 to 6), `Converted.zig` alone in a safe build, no network; 420 s of pink noise,
+stereo, whose served file is 111 MB. Times are from the open.
+
+| Source | First 5 s made | Whole |
+|---|---|---|
+| WAV, 44,100 Hz, 16 bits | 0.01 s | 0.3 s |
+| WAV, 48,000 Hz, 16 bits | 0.03 s | 1.3 s |
+| WAV, 96,000 Hz, 24 bits | 0.04 s | 2.2 to 2.9 s |
+| MP3, 44,100 Hz, 320 kbit/s | 0.02 s | 0.6 s |
+| FLAC, 44,100 Hz, 16 bits | 0.05 s | 2.1 s |
+| FLAC, 96,000 Hz, 24 bits | 0.1 s | 6.1 s |
+| eight of that FLAC at once | 0.2 s | 10.8 s, all eight |
+
+The slowest makes 18 MB a second, more than a 100 Mbit link carries (about 12), so one track
+is held up by the link and not by its conversion. Eight at once still give the first 5 s in
+0.2 s, which is why their number is not capped. Noise is a FLAC's worst case: music packs
+smaller and has less to decode.
+
 Not built: converting ahead for the prepare playlists (about 5 s from a track's start and
 from each cue point and loop start, core's `audio-form.md`, "The desktop's side"), which
 waits for the library to supply their paths. A range made out of order, for a deck that
@@ -195,7 +214,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 | The `/dev`-like tree's files, and whether this computer serves the same shape: core's `tree.md`, with `zlktr-xz` |
 | This computer serves no `ctl`, so a play made from what it serves is not kept: core's rule is that a holder with no `ctl` is a play forgotten. Whether a play is kept before the library has a database, when keeping it means rewriting a tag in the person's audio file, is undecided |
 | A read is not held to a deadline here, and a read of a converted file waits for its conversion. A controller drops a connection whose read takes too long, so audio a controller has loaded may need reading ahead |
-| Converted files, not tested: the comparison of the source's inode, size and time at a conversion's end (a source appended to, or written in place, while it is converted); a folder shared again while a track is read; two opens of one fid outstanding together (the second is refused `busy`). Not measured: how fast a track converts, and a load on the unit |
+| Converted files, not tested: the comparison of the source's inode, size and time at a conversion's end (a source appended to, or written in place, while it is converted); a folder shared again while a track is read; two opens of one fid outstanding together (the second is refused `busy`). Not measured: a load on the unit |
 | A source changed with its inode, size and modification time all as they were is not seen: its kept size is used, and its conversion fails or is of both files until the path's size is read again |
 | A listing reads the header, tags and pictures of every file in the folder it has no size for, in the listing's task: a folder of thousands of files on a slow disk makes its first listing long, a folder of more than 16,384 files is read again at every listing, and a file whose bytes are elsewhere (a cloud provider's placeholder) is fetched by a browse |
 | A FLAC whose header counts far more audio than it holds takes memory for the count until its conversion fails, and so does an MP3 within its bound: 10 MB may count 2.8 hours. A conversion told to stop does not see it while it reads the source or copies pictures, and its bytes are counted gone meanwhile. Conversions are not capped in number: every file a client holds open is converted at once |

@@ -69,7 +69,7 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
   lost links, re-pairing after restart and selection changes during a load.
 - Converting ahead for the prepare playlists waits for the library to supply
   their paths. No command sets the converted tracks' limit.
-- Measure transfer and load time on the sealed link, and a track's conversion time. Verify both decks
+- Measure transfer and load time on the sealed link. Verify both decks
   individually, then simultaneous use. Keep physical trials separate from
   the default checks.
 - Decide how to revoke a key, expose the listening port and prevent sleep
