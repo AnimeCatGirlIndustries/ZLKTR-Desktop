@@ -246,6 +246,50 @@ test "settings that are there and cannot be read are left as they are: a run wit
     try testing.expectEqualStrings("Studio Mac", shell.read("this").name.slice());
 }
 
+var listen_reached: Io.Event = .unset;
+var listen_go: Io.Event = .unset;
+
+/// A listener that is not made until the test says: the owner is then busy, and told to stop.
+fn heldListener(_: Io.net.IpAddress) anyerror!Io.net.Server {
+    listen_reached.set(testing.io);
+    listen_go.waitUncancelable(testing.io);
+    return error.NoListenerInThisTest;
+}
+
+fn stopOwner(shell: *Shell, stopped: *Io.Event) void {
+    shell.owner.cancel(shell.io) catch {};
+    stopped.set(shell.io);
+}
+
+test "told to stop while it is busy, the application first keeps what it was keeping, and stops" {
+    const io = testing.io;
+    listen_reached = .unset;
+    listen_go = .unset;
+    // on its one network the application keeps that choice right after it has listened
+    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = oneNetwork, .listen = heldListener });
+    defer shell.close();
+    try shell.start();
+    listen_reached.waitUncancelable(io);
+    var stopped: Io.Event = .unset;
+    var stopping = try io.concurrent(stopOwner, .{ &shell, &stopped });
+    // the stop is asked while the owner is held: a stop asked later passes too, so a slow
+    // host does not fail this
+    try io.sleep(.fromMilliseconds(50), .awake);
+    listen_go.set(io);
+    const ended = for (0..500) |_| {
+        if (stopped.isSet()) break true;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    } else false;
+    // an owner that missed the stop is let out, for the test to end
+    if (!ended) shell.app.mailbox.close(io);
+    stopping.await(io);
+    shell.active = false;
+    testing.allocator.destroy(shell.app);
+    try testing.expect(ended);
+    const kept = try Store.load(io, shell.data.dir);
+    try testing.expectEqualStrings("test0", kept.interface.?.slice());
+}
+
 test "a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);

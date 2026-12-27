@@ -37,7 +37,7 @@ moved. Nothing else writes that state.
 | `App.post` copies the command and returns at once | a command holds its text inside itself. False when the mailbox is full: the shell says the command was not taken |
 | The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one | it opens the shared folder and writes its own store itself, and waits on nothing else |
 | A task's message waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
-| What the owner starts it stops | when its task is cancelled the mailbox is closed, every task cancelled and waited for, the listener and the folder closed |
+| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing is finished first, a save among it. Then the mailbox is closed, every task cancelled and waited for, the listener and the folder closed |
 
 ## Commands
 
@@ -89,7 +89,7 @@ is then missing.
 
 | Said | When |
 |---|---|
-| `settings not read: desktop.conf, WHY. The file is left as it is...`; `settings not kept: WHY` | at a start that could not read them; at a command whose change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
+| `settings not read: desktop.conf, WHY. The file is left as it is...`; `settings not kept: WHY` | at a start that could not read them; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
 | `sharing FOLDER as lib/LIBRARY/audio`; `sharing nothing`; `cannot share FOLDER: WHY` | at the start and at `share` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
@@ -119,12 +119,13 @@ stopped answering); as a server, that the connection closed.
 A file that is not there, or a line that is not understood, leaves its default: the
 application starts either way.
 
-A file that is there and cannot be read whole (the system refuses the read, it is
-4,096 bytes or longer, or it is a link whose target is not there now) is not a first run. It is left as it is, and an event says so. That
-run has the defaults and a uid of its own, so it is another device to those it was paired
-with; it keeps nothing, says so at each command that would have been kept, and chooses no
-network by itself. The next start that reads the file, its `uid` line among the rest, is the same device as
-before. A file that is read and has no `uid` is given a new one, with nothing said.
+A file that is there and cannot be read whole is not a first run: the system refuses the
+read, it is 4,096 bytes or longer, or it is a link whose target is not there now. It is
+left as it is, and an event says so. That run has the defaults and a uid of its own, so it
+is another device to those it was paired with; it keeps nothing, says so at each command
+that would have been kept, and chooses no network by itself. The next start that reads the
+file, its `uid` line among the rest, is the same device as before. A file that is read and
+has no `uid` is given a new one, with nothing said.
 
 Until the file holds an `interface` line nobody has chosen where discovery runs. At a
 start in that state, with exactly one network found, the application runs discovery on it
@@ -140,6 +141,7 @@ application does not choose again.
 |---|---|
 | `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `share`; a refusal in words; the same uid, name and share at a second run |
 | settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough |
+| told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
 | a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
 | the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`; a wrong key refused; serving through discovery's retries |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |

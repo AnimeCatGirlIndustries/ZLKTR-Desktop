@@ -153,8 +153,14 @@ pub fn post(self: *App, command: Command) bool {
 
 /// The owner's task, until cancelled. What it started is stopped and waited for before
 /// it returns.
+///
+/// It is cancelled only while it waits for a message. A cancellation is given once: met
+/// inside a command it would end what the command was doing, a save among it, be said as
+/// that thing's failure, and never reach the wait that ends this task.
 pub fn run(self: *App) Io.Cancelable!void {
     const io = self.io;
+    const before = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(before);
     defer self.stop();
     self.listen();
     if (self.kept.share) |folder| {
@@ -174,7 +180,10 @@ pub fn run(self: *App) Io.Cancelable!void {
     self.tasks.concurrent(io, clock, .{self}) catch self.say("no task for the clock: a code's seconds will not count down", .{});
     self.publish();
     while (true) {
-        const message = self.mailbox.getOne(io) catch |e| switch (e) {
+        _ = io.swapCancelProtection(.unblocked);
+        const got = self.mailbox.getOne(io);
+        _ = io.swapCancelProtection(.blocked);
+        const message = got catch |e| switch (e) {
             error.Canceled => return error.Canceled,
             error.Closed => return,
         };

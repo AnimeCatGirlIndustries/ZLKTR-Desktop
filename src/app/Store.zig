@@ -95,8 +95,9 @@ fn format(kept: *const Kept, buffer: *[bytes_most]u8) []const u8 {
 }
 
 /// The file written whole beside itself, then put in its place: a reader finds the old
-/// file or the new, never half of one. Its bytes are asked onto the disk first, so that a
-/// power cut does not leave an empty file in the place of the old.
+/// file or the new, never half of one. Its bytes are asked onto the disk first, which
+/// makes it less likely that a power cut leaves an empty file in the place of the old; the
+/// drive's own cache is not asked.
 pub fn save(io: Io, dir: Io.Dir, kept: *const Kept) !void {
     var buffer: [bytes_most]u8 = undefined;
     {
