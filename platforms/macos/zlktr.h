@@ -39,7 +39,6 @@ typedef struct {
 typedef struct {
     char folder[ZL_PATH_MOST];
     uint16_t folder_len; /* 0 for none */
-    char library[16];
     uint8_t connections;
 } ZlShare;
 

@@ -234,7 +234,7 @@ test "a code is shown only when asked for; a client pairs by it, reads a file, a
     {
         var stranger = try Remote.init(io, testing.allocator, try connect(io, port));
         defer stranger.deinit();
-        try testing.expectError(error.Ended, stranger.open(.from(0x99), "", .{ .code = "000000" }, freshRandom(io), T.controller_msize, null));
+        try testing.expectError(error.Ended, stranger.open(.from(0x99), "", .{ .code = "000000" }, freshRandom(io), T.controller_msize));
         try testing.expectEqual(ninep.link.Ended{ .opening = .no_code_shown }, stranger.ended.?);
     }
     try testing.expect(shell.read("pairing").code == null);
@@ -249,10 +249,10 @@ test "a code is shown only when asked for; a client pairs by it, reads a file, a
 
     var remote = try Remote.init(io, testing.allocator, try connect(io, port));
     defer remote.deinit();
-    _ = try remote.open(.from(0xA7), "", .{ .code = &code }, freshRandom(io), T.controller_msize, null);
+    _ = try remote.open(.from(0xA7), "", .{ .code = &code }, freshRandom(io), T.controller_msize);
     var path_buffer: [64]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/track.wav", .{&shell.read("share").library});
-    const got = try remote.readPath(path, testing.allocator);
+    const got = try T.readPath(&remote, path);
     defer testing.allocator.free(got);
     try testing.expectEqualSlices(u8, track, got);
 
@@ -352,7 +352,7 @@ test "the application pairs with a controller, which then resumes into it while 
         wrong[0] ^= 1;
         var stranger = try Remote.init(io, testing.allocator, try connect(io, port));
         defer stranger.deinit();
-        try testing.expectError(error.Ended, stranger.open(controller_uid, "", .{ .session = &wrong }, freshRandom(io), T.controller_msize, null));
+        try testing.expectError(error.Ended, stranger.open(controller_uid, "", .{ .session = &wrong }, freshRandom(io), T.controller_msize));
         try testing.expectEqual(ninep.link.Ended{ .opening = .{ .refused = .not_paired } }, stranger.ended.?);
     }
     // and its own key resumes, twice, with file access held across discovery's retries
@@ -361,10 +361,10 @@ test "the application pairs with a controller, which then resumes into it while 
     for (0..2) |round| {
         var remote = try Remote.init(io, testing.allocator, try connect(io, port));
         defer remote.deinit();
-        const resumed = try remote.open(controller_uid, "", .{ .session = &session.key }, freshRandom(io), T.controller_msize, null);
+        const resumed = try remote.open(controller_uid, "", .{ .session = &session.key }, freshRandom(io), T.controller_msize);
         try testing.expectEqual(shell.read("this").uid, resumed.server.value());
         if (round == 0) try shell.hear("again in 2 s");
-        const actual = try remote.readPath(path, testing.allocator);
+        const actual = try T.readPath(&remote, path);
         defer testing.allocator.free(actual);
         try testing.expectEqualSlices(u8, track, actual);
     }

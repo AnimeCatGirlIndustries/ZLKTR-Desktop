@@ -57,30 +57,15 @@ pub fn deinit(self: *Remote) void {
     self.gpa.destroy(self.link);
 }
 
-/// Called once the device has taken the `Tauth`, before its challenge is answered: a device
-/// may show its code only then, and the text a proof's code points to may be written here.
-/// False gives the opening up (`NoCode`).
-pub const Challenged = struct {
-    context: *anyopaque,
-    call: *const fn (context: *anyopaque) bool,
-};
-
 /// The session's opening: the version, pairing by a code or a resume by a key, the attach.
 /// `asked` is the message size asked for, at most `msize`.
-pub fn open(self: *Remote, ours: Uid, aname: []const u8, proof: opening.Proof, random: [32]u8, asked: u32, challenged: ?Challenged) (Error || error{NoCode})!opening.Session {
+pub fn open(self: *Remote, ours: Uid, aname: []const u8, proof: opening.Proof, random: [32]u8, asked: u32) Error!opening.Session {
     self.link.begin(ours, aname, proof, random, asked);
-    var told = false;
-    while (true) {
-        if (!told and self.link.challenged()) {
-            told = true;
-            if (challenged) |hook| if (!hook.call(hook.context)) return error.NoCode;
-        }
-        switch (try self.step()) {
-            .opened => |session| return session,
-            .ended => |why| return self.over(why),
-            .none, .done => {},
-        }
-    }
+    while (true) switch (try self.step()) {
+        .opened => |session| return session,
+        .ended => |why| return self.over(why),
+        .none, .done => {},
+    };
 }
 
 /// One request, and its result waited for.
@@ -151,10 +136,6 @@ pub fn openPath(self: *Remote, path: []const u8) Error!client.Opened {
     return (try self.request(.{ .open = .{ .path = path, .access = .read } })).opened;
 }
 
-pub fn close(self: *Remote, file: client.File) Error!void {
-    _ = try self.request(.{ .close = file });
-}
-
 /// A file's bytes, or a directory's entries (`core.listing`), whole: read from its start
 /// until a read gives nothing. The caller frees them.
 pub fn readAll(self: *Remote, file: client.File, gpa: std.mem.Allocator) Error![]u8 {
@@ -169,16 +150,4 @@ pub fn readAll(self: *Remote, file: client.File, gpa: std.mem.Allocator) Error![
         bytes.items.len += n;
     }
     return bytes.toOwnedSlice(gpa);
-}
-
-/// The bytes at a path, whole, its file closed again.
-pub fn readPath(self: *Remote, path: []const u8, gpa: std.mem.Allocator) Error![]u8 {
-    const opened = try self.openPath(path);
-    const bytes = self.readAll(opened.file, gpa) catch |e| {
-        self.close(opened.file) catch {};
-        return e;
-    };
-    errdefer gpa.free(bytes);
-    try self.close(opened.file);
-    return bytes;
 }

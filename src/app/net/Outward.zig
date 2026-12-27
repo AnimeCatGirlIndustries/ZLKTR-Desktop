@@ -121,7 +121,7 @@ fn open(shared: *Serve.Shared, remote: *Remote, proof: ninep.opening.Proof, why:
     // drawn fresh each time: a resume makes a fresh exchange, and all zeros fail it
     var random: ninep.pairing.Random = undefined;
     shared.io.random(&random);
-    return remote.open(shared.uid, "", proof, random, Remote.msize, null) catch |e| return failed(e, remote, why);
+    return remote.open(shared.uid, "", proof, random, Remote.msize) catch |e| return failed(e, remote, why);
 }
 
 fn failed(e: anyerror, remote: *const Remote, why: *[]const u8) Error {

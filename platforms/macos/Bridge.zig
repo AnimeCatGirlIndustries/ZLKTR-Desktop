@@ -114,7 +114,6 @@ export fn zl_read_share(out: [*c]c.ZlShare) bool {
     out.* = .{
         .folder = text(c.ZL_PATH_MOST, share.folder.slice()),
         .folder_len = share.folder.len,
-        .library = share.library,
         .connections = share.connections,
     };
     return true;

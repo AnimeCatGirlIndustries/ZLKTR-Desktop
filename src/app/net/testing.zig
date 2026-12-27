@@ -7,6 +7,7 @@
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
+const Remote = @import("Remote.zig");
 const Server = @import("Server.zig");
 const Report = @import("Report.zig");
 const Discovery = @import("Discovery.zig");
@@ -15,6 +16,25 @@ const ninep = core.ninep;
 const p = ninep.protocol;
 const Uid = core.ids.Uid;
 const MonoNs = core.units.MonoNs;
+
+/// A file of `remote`'s closed, and the answer waited for.
+pub fn close(remote: *Remote, file: ninep.client.File) Remote.Error!void {
+    _ = try remote.request(.{ .close = file });
+}
+
+/// The bytes at a path on `remote`, whole, its file closed again. The caller frees them with
+/// the test's allocator.
+pub fn readPath(remote: *Remote, path: []const u8) Remote.Error![]u8 {
+    const gpa = std.testing.allocator;
+    const opened = try remote.openPath(path);
+    const bytes = remote.readAll(opened.file, gpa) catch |e| {
+        close(remote, opened.file) catch {};
+        return e;
+    };
+    errdefer gpa.free(bytes);
+    try close(remote, opened.file);
+    return bytes;
+}
 
 /// Every report kept, in order.
 pub const Recorder = struct {
