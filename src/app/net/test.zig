@@ -461,7 +461,6 @@ fn pageForm(source: []const u8, version: u32, out: *std.ArrayList(u8)) !void {
     try out.appendSlice(a, &layout.dataHead());
     const made = try a.create(Converting);
     defer a.destroy(made);
-    made.* = .{};
     made.begin(header);
     var rows: std.ArrayList(u8) = .empty;
     defer rows.deinit(a);
