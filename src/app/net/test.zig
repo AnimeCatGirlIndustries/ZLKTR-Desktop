@@ -396,6 +396,49 @@ fn wavOf(list: *std.ArrayList(u8), rate: u32, frames: u32, tagged: bool) !void {
     if (tag_frames.len & 1 == 1) try list.append(a, 0);
 }
 
+/// A FLAC of `count` frames of 4,096 samples, 48,000 Hz, 16 bits, stereo: frame `i` holds
+/// `i + 1` on the left and twice its negative on the right. A tempo and a title in its
+/// comments.
+fn flacOf(list: *std.ArrayList(u8), count: u7) !void {
+    const a = testing.allocator;
+    const comments = "\x00\x00\x00\x00" ++ "\x02\x00\x00\x00" ++ "\x07\x00\x00\x00BPM=126" ++ "\x0c\x00\x00\x00TITLE=A song";
+    try list.appendSlice(a, "fLaC\x00\x00\x00\x22");
+    // the block's least and most samples, a frame's bytes not said; the rate in 20 bits,
+    // the channels less one in 3, the bits less one in 5, the samples in 36; no digest
+    try list.appendSlice(a, "\x10\x00\x10\x00\x00\x00\x00\x00\x00\x00");
+    var word: [8]u8 = undefined;
+    std.mem.writeInt(u64, &word, @as(u64, 48_000) << 44 | 1 << 41 | 15 << 36 | @as(u64, count) * 4096, .big);
+    try list.appendSlice(a, &word);
+    try list.appendNTimes(a, 0, 16);
+    try list.appendSlice(a, "\x84\x00\x00" ++ .{comments.len});
+    try list.appendSlice(a, comments);
+    for (0..count) |i| {
+        // fixed blocks, their size in 16 bits at the header's end; two channels, 16 bits;
+        // the frame's number, its samples less one, the header's check; each channel a
+        // constant subframe; the frame's check
+        var frame: [16]u8 = .{ 0xFF, 0xF8, 0x70, 0x18, @as(u8, @intCast(i)), 0x0F, 0xFF } ++ @as([9]u8, @splat(0));
+        const v: i16 = @intCast(i + 1);
+        frame[7] = std.hash.crc.@"CRC-8/SMBUS".hash(frame[0..7]);
+        std.mem.writeInt(i16, frame[9..11], v, .big);
+        std.mem.writeInt(i16, frame[12..14], -2 * v, .big);
+        std.mem.writeInt(u16, frame[14..16], std.hash.crc.@"CRC-16/UMTS".hash(frame[0..14]), .big);
+        try list.appendSlice(a, &frame);
+    }
+}
+
+/// An MP3 of `count` frames of silence, MPEG-1 at 128 kbit/s, 44,100 Hz, stereo, after a
+/// tag holding a tempo and the encoder's frame, which counts them.
+fn mp3Of(list: *std.ArrayList(u8), count: u32) !void {
+    const a = testing.allocator;
+    try list.appendSlice(a, "ID3\x03\x00\x00\x00\x00\x00\x0eTBPM\x00\x00\x00\x04\x00\x00\x00126");
+    var frame: [417]u8 = .{ 0xFF, 0xFB, 0x90, 0x00 } ++ @as([413]u8, @splat(0));
+    frame[36..44].* = "Xing\x00\x00\x00\x01".*;
+    std.mem.writeInt(u32, frame[44..48], count, .big);
+    try list.appendSlice(a, &frame);
+    @memset(frame[36..48], 0);
+    for (0..count) |_| try list.appendSlice(a, &frame);
+}
+
 /// The page-form file core makes of `source`, a file whose version is `version`: every part
 /// by core's own functions, the file held whole. What a served file is held against.
 fn pageForm(source: []const u8, version: u32, out: *std.ArrayList(u8)) !void {
@@ -534,6 +577,40 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     for (0..5000) |i| {
         const from = plain.items[44 + i * 4 ..][0..4];
         try testing.expectEqualSlices(u8, &.{ 0, from[0], from[1], 0, from[2], from[3] }, plain_got[form.head_bytes + 8 + i * 6 ..][0..6]);
+    }
+}
+
+test "a FLAC and an MP3 are served in a deck's page form: more frames than the decoding keeps places of, their bytes core's, their tempo read from what was served" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    var flac: std.ArrayList(u8) = .empty;
+    defer flac.deinit(testing.allocator);
+    try flacOf(&flac, 100);
+    var mp3: std.ArrayList(u8) = .empty;
+    defer mp3.deinit(testing.allocator);
+    try mp3Of(&mp3, 100);
+    const sources = [_]struct { name: []const u8, bytes: []const u8 }{ .{ .name = "song.flac", .bytes = flac.items }, .{ .name = "song.mp3", .bytes = mp3.items } };
+    for (sources) |source| try folder.tmp.dir.writeFile(io, .{ .sub_path = source.name, .data = source.bytes });
+
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x5152_5354_5556_5758));
+    defer remote.deinit();
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+    for (sources) |source| {
+        const listed = try entryOf(&remote, audio, source.name);
+        var path_buffer: [96]u8 = undefined;
+        const got = try T.readPath(&remote, try std.fmt.bufPrint(&path_buffer, "{s}/{s}", .{ audio, source.name }));
+        defer testing.allocator.free(got);
+        var expected: std.ArrayList(u8) = .empty;
+        defer expected.deinit(testing.allocator);
+        try pageForm(source.bytes, listed.version, &expected);
+        try testing.expectEqual(@as(u64, expected.items.len), listed.bytes);
+        try testing.expectEqualSlices(u8, expected.items, got);
+        try testing.expectEqual(@as(?u32, 126_000_000), try core.tags.tempo(core.tags.Bytes{ .bytes = got }));
     }
 }
 
