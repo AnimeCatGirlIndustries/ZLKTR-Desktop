@@ -126,7 +126,7 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 29 in `src/app`, 9 in `platforms/posix`, 1 in
+`zig build test` on the host, loopback only: 31 in `src/app`, 9 in `platforms/posix`, 1 in
 `platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |

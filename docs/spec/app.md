@@ -118,6 +118,12 @@ stopped answering); as a server, that the connection closed.
 A file that is not there, or a line that is not understood, leaves its default: the
 application starts either way.
 
+A file that is there and cannot be read whole (the system refuses the read, or it is
+4,096 bytes or longer) is not a first run. It is left as it is, and an event says so. That
+run has the defaults and a uid of its own, so it is another device to those it was paired
+with; it keeps nothing, says so at each command that would have been kept, and chooses no
+network by itself. The next start that reads the file is the same device as before.
+
 Until the file holds an `interface` line nobody has chosen where discovery runs. At a
 start in that state, with exactly one network found, the application runs discovery on it
 and keeps that as the choice, so a computer on one network is found with nothing set.
@@ -131,11 +137,12 @@ application does not choose again.
 | Test | Shows |
 |---|---|
 | `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `share`; a refusal in words; the same uid, name and share at a second run |
+| settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough |
 | a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
 | the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`; a wrong key refused; serving through discovery's retries |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
 | `Command.zig`: each command's line; a line that is no command says why | the text form |
-| `Store.zig`: what is saved is what is loaded; a line that is not understood changes nothing | the store |
+| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a line that is not understood changes nothing | the store |
 
 The controller in these is the tests' own (`src/app/net/testing.zig`): core's server
 machine over loopback, imported by tests alone.

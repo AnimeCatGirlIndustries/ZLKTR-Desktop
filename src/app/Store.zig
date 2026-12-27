@@ -32,11 +32,17 @@ pub const Kept = struct {
     converted_mib: u32 = default_converted_mib,
 };
 
-/// What the file holds. A file that is not there, or a line that is not understood, leaves
-/// what it would have set at its default: the application starts either way.
-pub fn load(io: Io, dir: Io.Dir) Kept {
+pub const LoadError = Io.Dir.ReadFileError || error{TooLong};
+
+/// What the file holds. No file is a first run: every value at its default, and no uid. A
+/// line that is not understood leaves what it would have set at its default. A file that is
+/// there and cannot be read whole is an error, never defaults: what it holds is still this
+/// computer's, and whoever saved over it would lose it.
+pub fn load(io: Io, dir: Io.Dir) LoadError!Kept {
     var buffer: [bytes_most]u8 = undefined;
-    const bytes = dir.readFile(io, file_name, &buffer) catch return .{};
+    const bytes = dir.readFile(io, file_name, &buffer) catch |e| return if (e == error.FileNotFound) .{} else e;
+    // a full buffer may be the start of more
+    if (bytes.len == buffer.len) return error.TooLong;
     return parse(bytes);
 }
 
@@ -91,7 +97,7 @@ test "what is saved is what is loaded" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     // nothing there: the defaults, and no uid
-    const fresh = load(t.io, tmp.dir);
+    const fresh = try load(t.io, tmp.dir);
     try t.expect(fresh.uid == null and fresh.share == null and fresh.interface == null and !fresh.interface_chosen);
     try t.expectEqualStrings(default_name, fresh.name.slice());
     try t.expectEqual(default_port, fresh.port);
@@ -107,7 +113,7 @@ test "what is saved is what is loaded" {
         .converted_mib = 512,
     };
     try save(t.io, tmp.dir, &kept);
-    const again = load(t.io, tmp.dir);
+    const again = try load(t.io, tmp.dir);
     try t.expectEqual(kept.uid, again.uid);
     try t.expectEqualStrings("Studio Mac", again.name.slice());
     try t.expectEqual(@as(u16, 5700), again.port);
@@ -120,8 +126,24 @@ test "what is saved is what is loaded" {
     var off = kept;
     off.interface = null;
     try save(t.io, tmp.dir, &off);
-    const quiet = load(t.io, tmp.dir);
+    const quiet = try load(t.io, tmp.dir);
     try t.expect(quiet.interface == null and quiet.interface_chosen);
+}
+
+test "a file that is there and cannot be read whole is an error, not a first run" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    // the most that is read, and a byte more than fits
+    const most: [bytes_most]u8 = @splat('#');
+    try tmp.dir.writeFile(t.io, .{ .sub_path = file_name, .data = most[1..] });
+    try t.expect((try load(t.io, tmp.dir)).uid == null);
+    try tmp.dir.writeFile(t.io, .{ .sub_path = file_name, .data = &most });
+    try t.expectError(error.TooLong, load(t.io, tmp.dir));
+    // a read the system refuses
+    try tmp.dir.deleteFile(t.io, file_name);
+    try tmp.dir.createDir(t.io, file_name, .default_dir);
+    try t.expectError(error.IsDir, load(t.io, tmp.dir));
 }
 
 test "a line that is not understood changes nothing" {

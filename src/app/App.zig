@@ -68,6 +68,9 @@ mailbox_buffer: [256]Message = undefined,
 gathering: std.atomic.Value(bool) = .init(false),
 
 kept: Store.Kept,
+/// Why the settings that are there could not be read, for this run: nothing is kept over
+/// them, and the uid is this run's alone.
+unread: ?Store.LoadError = null,
 shared: Serve.Shared,
 listener: ?Io.net.Server = null,
 /// The accept loop and its connections; discovery; everything else the owner started.
@@ -103,6 +106,8 @@ published: struct {
 } = .{},
 
 /// In place. Reads what was kept between runs, and draws this computer's uid at the first.
+/// Settings that are there and cannot be read are left as they are: this run has a uid of
+/// its own and the defaults, and keeps nothing.
 pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Options) void {
     self.* = .{
         .io = io,
@@ -110,10 +115,14 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
         .host = host,
         .options = options,
         .mailbox = undefined,
-        .kept = Store.load(io, host.data),
+        .kept = .{},
         .shared = undefined,
     };
     self.mailbox = .init(&self.mailbox_buffer);
+    if (Store.load(io, host.data)) |kept| self.kept = kept else |e| {
+        self.unread = e;
+        self.say("settings not read: {s}. They are left as they are: until a start reads them this computer is another device, and nothing is kept", .{@errorName(e)});
+    }
     const fresh = self.kept.uid == null;
     if (fresh) {
         var bits: [8]u8 = undefined;
@@ -130,7 +139,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     };
     self.shared.setName(self.kept.name.slice());
     self.shared.setConvertedLimit(@as(u64, self.kept.converted_mib) * 1024 * 1024);
-    if (fresh) self.keep();
+    if (fresh and self.unread == null) self.keep();
     self.networks_len = host.network.networks(io, &self.networks);
     self.publish();
 }
@@ -153,8 +162,9 @@ pub fn run(self: *App) Io.Cancelable!void {
     }
     self.serve();
     // Nobody has yet said where discovery runs: with one network to be found on, it is
-    // that one, and it is kept as the choice. With several, a person chooses.
-    if (!self.kept.interface_chosen and self.networks_len == 1) {
+    // that one, and it is kept as the choice. With several, a person chooses. Settings not
+    // read may hold a choice, off among them, so nothing is chosen over them.
+    if (self.unread == null and !self.kept.interface_chosen and self.networks_len == 1) {
         self.kept.interface = self.networks[0].name;
         self.kept.interface_chosen = true;
         self.keep();
@@ -393,6 +403,7 @@ fn quietServing(self: *App) void {
 }
 
 fn keep(self: *App) void {
+    if (self.unread) |e| return self.say("settings not kept: those there were not read ({s})", .{@errorName(e)});
     Store.save(self.io, self.host.data, &self.kept) catch |e| self.say("settings not kept: {s}", .{@errorName(e)});
 }
 

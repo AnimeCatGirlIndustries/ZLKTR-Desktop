@@ -211,6 +211,41 @@ test "commands change what is published, and what is kept outlasts the applicati
     try testing.expectEqual(@as(usize, 0), shell.read("share").folder.len);
 }
 
+fn noListener(_: Io.net.IpAddress) anyerror!Io.net.Server {
+    return error.NoListenerInThisTest;
+}
+
+test "settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device" {
+    const io = testing.io;
+    // without the settings the port is the default one, which a test must not take
+    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = oneNetwork, .listen = noListener });
+    defer shell.close();
+    const settings = "uid = 0123456789abcdef\nname = Studio Mac\nport = 0\ninterface =\n";
+    // more than the store reads: a refusal that needs no permission taken away, which a
+    // test run by root would not see
+    const long = @as([5000]u8, @splat('#')) ++ "\n" ++ settings;
+    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = long });
+
+    try shell.start();
+    try shell.hear("settings not read: TooLong");
+    try testing.expect(shell.read("this").uid != 0x0123_4567_89ab_cdef);
+    try shell.post("name Another");
+    try shell.hear("settings not kept");
+    try shell.hear("name is \"Another\"");
+    try testing.expect(!try shell.has("the one network"));
+    shell.stop();
+    var buffer: [8192]u8 = undefined;
+    try testing.expectEqualStrings(long, try shell.data.dir.readFile(io, Store.file_name, &buffer));
+
+    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
+    shell.said.clearRetainingCapacity();
+    shell.last_event = 0;
+    try shell.start();
+    try shell.hear("cannot listen on port 0");
+    try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), shell.read("this").uid);
+    try testing.expectEqualStrings("Studio Mac", shell.read("this").name.slice());
+}
+
 test "a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);
