@@ -72,7 +72,7 @@ holds the result.
 | What is held | converted tracks stay in memory after their close, up to a limit: 2 GiB until set, `converted_mib` in `desktop.conf` ([app.md](app.md)). An open that would pass it, a close that leaves more than it held, and a smaller limit set each let go first the track opened longest ago, never one that is open: with enough tracks open at once more than the limit is held. A track still being made that nobody has open goes the same way: its conversion stops when it next makes audio, and its bytes go then |
 | Sharing another folder, or none | stops every conversion and lets go of everything held |
 
-How long a conversion takes, read on 2026-12-27, one to three runs a row: an M1 of 8 processors with other work
+How long a conversion takes, read on 2026-12-27, one to four runs a row: an M1 of 8 processors with other work
 on it (load 4 to 6), `Converted.zig` alone in a safe build, no network; 420 s of pink noise,
 stereo, whose served file is 111 MB. Times are from the open.
 
@@ -87,8 +87,10 @@ stereo, whose served file is 111 MB. Times are from the open.
 | eight of that FLAC at once | 0.2 s | 10.8 s, all eight |
 
 The slowest makes 18 MB a second, more than a 100 Mbit link carries (about 12), so one track
-is held up by the link and not by its conversion. Eight at once, the most read, still give
-the first 5 s in 0.2 s, so nothing caps their number for time's sake. Music was not timed.
+read front to back is held up by the link and not by its conversion; a read of what lies
+after the audio (the waveform, the pictures) waits for the whole of it. Eight at once, the
+most timed, still give the first 5 s in 0.2 s; each is then made at about 10 MB a second.
+Their number is not capped. Music was not timed.
 
 Not built: converting ahead for the prepare playlists (about 5 s from a track's start and
 from each cue point and loop start, core's `audio-form.md`, "The desktop's side"), which
