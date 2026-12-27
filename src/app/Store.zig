@@ -32,7 +32,12 @@ pub const Kept = struct {
     converted_mib: u32 = default_converted_mib,
 };
 
-pub const LoadError = Io.Dir.ReadFileError || error{TooLong};
+pub const LoadError = Io.Dir.ReadFileError || error{
+    /// The file is as long as the most that is read, or longer.
+    TooLong,
+    /// The file is a link, and what it names is not there now.
+    TargetMissing,
+};
 
 /// What the file holds. No file is a first run: every value at its default, and no uid. A
 /// line that is not understood leaves what it would have set at its default. A file that is
@@ -40,7 +45,12 @@ pub const LoadError = Io.Dir.ReadFileError || error{TooLong};
 /// computer's, and whoever saved over it would lose it.
 pub fn load(io: Io, dir: Io.Dir) LoadError!Kept {
     var buffer: [bytes_most]u8 = undefined;
-    const bytes = dir.readFile(io, file_name, &buffer) catch |e| return if (e == error.FileNotFound) .{} else e;
+    const bytes = dir.readFile(io, file_name, &buffer) catch |e| {
+        if (e != error.FileNotFound) return e;
+        // a link whose target is away reads as no file, and a save would replace the link
+        _ = dir.statFile(io, file_name, .{ .follow_symlinks = false }) catch |s| return if (s == error.FileNotFound) .{} else error.TargetMissing;
+        return error.TargetMissing;
+    };
     // a full buffer may be the start of more
     if (bytes.len == buffer.len) return error.TooLong;
     return parse(bytes);
@@ -85,10 +95,16 @@ fn format(kept: *const Kept, buffer: *[bytes_most]u8) []const u8 {
 }
 
 /// The file written whole beside itself, then put in its place: a reader finds the old
-/// file or the new, never half of one.
+/// file or the new, never half of one. Its bytes are asked onto the disk first, so that a
+/// power cut does not leave an empty file in the place of the old.
 pub fn save(io: Io, dir: Io.Dir, kept: *const Kept) !void {
     var buffer: [bytes_most]u8 = undefined;
-    try dir.writeFile(io, .{ .sub_path = new_name, .data = format(kept, &buffer) });
+    {
+        const file = try dir.createFile(io, new_name, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, format(kept, &buffer));
+        try file.sync(io);
+    }
     try dir.rename(new_name, dir, file_name, io);
 }
 
@@ -144,6 +160,10 @@ test "a file that is there and cannot be read whole is an error, not a first run
     try tmp.dir.deleteFile(t.io, file_name);
     try tmp.dir.createDir(t.io, file_name, .default_dir);
     try t.expectError(error.IsDir, load(t.io, tmp.dir));
+    // a link to a file that is not there now, on a volume not mounted for one
+    try tmp.dir.deleteDir(t.io, file_name);
+    try tmp.dir.symLink(t.io, "elsewhere.conf", file_name, .{});
+    try t.expectError(error.TargetMissing, load(t.io, tmp.dir));
 }
 
 test "a line that is not understood changes nothing" {

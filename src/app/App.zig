@@ -121,7 +121,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     self.mailbox = .init(&self.mailbox_buffer);
     if (Store.load(io, host.data)) |kept| self.kept = kept else |e| {
         self.unread = e;
-        self.say("settings not read: {s}. They are left as they are: until a start reads them this computer is another device, and nothing is kept", .{@errorName(e)});
+        self.say("settings not read: " ++ Store.file_name ++ ", {s}. The file is left as it is: until a start reads it this computer is another device, and nothing is kept", .{@errorName(e)});
     }
     const fresh = self.kept.uid == null;
     if (fresh) {

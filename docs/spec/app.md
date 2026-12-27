@@ -89,6 +89,7 @@ is then missing.
 
 | Said | When |
 |---|---|
+| `settings not read: desktop.conf, WHY. The file is left as it is...`; `settings not kept: WHY` | at a start that could not read them; at a command whose change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
 | `sharing FOLDER as lib/LIBRARY/audio`; `sharing nothing`; `cannot share FOLDER: WHY` | at the start and at `share` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
@@ -118,11 +119,12 @@ stopped answering); as a server, that the connection closed.
 A file that is not there, or a line that is not understood, leaves its default: the
 application starts either way.
 
-A file that is there and cannot be read whole (the system refuses the read, or it is
-4,096 bytes or longer) is not a first run. It is left as it is, and an event says so. That
+A file that is there and cannot be read whole (the system refuses the read, it is
+4,096 bytes or longer, or it is a link whose target is not there now) is not a first run. It is left as it is, and an event says so. That
 run has the defaults and a uid of its own, so it is another device to those it was paired
 with; it keeps nothing, says so at each command that would have been kept, and chooses no
-network by itself. The next start that reads the file is the same device as before.
+network by itself. The next start that reads the file, its `uid` line among the rest, is the same device as
+before. A file that is read and has no `uid` is given a new one, with nothing said.
 
 Until the file holds an `interface` line nobody has chosen where discovery runs. At a
 start in that state, with exactly one network found, the application runs discovery on it

@@ -227,7 +227,7 @@ test "settings that are there and cannot be read are left as they are: a run wit
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = long });
 
     try shell.start();
-    try shell.hear("settings not read: TooLong");
+    try shell.hear("settings not read: desktop.conf, TooLong");
     try testing.expect(shell.read("this").uid != 0x0123_4567_89ab_cdef);
     try shell.post("name Another");
     try shell.hear("settings not kept");
