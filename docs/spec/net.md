@@ -72,7 +72,7 @@ holds the result.
 | What is held | converted tracks stay in memory after their close, up to a limit: 2 GiB until set, `converted_mib` in `desktop.conf` ([app.md](app.md)). An open that would pass it, a close that leaves more than it held, and a smaller limit set each let go first the track opened longest ago, never one that is open: with enough tracks open at once more than the limit is held. A track still being made that nobody has open goes the same way: its conversion stops when it next makes audio, and its bytes go then |
 | Sharing another folder, or none | stops every conversion and lets go of everything held |
 
-How long a conversion takes, read once on 2026-12-27: an M1 of 8 processors with other work
+How long a conversion takes, read on 2026-12-27, one to three runs a row: an M1 of 8 processors with other work
 on it (load 4 to 6), `Converted.zig` alone in a safe build, no network; 420 s of pink noise,
 stereo, whose served file is 111 MB. Times are from the open.
 
@@ -87,9 +87,8 @@ stereo, whose served file is 111 MB. Times are from the open.
 | eight of that FLAC at once | 0.2 s | 10.8 s, all eight |
 
 The slowest makes 18 MB a second, more than a 100 Mbit link carries (about 12), so one track
-is held up by the link and not by its conversion. Eight at once still give the first 5 s in
-0.2 s, which is why their number is not capped. Noise is a FLAC's worst case: music packs
-smaller and has less to decode.
+is held up by the link and not by its conversion. Eight at once, the most read, still give
+the first 5 s in 0.2 s, so nothing caps their number for time's sake. Music was not timed.
 
 Not built: converting ahead for the prepare playlists (about 5 s from a track's start and
 from each cue point and loop start, core's `audio-form.md`, "The desktop's side"), which
@@ -217,7 +216,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 | Converted files, not tested: the comparison of the source's inode, size and time at a conversion's end (a source appended to, or written in place, while it is converted); a folder shared again while a track is read; two opens of one fid outstanding together (the second is refused `busy`). Not measured: a load on the unit |
 | A source changed with its inode, size and modification time all as they were is not seen: its kept size is used, and its conversion fails or is of both files until the path's size is read again |
 | A listing reads the header, tags and pictures of every file in the folder it has no size for, in the listing's task: a folder of thousands of files on a slow disk makes its first listing long, a folder of more than 16,384 files is read again at every listing, and a file whose bytes are elsewhere (a cloud provider's placeholder) is fetched by a browse |
-| A FLAC whose header counts far more audio than it holds takes memory for the count until its conversion fails, and so does an MP3 within its bound: 10 MB may count 2.8 hours. A conversion told to stop does not see it while it reads the source or copies pictures, and its bytes are counted gone meanwhile. Conversions are not capped in number: every file a client holds open is converted at once |
+| A FLAC whose header counts far more audio than it holds takes memory for the count until its conversion fails, and so does an MP3 within its bound: 10 MB may count 2.8 hours. A conversion told to stop does not see it while it reads the source or copies pictures, and its bytes are counted gone meanwhile. Conversions are not capped in number: every file a client holds open is converted at once and held whole, up to 32 files a connection and eight connections, whatever the limit says |
 | A read of a converted file that its client gave up stays one of the connection's eight until its bytes are made or the conversion fails |
 | The limit counts converted tracks only. The memory a conversion works in (about 4 MiB a track being made) and the sizes kept by path are beside it |
 | What happens when the person refuses the platform's local-network permission ([macos.md](macos.md)) |
