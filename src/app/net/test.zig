@@ -609,7 +609,7 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     }
 }
 
-test "a FLAC, an MP3 and an AIFF are served in a deck's page form: more frames than the decoding keeps places of, their bytes core's, their tempo read from what was served" {
+test "an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps places of, are served in a deck's page form: their bytes core's, their tempo read from what was served" {
     const io = testing.io;
     var folder: Folder = undefined;
     try folder.make(io);
@@ -854,7 +854,7 @@ test "a track nobody has open is let go while it is still being made, and a read
     try testing.expectEqual(@as(?Converted.Plan, null), try cache.plan(tmp.dir, "long.wav", try cut.stat(io), cut));
 }
 
-test "a source written to between its open and its conversion's end fails the conversion, though every byte of it could be read" {
+test "a source whose modification time moves between its open and its conversion's end fails the conversion, though every byte of it can be read" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -862,22 +862,26 @@ test "a source written to between its open and its conversion's end fails the co
     defer source.deinit(testing.allocator);
     try wavOf(&source, 48_000, 20_000, false);
     try tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = source.items });
-    var cache: Converted = .{ .io = io, .gpa = testing.allocator };
+    var cache: Converted = .{ .io = io, .gpa = testing.allocator, .limit = 0 };
     defer cache.clear();
 
-    const file = try tmp.dir.openFile(io, "song.wav", .{});
-    // the facts the file had when it was opened: since then the same bytes were written
-    // again, a second later
-    var st = try file.stat(io);
-    st.mtime.nanoseconds -= std.time.ns_per_s;
-    const track = cache.open("song.wav", st, (try cache.plan(tmp.dir, "song.wav", st, file)).?, file).?;
-    var last: [1]u8 = undefined;
-    try testing.expectEqual(@as(?usize, null), track.read(track.size() - 1, &last));
-    cache.close(track);
-    try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+    // the file as it is, then with its time moved once its facts were taken
+    for ([_]bool{ false, true }) |moved| {
+        const file = try tmp.dir.openFile(io, "song.wav", .{});
+        const st = try file.stat(io);
+        const planned = (try cache.plan(tmp.dir, "song.wav", st, file)).?;
+        if (moved) try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = st.mtime.nanoseconds + std.time.ns_per_s } } });
+        const track = cache.open("song.wav", st, planned, file).?;
+        var last: [1]u8 = undefined;
+        const n = track.read(track.size() - 1, &last);
+        cache.close(track);
+        try testing.expectEqual(if (moved) null else @as(?usize, 1), n);
+        try cache.workers.await(io);
+        try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+    }
 }
 
-test "two opens of one fid outstanding together leave it one: what the second made is let go, of a converted file and of a folder" {
+test "two opens of one fid outstanding together leave it one: what the later to finish made is let go, of a converted file and of a folder" {
     const io = testing.io;
     const gpa = testing.allocator;
     var folder: Folder = undefined;
