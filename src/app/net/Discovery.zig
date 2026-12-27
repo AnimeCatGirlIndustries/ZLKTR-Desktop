@@ -445,7 +445,7 @@ test "the desktop's announcement holds its PTR, SRV, TXT and A as the deck reads
     try t.expectEqual(@as(u16, 5640), said.port.?);
     try t.expectEqualStrings("0000000000000042", said.uid.?);
     // the deck's own decoder, core's machine, keeps the desktop from these records
-    var deck = try Machine.init(.{ .uid = .from(0x77), .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = 564 });
+    var deck = try Machine.init(.{ .uid = .from(0x77), .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = core.constants.ninep.port });
     deck.addressesAre(.{ .v4 = .{ 192, 0, 2, 30 } }, 0);
     deck.heard(try machine.announcement(&out, false), 0);
     const kept = deck.peer(.from(0x42)).?;
@@ -517,7 +517,8 @@ test "a deck's question is answered after the hold, and a deck's announcement is
     };
     const t = std.testing;
     const io = t.io;
-    var deck = try Machine.init(.{ .uid = .from(0x77), .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = 564 });
+    // a port that is not this computer's own, so that one taken for the other shows
+    var deck = try Machine.init(.{ .uid = .from(0x77), .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = 5641 });
     deck.addressesAre(.{ .v4 = .{ 192, 0, 2, 30 } }, 0);
     var machine = try Machine.init(test_announced);
     var said: Recorder = .{};
@@ -529,5 +530,5 @@ test "a deck's question is answered after the hold, and a deck's announcement is
     try t.expectEqual(core.discovery.Kind.deck, heard.kind);
     try t.expectEqualStrings("XZ", heard.nameText());
     try t.expectEqual([4]u8{ 192, 0, 2, 30 }, heard.address4.?);
-    try t.expectEqual(@as(u16, 564), heard.port);
+    try t.expectEqual(@as(u16, 5641), heard.port);
 }

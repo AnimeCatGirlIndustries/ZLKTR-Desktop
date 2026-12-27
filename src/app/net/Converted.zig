@@ -410,8 +410,6 @@ fn make(self: *Cache, track: *Track) bool {
     const file_bytes = track.facts.size;
     const work = self.gpa.create(Work) catch return false;
     defer self.gpa.destroy(work);
-    // memory just had is not a value: the decoding's state starts as its fields say
-    work.converting = .{};
 
     // the file's head, its tags and `data`'s head: all before the first sample
     const header = audio.parse(source) catch return false;

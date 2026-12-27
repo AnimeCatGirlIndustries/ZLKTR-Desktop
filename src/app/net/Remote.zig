@@ -43,12 +43,7 @@ pub const Error = Wire.Error || error{
 /// Takes a connected stream, which `deinit` closes.
 pub fn init(io: Io, gpa: std.mem.Allocator, stream: Io.net.Stream) error{OutOfMemory}!Remote {
     const link = try gpa.create(Link);
-    link.phase = .idle;
-    link.unsaid = false;
-    link.due = 0;
-    link.sent_bytes = 0;
-    link.in.from = 0;
-    link.in.have = 0;
+    link.init();
     return .{ .io = io, .gpa = gpa, .stream = stream, .link = link };
 }
 

@@ -12,7 +12,7 @@ const new_name = file_name ++ ".new";
 const bytes_most = 4096;
 
 pub const default_name = "zlktr desktop";
-pub const default_port: u16 = 5640;
+pub const default_port: u16 = core.constants.ninep.port;
 /// The most memory converted tracks are held in, in MiB (docs/spec/net.md, Converted files).
 pub const default_converted_mib: u32 = @import("net/Converted.zig").limit_default / (1024 * 1024);
 
