@@ -126,7 +126,7 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 27 in `src/app`, 9 in `platforms/posix`, 1 in
+`zig build test` on the host, loopback only: 29 in `src/app`, 9 in `platforms/posix`, 1 in
 `platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
@@ -134,7 +134,9 @@ its own.
 | a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
 | a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
 | a file a deck takes is served in a deck's page form: its size in a listing before a sample is made and the same at its open, its bytes core's, read from its end first or in order | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; a 44,100 Hz file's samples arrive unchanged |
-| a FLAC and an MP3 are served in a deck's page form: more frames than the decoding keeps places of, their bytes core's, their tempo read from what was served | a FLAC of constant frames and an MP3 of silence, 100 frames each, made by field: the decoded sources' path through the conversion's own memory |
+| a FLAC, an MP3 and an AIFF are served in a deck's page form: more frames than the decoding keeps places of, their bytes core's, their tempo read from what was served | a FLAC of constant frames and an MP3 of silence, 100 frames each, made by field: the decoded sources' path through the conversion's own memory. An AIFF of 48,000 Hz 16-bit samples, its audio the same as that of a WAV of the same samples, and its tempo read from its `ID3 ` chunk |
+| a source written to between its open and its conversion's end fails the conversion, though every byte of it could be read | on the cache alone: the comparison of the source's inode, size and time at a conversion's end, with a time that has moved. A read is refused and nothing is held |
+| two opens of one fid outstanding together leave it one: what the second made is let go, of a converted file and of a folder | on the host alone, since core's client sends one open a fid: both are asked before either is answered, and one close lets the track go. The second's refusal, `busy`, is not seen, and a file served as it is is not tried |
 | what a deck does not take is served as it is; a source that changes is another track at its next open, and an open file's bytes do not change | a 64,000 Hz file byte for byte; a header that counts more audio than its file holds; a source rewritten under an open file whose conversion had ended |
 | converted tracks are held up to the limit: past it the one opened longest ago goes first, never one that is open | the limit, at a close, at an open and when it is set |
 | a track nobody has open is let go while it is still being made, and a read of a conversion that failed is refused whatever was made | on the cache alone: a conversion stopped at its close (the stop is not tried if the conversion has already ended: it is 450 chunks long); a source cut short between its size being kept and its open, whose conversion fails where the file ends, and the size kept forgotten |
@@ -215,7 +217,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 | The `/dev`-like tree's files, and whether this computer serves the same shape: core's `tree.md`, with `zlktr-xz` |
 | This computer serves no `ctl`, so a play made from what it serves is not kept: core's rule is that a holder with no `ctl` is a play forgotten. Whether a play is kept before the library has a database, when keeping it means rewriting a tag in the person's audio file, is undecided |
 | A read is not held to a deadline here, and a read of a converted file waits for its conversion. A controller drops a connection whose read takes too long, so audio a controller has loaded may need reading ahead |
-| Converted files, not tested: the comparison of the source's inode, size and time at a conversion's end (a source appended to, or written in place, while it is converted); a folder shared again while a track is read; two opens of one fid outstanding together (the second is refused `busy`). Not measured: a load on the unit |
+| Converted files, not tested: a folder shared again while a track is read. Not measured: a load on the unit |
 | A source changed with its inode, size and modification time all as they were is not seen: its kept size is used, and its conversion fails or is of both files until the path's size is read again |
 | A listing reads the header, tags and pictures of every file in the folder it has no size for, in the listing's task: a folder of thousands of files on a slow disk makes its first listing long, a folder of more than 16,384 files is read again at every listing, and a file whose bytes are elsewhere (a cloud provider's placeholder) is fetched by a browse |
 | A FLAC whose header counts far more audio than it holds takes memory for the count until its conversion fails, and so does an MP3 within its bound: 10 MB may count 2.8 hours. A conversion told to stop does not see it while it reads the source or copies pictures, and its bytes are counted gone meanwhile. Conversions are not capped in number: every file a client holds open is converted at once and held whole, up to 32 files a connection and eight connections, whatever the limit says |

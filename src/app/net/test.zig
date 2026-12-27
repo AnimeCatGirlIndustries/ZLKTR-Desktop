@@ -426,6 +426,36 @@ fn flacOf(list: *std.ArrayList(u8), count: u7) !void {
     }
 }
 
+/// An AIFF at 48,000 Hz of `frames` frames, 16 bits, stereo, the first byte of a sample the
+/// high one: a sawtooth left and half its negative right. A tag holding a tempo after them.
+fn aiffOf(list: *std.ArrayList(u8), frames: u32) !void {
+    const a = testing.allocator;
+    var word: [4]u8 = undefined;
+    const tag = "ID3\x03\x00\x00\x00\x00\x00\x0eTBPM\x00\x00\x00\x04\x00\x00\x00126";
+    std.mem.writeInt(u32, &word, @intCast(4 + 26 + 16 + frames * 4 + 8 + tag.len), .big);
+    try list.appendSlice(a, "FORM");
+    try list.appendSlice(a, &word);
+    // two channels, the frames, 16 bits, the rate as an 80-bit float: 48,000 is 0xBB80
+    // at the mantissa's top, 2 to the 15th
+    try list.appendSlice(a, "AIFFCOMM\x00\x00\x00\x12\x00\x02");
+    std.mem.writeInt(u32, &word, frames, .big);
+    try list.appendSlice(a, &word);
+    try list.appendSlice(a, "\x00\x10\x40\x0e\xbb\x80\x00\x00\x00\x00\x00\x00SSND");
+    std.mem.writeInt(u32, &word, 8 + frames * 4, .big);
+    try list.appendSlice(a, &word);
+    try list.appendNTimes(a, 0, 8);
+    for (0..frames) |i| {
+        const left: i16 = @intCast(@as(i32, @intCast(i * 257 % 60_000)) - 30_000);
+        std.mem.writeInt(i16, word[0..2], left, .big);
+        std.mem.writeInt(i16, word[2..4], -@divTrunc(left, 2), .big);
+        try list.appendSlice(a, &word);
+    }
+    std.mem.writeInt(u32, &word, tag.len, .big);
+    try list.appendSlice(a, "ID3 ");
+    try list.appendSlice(a, &word);
+    try list.appendSlice(a, tag);
+}
+
 /// An MP3 of `count` frames of silence, MPEG-1 at 128 kbit/s, 44,100 Hz, stereo, after a
 /// tag holding a tempo and the encoder's frame, which counts them.
 fn mp3Of(list: *std.ArrayList(u8), count: u32) !void {
@@ -579,7 +609,7 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     }
 }
 
-test "a FLAC and an MP3 are served in a deck's page form: more frames than the decoding keeps places of, their bytes core's, their tempo read from what was served" {
+test "a FLAC, an MP3 and an AIFF are served in a deck's page form: more frames than the decoding keeps places of, their bytes core's, their tempo read from what was served" {
     const io = testing.io;
     var folder: Folder = undefined;
     try folder.make(io);
@@ -590,7 +620,21 @@ test "a FLAC and an MP3 are served in a deck's page form: more frames than the d
     var mp3: std.ArrayList(u8) = .empty;
     defer mp3.deinit(testing.allocator);
     try mp3Of(&mp3, 100);
-    const sources = [_]struct { name: []const u8, bytes: []const u8 }{ .{ .name = "song.flac", .bytes = flac.items }, .{ .name = "song.mp3", .bytes = mp3.items } };
+    var aiff: std.ArrayList(u8) = .empty;
+    defer aiff.deinit(testing.allocator);
+    try aiffOf(&aiff, 60_000);
+    // the same samples as a WAV: its audio is the AIFF's, whatever order the bytes lie in
+    var wav: std.ArrayList(u8) = .empty;
+    defer wav.deinit(testing.allocator);
+    try wavOf(&wav, 48_000, 60_000, false);
+    var same: std.ArrayList(u8) = .empty;
+    defer same.deinit(testing.allocator);
+    try pageForm(wav.items, 0, &same);
+    const sources = [_]struct { name: []const u8, bytes: []const u8 }{
+        .{ .name = "song.flac", .bytes = flac.items },
+        .{ .name = "song.mp3", .bytes = mp3.items },
+        .{ .name = "song.aiff", .bytes = aiff.items },
+    };
     for (sources) |source| try folder.tmp.dir.writeFile(io, .{ .sub_path = source.name, .data = source.bytes });
 
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
@@ -610,6 +654,16 @@ test "a FLAC and an MP3 are served in a deck's page form: more frames than the d
         try testing.expectEqual(@as(u64, expected.items.len), listed.bytes);
         try testing.expectEqualSlices(u8, expected.items, got);
         try testing.expectEqual(@as(?u32, 126_000_000), try core.tags.tempo(core.tags.Bytes{ .bytes = got }));
+        const at: usize = @intCast((try core.audio.parse(core.tags.Bytes{ .bytes = got })).audioOffset());
+        if (std.mem.endsWith(u8, source.name, "aiff")) {
+            const audio_bytes = 55_125 * form.frame_bytes;
+            try testing.expectEqualSlices(u8, same.items[form.head_bytes + 8 ..][0..audio_bytes], got[at..][0..audio_bytes]);
+        } else if (std.mem.endsWith(u8, source.name, "flac")) {
+            // well inside the 51st frame of the source: 51 on the left, twice its negative
+            // on the right, a zero byte under each
+            const frame: usize = (50 * 4096 + 2048) * 147 / 160;
+            try testing.expectEqualSlices(u8, &.{ 0, 51, 0, 0, 0x9a, 0xff }, got[at + frame * form.frame_bytes ..][0..6]);
+        }
     }
 }
 
@@ -798,4 +852,88 @@ test "a track nobody has open is let go while it is still being made, and a read
     const cut = try tmp.dir.openFile(io, "long.wav", .{});
     defer cut.close(io);
     try testing.expectEqual(@as(?Converted.Plan, null), try cache.plan(tmp.dir, "long.wav", try cut.stat(io), cut));
+}
+
+test "a source written to between its open and its conversion's end fails the conversion, though every byte of it could be read" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(testing.allocator);
+    try wavOf(&source, 48_000, 20_000, false);
+    try tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = source.items });
+    var cache: Converted = .{ .io = io, .gpa = testing.allocator };
+    defer cache.clear();
+
+    const file = try tmp.dir.openFile(io, "song.wav", .{});
+    // the facts the file had when it was opened: since then the same bytes were written
+    // again, a second later
+    var st = try file.stat(io);
+    st.mtime.nanoseconds -= std.time.ns_per_s;
+    const track = cache.open("song.wav", st, (try cache.plan(tmp.dir, "song.wav", st, file)).?, file).?;
+    var last: [1]u8 = undefined;
+    try testing.expectEqual(@as(?usize, null), track.read(track.size() - 1, &last));
+    cache.close(track);
+    try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+}
+
+test "two opens of one fid outstanding together leave it one: what the second made is let go, of a converted file and of a folder" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(gpa);
+    try wavOf(&source, 48_000, 20_000, false);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = source.items });
+
+    // the host alone, with no client: core's own sends one open a fid. Its connection holds
+    // no request, so an answer goes nowhere and its stream is never used
+    const conn = try gpa.create(Serve.Host.Conn);
+    defer gpa.destroy(conn);
+    const host = try gpa.create(Serve.Host);
+    defer gpa.destroy(host);
+    const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
+    defer gpa.free(scratch);
+    conn.init(io, undefined, host, null);
+    host.init(&folder.shared, conn, scratch);
+    defer host.deinit();
+
+    var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
+    const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const library = host.attach(&folder.shared.library_text, peer, token).done.node;
+    const audio = host.walk(library, library, &.{"audio"}, &qids, token).done.node;
+    conn.lock();
+    const walking = host.walk(library, audio, &.{"song.wav"}, &qids, token);
+    conn.unlock();
+    try testing.expect(walking == .pending);
+    try host.workers.await(io);
+    const song: Serve.Host.Node = for (&host.table, 0..) |*s, i| {
+        if (s.used and !s.dir) break @intCast(i);
+    } else return error.NotWalked;
+
+    for ([_]Serve.Host.Node{ song, audio }) |node| {
+        // no answer is given while the lock is held: both are asked before either is
+        conn.lock();
+        const first = host.open(node, ninep.protocol.open_mode.read, token);
+        const second = host.open(node, ninep.protocol.open_mode.read, token);
+        conn.unlock();
+        try testing.expect(first == .pending and second == .pending);
+        try host.workers.await(io);
+    }
+    try testing.expectEqual(@as(u32, 1), host.table[song].track.?.opens);
+    try testing.expect(host.table[audio].listing != null);
+
+    // one close is all it takes: with nothing allowed past its close, the track goes, at
+    // once when it is no longer being made. The allocator says whether a folder's entries
+    // were kept
+    try folder.shared.converted.?.workers.await(io);
+    conn.lock();
+    host.clunk(song);
+    host.clunk(audio);
+    conn.unlock();
+    folder.shared.setConvertedLimit(0);
+    try testing.expectEqual(@as(u64, 0), folder.shared.converted.?.heldBytes());
 }
