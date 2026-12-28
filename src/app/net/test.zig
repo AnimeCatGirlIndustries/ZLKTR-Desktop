@@ -216,6 +216,178 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
     try testing.expectEqual(@as(usize, 1), attached);
 }
 
+/// Core's session as a volume over a stream, as a deck reads this server: its sizes are a
+/// deck's. Placed once, for its buffers.
+const Volume = struct {
+    const session = core.files.peer;
+    const Peer = session.Peer(u32, .{ .files = 4, .requests = 4, .msize = deck_msize, .flush_within_ns = 10 * std.time.ns_per_s });
+    const at: core.files.op.Volume = .of(0);
+    /// The file is in what is held: this caller keeps no table for the op to name.
+    const unnamed: core.files.op.File = .{ .slot = 0, .generation = 0 };
+    /// A server that stopped answering fails the test, and does not hold it.
+    const limit: Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(60), .clock = .awake } };
+
+    io: Io,
+    stream: Io.net.Stream,
+    peer: Peer = .{},
+
+    fn make(io: Io, port: u16, me: core.ids.Uid) !*Volume {
+        const self = try testing.allocator.create(Volume);
+        errdefer testing.allocator.destroy(self);
+        self.* = .{ .io = io, .stream = try connect(io, port) };
+        errdefer self.stream.close(io);
+        const code = ninep.pairing.codeFrom(code_random);
+        self.peer.begin(me, .{ .code = &code }, @splat(0x55), deck_msize);
+        try testing.expectEqual(core.ids.Uid.from(0xD0), (try self.next()).opened);
+        return self;
+    }
+
+    fn destroy(self: *Volume) void {
+        self.stream.close(self.io);
+        testing.allocator.destroy(self);
+    }
+
+    /// What happened next, the stream's bytes moved until something has.
+    fn next(self: *Volume) !Peer.Event {
+        const link = &self.peer.link;
+        while (true) {
+            const event = self.peer.next();
+            if (event != .none) return event;
+            if (link.pending()) |bytes| {
+                try Wire.writeAll(self.io, self.stream, bytes, limit);
+                link.sent(bytes.len);
+                continue;
+            }
+            if (Wire.read(self.io, self.stream, link.space(), limit)) |n| link.arrived(n) else |e| {
+                if (e != error.Closed) return e;
+                link.closed();
+            }
+        }
+    }
+
+    fn do(self: *Volume, asked: core.files.op.Op, held: ?session.Held) !session.Result {
+        try testing.expectEqual(session.Submit.flying, self.peer.submit(77, asked, held));
+        const done = (try self.next()).done;
+        try testing.expectEqual(@as(u32, 77), done.id);
+        return done.result;
+    }
+
+    fn open(self: *Volume, path: [:0]const u8, access: core.files.op.Access) !session.Result {
+        return self.do(.{ .open = .{ .volume = at, .path = path, .access = access } }, null);
+    }
+
+    fn readOf(offset: u64, into: []u8) core.files.op.Op {
+        return .{ .read = .{ .file = unnamed, .offset = offset, .into = into } };
+    }
+
+    /// A folder's names, in order, each list going on from the last; the caller frees each.
+    fn list(self: *Volume, path: [:0]const u8, into: [][]const u8) !struct { count: usize, lists: usize } {
+        var held = (try self.open(path, .directory)).opened.held;
+        var bytes: [2 * core.files.op.list_least]u8 = undefined;
+        var count: usize = 0;
+        var lists: usize = 0;
+        while (true) {
+            const listed = (try self.do(.{ .list = .{ .file = unnamed, .into = &bytes } }, held)).listed;
+            if (listed.bytes == 0) break;
+            lists += 1;
+            held.next = listed.next;
+            var from: usize = 0;
+            while (try core.listing.next(bytes[0..listed.bytes], &from)) |e| : (count += 1) into[count] = try testing.allocator.dupe(u8, e.name);
+        }
+        try testing.expectEqual(session.Result.ok, try self.do(.{ .close = unnamed }, held));
+        std.mem.sort([]const u8, into[0..count], {}, struct {
+            fn lt(_: void, a: []const u8, b: []const u8) bool {
+                return std.mem.lessThan(u8, a, b);
+            }
+        }.lt);
+        return .{ .count = count, .lists = lists };
+    }
+};
+
+test "a deck's file ops, by Core's session as a volume, are answered by this server: a folder listed piece by piece, reads together, one given up, faults, the end" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    const track = try testing.allocator.alloc(u8, 300_000);
+    defer testing.allocator.free(track);
+    for (track, 0..) |*b, i| b.* = pattern(i);
+    // more names than one list holds
+    const tracks = 40;
+    var name_buffer: [120]u8 = undefined;
+    for (0..tracks) |i| {
+        const name = try std.fmt.bufPrint(&name_buffer, "{d:0>2} {s}.wav", .{ i, &@as([80]u8, @splat('n')) });
+        try folder.tmp.dir.writeFile(io, .{ .sub_path = name, .data = "x" });
+    }
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "track.wav", .data = track });
+
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    folder.shared.showCode(code_random);
+    const volume = try Volume.make(io, folder.port(), .from(0x1213_1415_1617_1819));
+    defer volume.destroy();
+
+    var found: [tracks + 1][]const u8 = undefined;
+    try testing.expectEqual(@as(usize, 1), (try volume.list("lib", &found)).count);
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try std.fmt.bufPrintSentinel(&audio_buffer, "lib/{s}/audio", .{found[0]}, 0);
+    testing.allocator.free(found[0]);
+    const listed = try volume.list(audio, &found);
+    defer for (found[0..listed.count]) |name| testing.allocator.free(name);
+    try testing.expectEqual(found.len, listed.count);
+    try testing.expect(listed.lists > 1);
+    for (found[0..tracks], 0..) |name, i| try testing.expectEqual(i, try std.fmt.parseInt(usize, name[0..2], 10));
+    try testing.expectEqualStrings("track.wav", found[tracks]);
+
+    var path_buffer: [128]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buffer, "{s}/track.wav", .{audio}, 0);
+    const opened = (try volume.open(path, .read)).opened;
+    try testing.expectEqual(@as(u64, track.len), opened.bytes);
+
+    // four reads outstanding together, each its own bytes, the last of them the file's end
+    const piece = 60_000;
+    const pieces = try testing.allocator.create([4][piece]u8);
+    defer testing.allocator.destroy(pieces);
+    const offsets = [4]u64{ 0, 60_001, 150_000, track.len - 1000 };
+    for (pieces, offsets, 0..) |*into, offset, i| try testing.expectEqual(Volume.session.Submit.flying, volume.peer.submit(@intCast(i), Volume.readOf(offset, into), opened.held));
+    try testing.expectEqual(Volume.session.Submit.full, volume.peer.submit(4, Volume.readOf(0, &pieces[0]), opened.held));
+    var came: [4]bool = @splat(false);
+    for (0..4) |_| {
+        const done = (try volume.next()).done;
+        try testing.expect(!came[done.id]);
+        came[done.id] = true;
+        const n = done.result.read;
+        try testing.expectEqual(@as(u32, if (done.id == 3) 1000 else piece), n);
+        try testing.expectEqualSlices(u8, track[@intCast(offsets[done.id])..][0..n], pieces[done.id][0..n]);
+    }
+
+    // one given up fails at once and its buffer is left alone; the session goes on
+    @memset(&pieces[0], '.');
+    try testing.expectEqual(Volume.session.Submit.flying, volume.peer.submit(5, Volume.readOf(0, &pieces[0]), opened.held));
+    volume.peer.late(5, now(io));
+    const late = volume.peer.next().done;
+    try testing.expectEqual(@as(u32, 5), late.id);
+    try testing.expectEqual(Volume.session.Result{ .failed = .late }, late.result);
+    try testing.expectEqual(Volume.session.Result{ .read = piece }, try volume.do(Volume.readOf(7, &pieces[1]), opened.held));
+    try testing.expectEqualSlices(u8, track[7..][0..piece], &pieces[1]);
+    try testing.expect(std.mem.allEqual(u8, &pieces[0], '.'));
+
+    var gone_buffer: [128]u8 = undefined;
+    const faults = [_]struct { [:0]const u8, core.files.op.Access, core.files.op.Fault }{
+        .{ try std.fmt.bufPrintSentinel(&gone_buffer, "{s}/gone.wav", .{audio}, 0), .read, .not_found },
+        .{ path, .directory, .not_a_file },
+        .{ audio, .read, .not_a_file },
+        .{ path, .write, .read_only },
+    };
+    for (faults) |f| try testing.expectEqual(Volume.session.Result{ .failed = f[2] }, try volume.open(f[0], f[1]));
+    try testing.expectEqual(Volume.session.Result.ok, try volume.do(.{ .close = Volume.unnamed }, opened.held));
+
+    // the server stops: the end is said, and nothing more is asked
+    try testing.expectError(error.Canceled, server.cancel(io));
+    try testing.expectEqual(ninep.link.Ended{ .session = .closed }, (try volume.next()).ended);
+    try testing.expectEqual(Volume.session.Submit{ .refused = .gone }, volume.peer.submit(6, .{ .close = Volume.unnamed }, opened.held));
+}
+
 test "a directory of the tree's own read with no room for its next entry is refused malformed, not answered as its end" {
     const io = testing.io;
     var folder: Folder = undefined;

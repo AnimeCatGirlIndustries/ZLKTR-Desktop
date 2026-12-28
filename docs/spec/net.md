@@ -141,13 +141,13 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 40 in `src/app`, 9 in `platforms/posix`, 2 in
-`platforms/headless`.
+`zig build test` on the host, loopback only.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
 |---|---|
 | a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
 | a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
+| a deck's file ops, by Core's session as a volume, are answered by this server | core's `files.peer`, which the deck reads another device by, at a deck's sizes: `lib` and a folder of 41 names listed in several pieces, each name once; four reads outstanding together, each its own bytes, a fifth not taken; one given up, whose buffer is left alone while the session goes on; a missing name, a file asked as a folder, a folder as a file and an open to write, each its own fault; the server's stop said as the end |
 | a device that takes the connection and says nothing is given up, six times over, with a queue short enough that some connects are never answered; one that opens a session and then answers nothing; one that is slow and keeps answering is not, past the limit in all; a call canceled 400 times, at once and up to 0.2 ms on | the limits, each shorter than the program's, against listeners of the test's own. In the application, a second pairing is taken after the first was given up. With the connect's own limit taken out the first test fails |
 | a device that answers in another's place is refused | with the key of the one asked for |
 | a file a deck takes is served in a deck's page form: its size in a listing before a sample is made and the same at its open, its bytes core's, read from its end first or in order | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; those bytes put in the folder as a file are served as they are and nothing is held for them; a 44,100 Hz file's samples arrive unchanged |
