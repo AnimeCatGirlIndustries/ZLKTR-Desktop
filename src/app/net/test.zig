@@ -1039,7 +1039,8 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
     defer source.deinit(gpa);
     try wavOf(&source, 48_000, 100, false);
     var name: [16]u8 = undefined;
-    for (0..400) |i| try folder.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "{d}.wav", .{i}), .data = source.items });
+    const files = 400;
+    for (0..files) |i| try folder.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "{d}.wav", .{i}), .data = source.items });
 
     // the host alone, as below: the listing is a job of its own
     const conn = try gpa.create(Serve.Host.Conn);
@@ -1051,6 +1052,8 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
     const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
     const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const entries = try gpa.alloc(u8, deck_msize);
+    defer gpa.free(entries);
     const cache = &folder.shared.converted.?;
     // a listing that had ended before it was told says nothing: another is begun
     for (0..20) |_| {
@@ -1064,6 +1067,11 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
         const opening = host.open(audio, ninep.protocol.open_mode.read, token);
         conn.unlock();
         try testing.expect(opening == .pending);
+        try host.workers.await(io);
+        conn.lock();
+        const reading = host.read(audio, 0, entries, token);
+        conn.unlock();
+        try testing.expect(reading == .pending);
         // told once it has read a few files
         while (true) {
             conn.lock();
@@ -1078,9 +1086,155 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
             try io.sleep(.fromMicroseconds(100), .awake);
         }
         host.workers.cancel(io);
-        if (host.table[audio].listing == null) return;
+        if (cache.plans.count() < files) return;
     }
     return error.ListedToTheEnd;
+}
+
+test "a folder is read a piece at a time: its open reads no file, a read makes the entries it has room for, each once" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(gpa);
+    try wavOf(&source, 48_000, 100, false);
+    var name: [16]u8 = undefined;
+    const files = 40;
+    for (0..files) |i| try folder.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "{d}.wav", .{i}), .data = source.items });
+
+    // the host alone, as below: what a read made is in the test's own memory
+    const conn = try gpa.create(Serve.Host.Conn);
+    defer gpa.destroy(conn);
+    const host = try gpa.create(Serve.Host);
+    defer gpa.destroy(host);
+    const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
+    defer gpa.free(scratch);
+    conn.init(io, undefined, host, null);
+    host.init(&folder.shared, conn, scratch);
+    defer host.deinit();
+    var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
+    const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const library = host.attach(&folder.shared.library_text, peer, token).done.node;
+    const audio = host.walk(library, library, &.{"audio"}, &qids, token).done.node;
+    conn.lock();
+    const opening = host.open(audio, ninep.protocol.open_mode.read, token);
+    conn.unlock();
+    try testing.expect(opening == .pending);
+    try host.workers.await(io);
+    const cache = &folder.shared.converted.?;
+    try testing.expectEqual(@as(usize, 0), cache.plans.count());
+
+    const Read = struct {
+        host: *Serve.Host,
+        node: Serve.Host.Node,
+
+        fn ask(self: @This(), offset: u64, into: []u8) ninep.server.Answer(u32) {
+            self.host.conn.lock();
+            defer self.host.conn.unlock();
+            return self.host.read(self.node, offset, into, .{ .slot = 0, .generation = 0 });
+        }
+
+        /// What one read gives; the folder says where it ended.
+        fn bytes(self: @This(), offset: u64, into: []u8) ![]const u8 {
+            try testing.expect(self.ask(offset, into) == .pending);
+            try self.host.workers.await(testing.io);
+            return into[0..@intCast(self.host.table[self.node].folder.?.at - offset)];
+        }
+    };
+    const read: Read = .{ .host = host, .node = audio };
+
+    // room for two entries and part of a third, to the end: each name once, in as many
+    // reads as that takes, and no file's header read before its entry is made
+    var room: [160]u8 = undefined;
+    var whole: std.ArrayList(u8) = .empty;
+    defer whole.deinit(gpa);
+    var first: usize = 0;
+    while (true) {
+        const got = try read.bytes(whole.items.len, &room);
+        if (got.len == 0) break;
+        if (first == 0) {
+            first = got.len;
+            try testing.expect(cache.plans.count() <= 3);
+        }
+        try whole.appendSlice(gpa, got);
+    }
+    var found: [files + 1][]const u8 = undefined;
+    try testing.expectEqual(@as(usize, files), try names(whole.items, &found));
+    for (found[1..files], found[0 .. files - 1]) |a, b| try testing.expect(!std.mem.eql(u8, a, b));
+    // the end is still the end when asked again
+    try testing.expectEqual(@as(usize, 0), (try read.bytes(whole.items.len, &room)).len);
+
+    // from the start again, and again from its middle; entries that fill a read exactly
+    try testing.expectEqualSlices(u8, whole.items[0..first], try read.bytes(0, room[0..first]));
+    try testing.expectEqualSlices(u8, whole.items[0..first], try read.bytes(0, &room));
+    // neither the start nor where the last read ended
+    try testing.expectEqual(core.Refusal.malformed, read.ask(first + 1, &room).refused);
+    try testing.expectEqual(core.Refusal.malformed, read.ask(whole.items.len, &room).refused);
+    // one read at a time: no task is done while the lock is held
+    conn.lock();
+    const one = host.read(audio, first, &room, token);
+    const other = host.read(audio, first, &room, token);
+    conn.unlock();
+    try testing.expect(one == .pending);
+    try testing.expectEqual(core.Refusal.busy, other.refused);
+    try host.workers.await(io);
+    try testing.expect(host.table[audio].folder.?.at > first);
+
+    // no room for one entry is no end, and the folder is read from its start after it
+    try testing.expect(read.ask(0, room[0..8]) == .pending);
+    try host.workers.await(io);
+    try testing.expectEqual(@as(u64, 0), host.table[audio].folder.?.at);
+    try testing.expectEqualSlices(u8, whole.items[0..first], try read.bytes(0, &room));
+
+    // its time up at once, a read still gives an entry, and one alone
+    folder.shared.folder_turn = 0;
+    var at: usize = 0;
+    var alone: usize = 0;
+    while (true) : (alone += 1) {
+        const got = try read.bytes(at, &room);
+        if (got.len == 0) break;
+        try testing.expectEqual(@as(usize, 1), try names(got, &found));
+        at += got.len;
+    }
+    try testing.expectEqual(@as(usize, files), alone);
+}
+
+test "a folder that the system gives no handle for is refused, and opens once there is one" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    const conn = try gpa.create(Serve.Host.Conn);
+    defer gpa.destroy(conn);
+    const host = try gpa.create(Serve.Host);
+    defer gpa.destroy(host);
+    const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
+    defer gpa.free(scratch);
+    conn.init(io, undefined, host, null);
+    host.init(&folder.shared, conn, scratch);
+    defer host.deinit();
+    var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
+    const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const library = host.attach(&folder.shared.library_text, peer, token).done.node;
+    const audio = host.walk(library, library, &.{"audio"}, &qids, token).done.node;
+
+    const before = try std.posix.getrlimit(.NOFILE);
+    for ([_]bool{ false, true }) |handles| {
+        // fewer than are open already: the next is refused by the system
+        try std.posix.setrlimit(.NOFILE, .{ .cur = if (handles) before.cur else 1, .max = before.max });
+        defer std.posix.setrlimit(.NOFILE, before) catch {};
+        conn.lock();
+        const opening = host.open(audio, ninep.protocol.open_mode.read, token);
+        conn.unlock();
+        try testing.expect(opening == .pending);
+        try host.workers.await(io);
+        try testing.expectEqual(handles, host.table[audio].folder != null);
+    }
 }
 
 test "two opens of one fid outstanding together leave it one: what the later to finish made is let go, of a converted file and of a folder" {
@@ -1130,11 +1284,11 @@ test "two opens of one fid outstanding together leave it one: what the later to 
         try host.workers.await(io);
     }
     try testing.expectEqual(@as(u32, 1), host.table[song].track.?.opens);
-    try testing.expect(host.table[audio].listing != null);
+    try testing.expect(host.table[audio].folder != null);
 
     // one close is all it takes: with nothing allowed past its close, the track goes, at
-    // once when it is no longer being made. The allocator says whether a folder's entries
-    // were kept
+    // once when it is no longer being made. The allocator says whether a folder was
+    // kept
     try folder.shared.converted.?.workers.await(io);
     conn.lock();
     host.clunk(song);

@@ -11,8 +11,8 @@
 //! request is answered when its task finishes, in whatever order they finish. A file served
 //! as it is is read at the offset asked, through the handle its open made, and nothing of
 //! it is held in memory; a file a deck plays is served converted, from memory
-//! (`Converted.zig`). A folder's entries are held while it is open. Dot names and links are not
-//! served.
+//! (`Converted.zig`). A folder is read a piece at a time: its handle and its place are held while
+//! it is open, never its entries. Dot names and links are not served.
 //!
 //! A code is shown only when asked for (`Shared.showCode`), never by a `Tauth`. Sealed from
 //! `Tattach` on by zlktr-core's link. What happens is reported (`Report.zig`).
@@ -44,6 +44,9 @@ const slots = 64;
 /// device holds (`core.constants.files`). A name whose path would pass it is neither listed
 /// nor walked, so nothing is listed that cannot be opened.
 pub const path_max = @min(core.constants.files.path_bytes, std.fs.max_path_bytes - 1);
+/// Once a folder's read has an entry and has taken this long it answers with what it has. A
+/// deck gives an answer 10 s; one file whose header is slow to come may still pass this.
+pub const folder_turn_ns = std.time.ns_per_s;
 /// Connections served at once; one more is closed as it is accepted.
 pub const connections_most = 8;
 /// The `device` record's room: its fixed fields, a name of 32 bytes and the program.
@@ -70,6 +73,8 @@ pub const Shared = struct {
     accepted: ?*const fn (Io.net.Stream) void = null,
     /// Where each message's type is said for a connection accepted while `tracing`.
     trace: ?*Log = null,
+    /// `folder_turn_ns`; a test's own.
+    folder_turn: u64 = folder_turn_ns,
     tracing: std.atomic.Value(bool) = .init(false),
     mutex: Io.Mutex = .init,
     /// The name the `device` record gives, under `mutex`: the one discovery announces.
@@ -203,6 +208,24 @@ pub const Shared = struct {
 
 const Kind = enum(u8) { root, device, lib, library, audio };
 
+/// An opened folder: how far it is read. A read takes its entries on from where the last
+/// ended, as 9P reads a directory, so none is held but one the last read had no room for.
+/// Its handle's place is one, so one read at a time has it.
+const Folder = struct {
+    entries: Io.Dir.Iterator,
+    /// Where the next read begins: 0, which begins the folder again, or the last one's end.
+    at: u64 = 0,
+    /// A read's task has it.
+    reading: bool = false,
+    left_len: u16 = 0,
+    left: [p.stat_fixed_bytes + path_max]u8 = undefined,
+
+    fn close(self: *Folder, shared: *Shared) void {
+        self.entries.reader.dir.close(shared.io);
+        shared.gpa.destroy(self);
+    }
+};
+
 /// A node a fid holds: where it is in the tree, and what its open made.
 const Slot = struct {
     used: bool = false,
@@ -215,8 +238,7 @@ const Slot = struct {
     file: ?Io.File = null,
     /// An opened file's converted track, of a file served in a deck's page form.
     track: ?*Converted.Track = null,
-    /// An opened folder's entries, as a read gives them.
-    listing: ?[]u8 = null,
+    folder: ?*Folder = null,
     /// Tasks at work on it; let go when they are done, if it was clunked meanwhile.
     busy: u8 = 0,
     doomed: bool = false,
@@ -265,8 +287,8 @@ pub const Host = struct {
             walk: Walk,
             /// `length` is a converted file's size, which is not the source's.
             stat: struct { text: []u8, facts: ?Io.File.Stat = null, length: ?u64 = null },
-            open: struct { file: ?Io.File = null, track: ?*Converted.Track = null, listing: ?[]u8 = null, facts: ?Io.File.Stat = null, refused: core.Refusal = .read_failed },
-            read: struct { offset: u64, into: []u8, n: ?u32 = null },
+            open: struct { file: ?Io.File = null, track: ?*Converted.Track = null, folder: ?*Folder = null, facts: ?Io.File.Stat = null, refused: core.Refusal = .read_failed },
+            read: struct { offset: u64, into: []u8, n: ?u32 = null, refused: core.Refusal = .read_failed },
         } = undefined,
     };
 
@@ -291,7 +313,7 @@ pub const Host = struct {
             s.used = false;
             s.file = null;
             s.track = null;
-            s.listing = null;
+            s.folder = null;
             s.busy = 0;
             s.doomed = false;
         }
@@ -331,7 +353,7 @@ pub const Host = struct {
     fn release(self: *Host, s: *Slot) void {
         if (s.file) |f| f.close(self.shared.io);
         if (s.track) |t| self.shared.converted.?.close(t);
-        if (s.listing) |l| self.shared.gpa.free(l);
+        if (s.folder) |f| f.close(self.shared);
         s.* = .{};
     }
 
@@ -520,10 +542,16 @@ pub const Host = struct {
                 return .{ .done = @intCast(n) };
             },
             .root, .lib, .library => self.fixedListing(s.kind, &fixed),
-            .audio => if (s.dir) s.listing orelse return .{ .refused = .not_open } else {
-                if (s.file == null and s.track == null) return .{ .refused = .not_open };
+            .audio => {
+                if (s.file == null and s.track == null and s.folder == null) return .{ .refused = .not_open };
+                if (s.folder) |f| {
+                    if (f.reading) return .{ .refused = .busy };
+                    if (offset != 0 and offset != f.at) return .{ .refused = .malformed };
+                }
                 const index = self.freeJob() orelse return .{ .refused = .busy };
-                return if (self.start(index, token, node, .{ .read = .{ .offset = offset, .into = into } })) .pending else .{ .refused = .busy };
+                if (!self.start(index, token, node, .{ .read = .{ .offset = offset, .into = into } })) return .{ .refused = .busy };
+                if (s.folder) |f| f.reading = true;
+                return .pending;
             },
         };
         const entries = ninep.codec.wholeStats(listing, offset, into.len);
@@ -612,7 +640,16 @@ pub const Host = struct {
             .read => |*r| {
                 const want = @min(r.into.len, scratch.len);
                 const s = &self.table[job.slot.?];
-                r.n = if (s.track) |track|
+                r.n = if (s.folder) |f|
+                    self.readFolder(s, f, r.offset, scratch[0..want]) catch |e| failed: {
+                        switch (e) {
+                            error.OutOfMemory => r.refused = .out_of_memory,
+                            error.NoRoom => r.refused = .malformed,
+                            else => {},
+                        }
+                        break :failed null;
+                    }
+                else if (s.track) |track|
                     if (track.read(r.offset, scratch[0..want])) |n| @intCast(n) else null
                 else if (s.file.?.readPositionalAll(io, scratch[0..want], r.offset)) |n| @intCast(n) else |_| null;
             },
@@ -626,7 +663,12 @@ pub const Host = struct {
         defer self.conn.unlock();
         const live = job.state == .running;
         const held: ?*Slot = if (job.slot) |n| &self.table[n] else null;
-        if (held) |s| s.busy -= 1;
+        if (held) |s| {
+            s.busy -= 1;
+            if (job.what == .read) if (s.folder) |f| {
+                f.reading = false;
+            };
+        }
         const gone = if (held) |s| s.doomed else false;
         const done: ?Conn.Link.Done = if (live and !gone) self.answer(job, scratch) else none: {
             self.discard(job);
@@ -671,18 +713,18 @@ pub const Host = struct {
                 };
                 // a second open of a fid, asked before the first was answered: what the
                 // first made stays the fid's, and this one's is let go
-                if (s.file != null or s.track != null or s.listing != null) {
+                if (s.file != null or s.track != null or s.folder != null) {
                     self.discard(job);
                     return .{ .refused = .busy };
                 }
                 s.file = o.file;
                 s.track = o.track;
-                s.listing = o.listing;
+                s.folder = o.folder;
                 const qid = if (s.path_len == 0) fixedQid(.audio) else statFrom(found, "", qidPath(s.rel()), null).qid;
                 return .{ .opened = .{ .node = job.slot.?, .qid = qid, .iounit = 0 } };
             },
             .read => |r| {
-                const n = r.n orelse return .{ .refused = .read_failed };
+                const n = r.n orelse return .{ .refused = r.refused };
                 @memcpy(r.into[0..n], scratch[0..n]);
                 return .{ .read = n };
             },
@@ -695,10 +737,10 @@ pub const Host = struct {
             .open => |*o| {
                 if (o.file) |f| f.close(self.shared.io);
                 if (o.track) |t| self.shared.converted.?.close(t);
-                if (o.listing) |l| self.shared.gpa.free(l);
+                if (o.folder) |f| f.close(self.shared);
                 o.file = null;
                 o.track = null;
-                o.listing = null;
+                o.folder = null;
             },
             .walk, .stat, .read => {},
         }
@@ -745,12 +787,12 @@ pub const Host = struct {
         }
     }
 
-    /// A file opened to read, or a folder's entries made. A file is the one its path named
+    /// A file or a folder opened to read. A file is the one its path named
     /// without following a link, checked again on the handle.
     fn openDisk(self: *Host, s: *const Slot, o: anytype) void {
         const io = self.shared.io;
         if (s.dir) {
-            o.listing = self.list(s) catch |e| {
+            o.folder = self.openFolder(s) catch |e| {
                 if (e == error.OutOfMemory) o.refused = .out_of_memory;
                 return;
             };
@@ -788,18 +830,49 @@ pub const Host = struct {
         o.facts = after;
     }
 
-    /// A folder's entries, as a directory's read gives them: one stat an entry.
-    fn list(self: *Host, s: *const Slot) ![]u8 {
+    fn openFolder(self: *Host, s: *const Slot) !*Folder {
+        const f = try self.shared.gpa.create(Folder);
+        errdefer self.shared.gpa.destroy(f);
+        const dir = try self.shared.root.?.openDir(self.shared.io, if (s.path_len == 0) "." else s.rel(), .{ .iterate = true, .follow_symlinks = false });
+        f.* = .{ .entries = dir.iterate() };
+        return f;
+    }
+
+    /// The folder's next entries that fit `into`, whole: none is its end. `error.NoRoom`
+    /// where not one fits. After a failure the folder is read from 0 again: the entries
+    /// taken are gone with their answer.
+    fn readFolder(self: *Host, s: *const Slot, f: *Folder, offset: u64, into: []u8) !u32 {
         const io = self.shared.io;
-        const gpa = self.shared.gpa;
-        var dir = try self.shared.root.?.openDir(io, if (s.path_len == 0) "." else s.rel(), .{ .iterate = true, .follow_symlinks = false });
-        defer dir.close(io);
-        var bytes: std.ArrayList(u8) = .empty;
-        errdefer bytes.deinit(gpa);
-        var it = dir.iterate();
-        while (try it.next(io)) |entry| {
+        const began = Io.Clock.awake.now(io).nanoseconds;
+        f.at = 0;
+        if (offset == 0) {
+            f.entries.reader.reset();
+            f.left_len = 0;
+        }
+        var n: u32 = 0;
+        while (n == 0 or Io.Clock.awake.now(io).nanoseconds - began < self.shared.folder_turn) {
+            if (f.left_len == 0) f.left_len = try self.nextEntry(s, f) orelse break;
+            if (f.left_len > into.len - n) {
+                if (n == 0) return error.NoRoom;
+                break;
+            }
+            @memcpy(into[n..][0..f.left_len], f.left[0..f.left_len]);
+            n += f.left_len;
+            f.left_len = 0;
+        }
+        f.at = offset + n;
+        return n;
+    }
+
+    /// The next entry that is served, made in `f.left` as a directory's read gives it: its
+    /// length, or null at the folder's end. One stat an entry.
+    fn nextEntry(self: *Host, s: *const Slot, f: *Folder) !?u16 {
+        const io = self.shared.io;
+        const dir = f.entries.reader.dir;
+        while (try f.entries.next(io)) |entry| {
             if (entry.name.len == 0 or core.listing.hidden(entry.name)) continue;
-            if (s.path_len + 1 + entry.name.len > path_max) continue;
+            const above: usize = if (s.path_len == 0) 0 else s.path_len + 1;
+            if (above + entry.name.len > path_max) continue;
             const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch |e| switch (e) {
                 error.Canceled => return error.Canceled,
                 else => continue,
@@ -809,12 +882,11 @@ pub const Host = struct {
             const rel = if (s.path_len == 0) entry.name else std.fmt.bufPrint(&path, "{s}/{s}", .{ s.rel(), entry.name }) catch unreachable;
             // a file's size is the served one's: read from the file once, then kept
             const served: ?u64 = if (st.kind != .file) null else if (try self.shared.converted.?.plan(self.shared.root.?, rel, st, null)) |plan| plan.size() else null;
-            try bytes.ensureUnusedCapacity(gpa, p.stat_fixed_bytes + entry.name.len);
             // a name 9P's text cannot carry is not listed
-            const wrote = ninep.codec.encodeStat(bytes.unusedCapacitySlice(), statFrom(st, entry.name, qidPath(rel), served)) catch continue;
-            bytes.items.len += wrote.len;
+            const wrote = ninep.codec.encodeStat(&f.left, statFrom(st, entry.name, qidPath(rel), served)) catch continue;
+            return @intCast(wrote.len);
         }
-        return bytes.toOwnedSlice(gpa);
+        return null;
     }
 };
 
