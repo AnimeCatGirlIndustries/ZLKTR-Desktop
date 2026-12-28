@@ -83,9 +83,18 @@ const Source = struct {
     file: Io.File,
 
     pub fn readAt(self: Source, offset: u64, buffer: []u8) error{ReadFailed}!usize {
-        return self.file.readPositionalAll(self.io, buffer, offset) catch error.ReadFailed;
+        return self.file.readPositionalAll(self.io, buffer, offset) catch |e| {
+            keepCancel(self.io, e);
+            return error.ReadFailed;
+        };
     }
 };
+
+/// A cancellation is given once: where it is taken for a file that cannot be read, the
+/// task is given it again at its next wait, so a folder's listing ends there.
+fn keepCancel(io: Io, e: anyerror) void {
+    if (e == error.Canceled) io.recancel();
+}
 
 /// The source's version as its qid and its mark carry it: its time in seconds.
 pub fn versionOf(st: Io.File.Stat) u32 {
@@ -107,9 +116,15 @@ pub fn plan(self: *Cache, root: Io.Dir, rel: []const u8, st: Io.File.Stat, opene
     const made = made: {
         // a read that failed says nothing of the file: nothing is kept, and it is asked again
         if (opened) |file| break :made self.planOf(file, st) catch |e| return if (e == error.ReadFailed) null else error.OutOfMemory;
-        const file = root.openFile(self.io, rel, .{}) catch return null;
+        const file = root.openFile(self.io, rel, .{}) catch |e| {
+            keepCancel(self.io, e);
+            return null;
+        };
         defer file.close(self.io);
-        const now = file.stat(self.io) catch return null;
+        const now = file.stat(self.io) catch |e| {
+            keepCancel(self.io, e);
+            return null;
+        };
         if (now.kind != .file or !Key.of(now).eql(key)) return null;
         break :made self.planOf(file, st) catch |e| return if (e == error.ReadFailed) null else error.OutOfMemory;
     };

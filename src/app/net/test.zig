@@ -956,7 +956,8 @@ test "a source changed part of the way through its conversion is treated as one 
     defer source.deinit(gpa);
     // a conversion of hundreds of chunks: there is a middle to find
     try wavOf(&source, 48_000, 2_000_000, false);
-    for ([_]enum { appended, written_in_place, replaced }{ .appended, .written_in_place, .replaced }) |change| {
+    // a conversion that ended before the lock was had says nothing: it is made again
+    changes: for ([_]enum { appended, written_in_place, replaced }{ .appended, .written_in_place, .replaced }) |change| for (0..20) |_| {
         errdefer std.debug.print("the source {s}\n", .{@tagName(change)});
         var tmp = testing.tmpDir(.{});
         defer tmp.cleanup();
@@ -978,6 +979,7 @@ test "a source changed part of the way through its conversion is treated as one 
         cache.mutex.lockUncancelable(io);
         const made = track.made;
         const making = track.state == .making;
+        const track_bytes = track.size();
         const changed: anyerror!void = switch (change) {
             .appended, .written_in_place => write: {
                 const writer = tmp.dir.openFile(io, "song.wav", .{ .mode = .read_write }) catch |e| break :write e;
@@ -995,9 +997,60 @@ test "a source changed part of the way through its conversion is treated as one 
         cache.close(track);
         try changed;
         try testing.expectEqual(@as(?usize, 1), begun);
-        try testing.expect(making and made > tenth and made < @as(u64, 2_000_000) * 147 / 160 * form.frame_bytes);
+        if (!making) continue;
+        try testing.expect(made > tenth and made < track_bytes);
         try testing.expectEqual(if (change == .replaced) @as(?usize, 1) else null, n);
+        continue :changes;
+    } else return error.NeverCaughtPartWay;
+}
+
+test "a folder's listing told to stop ends at the file it is at, not at the folder's end" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(gpa);
+    try wavOf(&source, 48_000, 100, false);
+    var name: [16]u8 = undefined;
+    for (0..400) |i| try folder.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "{d}.wav", .{i}), .data = source.items });
+
+    // the host alone, as below: the listing is a job of its own
+    const conn = try gpa.create(Serve.Host.Conn);
+    defer gpa.destroy(conn);
+    const host = try gpa.create(Serve.Host);
+    defer gpa.destroy(host);
+    const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
+    defer gpa.free(scratch);
+    var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
+    const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const cache = &folder.shared.converted.?;
+    // a listing that had ended before it was told says nothing: another is begun
+    for (0..20) |_| {
+        conn.init(io, undefined, host, null);
+        host.init(&folder.shared, conn, scratch);
+        defer host.deinit();
+        cache.clear();
+        const library = host.attach(&folder.shared.library_text, peer, token).done.node;
+        const audio = host.walk(library, library, &.{"audio"}, &qids, token).done.node;
+        conn.lock();
+        const opening = host.open(audio, ninep.protocol.open_mode.read, token);
+        conn.unlock();
+        try testing.expect(opening == .pending);
+        // told once it has read a few files
+        while (true) {
+            cache.mutex.lockUncancelable(io);
+            const read = cache.plans.count();
+            cache.mutex.unlock(io);
+            if (read >= 5) break;
+            try io.sleep(.fromMicroseconds(100), .awake);
+        }
+        host.workers.cancel(io);
+        if (host.table[audio].listing == null) return;
     }
+    return error.ListedToTheEnd;
 }
 
 test "two opens of one fid outstanding together leave it one: what the later to finish made is let go, of a converted file and of a folder" {

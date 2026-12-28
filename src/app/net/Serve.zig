@@ -800,7 +800,10 @@ pub const Host = struct {
         while (try it.next(io)) |entry| {
             if (entry.name.len == 0 or core.listing.hidden(entry.name)) continue;
             if (s.path_len + 1 + entry.name.len > path_max) continue;
-            const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch continue;
+            const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch |e| switch (e) {
+                error.Canceled => return error.Canceled,
+                else => continue,
+            };
             if (st.kind != .file and st.kind != .directory) continue;
             var path: [path_max]u8 = undefined;
             const rel = if (s.path_len == 0) entry.name else std.fmt.bufPrint(&path, "{s}/{s}", .{ s.rel(), entry.name }) catch unreachable;

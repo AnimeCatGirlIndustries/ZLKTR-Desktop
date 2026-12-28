@@ -88,13 +88,15 @@ typedef void (*ZlWake)(void);
  * it started; else why it did not, as static NUL-terminated words to show.
  *
  * While it is open the process ignores SIGPIPE and SIGIO through handlers that do nothing,
- * which the application's threads are interrupted by; zl_close puts back what was there. */
+ * which the application's threads are interrupted by; zl_close puts back what was there,
+ * but for an application it leaves as it is. */
 const char *zl_open(const char *data, size_t len, bool loopback, ZlWake wake);
 
 /* Stops it in order: the announcement withdrawn, connections closed, every task ended.
  * `wake` is not called after this returns. Nothing happens when none is open. It waits up
  * to five seconds; an application that has not stopped by then, for a volume that does not
- * answer, is left as it is, which is said on standard error, and the process is to end. */
+ * answer, is left as it is, which is said on standard error, and the process is to end:
+ * its announcement may then not be withdrawn, and zl_open opens no other. */
 void zl_close(void);
 
 /* ---- commands, published state and events */

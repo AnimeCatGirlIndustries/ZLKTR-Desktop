@@ -80,8 +80,7 @@ const Doing = enum(u8) {
     }
 };
 
-/// The longest a shell waits for the application to stop. A stop that waits for nothing
-/// outside takes well under a second.
+/// The longest a shell waits for the application to stop.
 pub const stop_most: Io.Duration = .fromSeconds(5);
 
 io: Io,
@@ -337,16 +336,22 @@ fn obey(self: *App, command: Command) void {
         },
         .share => |folder| {
             const opened: ?Opened = if (folder) |f| (self.open(f.slice()) orelse return) else null;
+            // kept before anything of the folder before it is waited for
+            self.kept.share = folder;
+            self.keep();
             // every connection is closed: the folder changes under none
             self.quietServing();
-            if (self.shared.root) |old| old.close(io);
-            if (opened) |o| self.shareIs(o) else {
+            {
+                const before = self.at(.closing_folder);
+                defer _ = self.at(before);
+                if (self.shared.root) |old| old.close(io);
+                // and every conversion of its files is ended
                 self.shared.share(null, "");
+            }
+            if (opened) |o| self.shareIs(o) else {
                 self.folder = .{};
                 self.say("sharing nothing", .{});
             }
-            self.kept.share = folder;
-            self.keep();
             self.serve();
         },
         .port => |port| {
@@ -463,6 +468,8 @@ fn announce(self: *App, interface: ?[]const u8) void {
 
 /// A group's tasks cancelled and waited for. What they would tell meanwhile is dropped.
 fn quiet(self: *App, group: *Io.Group) void {
+    const before = if (group == &self.announcing) self.at(.withdrawing) else self.doing.load(.monotonic);
+    defer _ = self.at(before);
     self.gathering.store(true, .release);
     group.cancel(self.io);
     self.gathering.store(false, .release);

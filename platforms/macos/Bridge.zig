@@ -30,19 +30,27 @@ const Running = struct {
     application: app.App,
     owner: Io.Future(Io.Cancelable!void),
     wake: *const fn () callconv(.c) void,
-    /// `zl_close` was called: an application it gave up waiting for wakes nobody.
-    closed: std.atomic.Value(bool) = .init(false),
+    /// `zl_close` gave up waiting for the application, which wakes nobody from then on. The
+    /// lock is held across a wake, so none is under way once this is set.
+    waking: Io.Mutex,
+    given_up: bool,
 
     fn woke(context: *anyopaque) void {
         const self: *Running = @ptrCast(@alignCast(context));
-        if (!self.closed.load(.acquire)) self.wake();
+        const io = self.threaded.io();
+        self.waking.lockUncancelable(io);
+        defer self.waking.unlock(io);
+        if (!self.given_up) self.wake();
     }
 };
 
 var running: ?*Running = null;
+/// An application given up may still write its files: no other is opened beside it.
+var given_up = false;
 
 export fn zl_open(data: [*c]const u8, len: usize, loopback: bool, wake: c.ZlWake) [*c]const u8 {
     if (running != null) return "the application is already open";
+    if (given_up) return "the application before it has not ended";
     const self = gpa.create(Running) catch return "no memory for the application";
     self.threaded = .init(gpa, .{});
     const io = self.threaded.io();
@@ -55,7 +63,8 @@ export fn zl_open(data: [*c]const u8, len: usize, loopback: bool, wake: c.ZlWake
     self.log_file = .init(.stderr(), io, &self.log_buffer);
     self.log = .{ .io = io, .writer = &self.log_file.interface };
     self.wake = wake.?;
-    self.closed = .init(false);
+    self.waking = .init;
+    self.given_up = false;
     self.application.init(io, gpa, .{
         .context = self,
         .wake = Running.woke,
@@ -78,7 +87,10 @@ export fn zl_close() void {
     const io = self.threaded.io();
     // The owner stops what it started and waits for it before its task ends.
     if (self.application.end(&self.owner, app.App.stop_most)) |what| {
-        self.closed.store(true, .release);
+        given_up = true;
+        self.waking.lockUncancelable(io);
+        self.given_up = true;
+        self.waking.unlock(io);
         self.log.print("zlktr: ended without waiting longer for {s}\n", .{what}) catch {};
         // the task that waits still uses all of this, so it stays until the process ends
         return;

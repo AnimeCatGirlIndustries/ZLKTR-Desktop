@@ -126,7 +126,7 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 38 in `src/app`, 9 in `platforms/posix`, 2 in
+`zig build test` on the host, loopback only: 39 in `src/app`, 9 in `platforms/posix`, 2 in
 `platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
@@ -137,7 +137,8 @@ its own.
 | a name that is not 9P's text is left out of a listing, which a client reads whole | a file of such a name beside a good one, on Linux; macOS makes no such name and the test skips there |
 | an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps places of, are served in a deck's page form: their bytes core's, their tempo read from what was served | a FLAC of constant frames and an MP3 of silence, 100 frames each, made by field: the decoded sources' path through the conversion's own memory. An AIFF of 48,000 Hz 16-bit samples, its audio the same as that of a WAV of the same samples, and its tempo read from its `ID3 ` chunk |
 | a source appended to or written in place between its open and its conversion's end fails the conversion; one replaced is converted as it was opened, and the next open is of the new file | on the cache alone: the comparison of the source's facts at a conversion's end. Each change is made after the facts are taken and before the first sample is read. The time alone moved fails it too; a file left as it was is converted. A file renamed over the path does not touch the one that is open, so its conversion is whole and right |
-| a source changed part of the way through its conversion is treated as one changed before it: an append and a write in place fail it, one replaced is converted whole | on the cache alone, the conversion held between two chunks with at least a tenth of the file made |
+| a source changed part of the way through its conversion is treated as one changed before it: an append and a write in place fail it, one replaced is converted whole | on the cache alone, the conversion held between two chunks with at least a tenth of the file made; one that ended before it was held is made again |
+| a folder's listing told to stop ends at the file it is at, not at the folder's end | on the host alone: 400 files, told after five were read; one that ended first is begun again |
 | two opens of one fid outstanding together leave it one: what the later to finish made is let go, of a converted file and of a folder | on the host alone, since core's client sends one open a fid: both are asked before either is answered, and one close lets the track go. |
 | what a deck does not take is served as it is; a source that changes is another track at its next open, and an open file's bytes do not change | a 64,000 Hz file byte for byte; a header that counts more audio than its file holds; a source rewritten under an open file whose conversion had ended |
 | converted tracks are held up to the limit: past it the one opened longest ago goes first, never one that is open | the limit, at a close, at an open and when it is set |
