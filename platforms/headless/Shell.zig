@@ -7,7 +7,9 @@
 //!     this ...               this computer: uid, name, port, interface, address, discovery
 //!     unkept TEXT            why nothing set is kept in this run, after `this`, while so
 //!     share ...              the library's name in the tree, connections
-//!     roots N                then a `root` line each: uid, name, standing, where it is
+//!     roots N                then a `root` line each: uid, name, standing, its files found, where it is
+//!     files N ...            the audio files found: how many, their order, the first of those
+//!                            shown; then a `file` line each, once `rows` asked for some
 //!     devices N              then a `device` line each: uid, kind, name, address, heard, paired
 //!     networks N             then a `network` line each: the interface's name and its address
 //!     pairing ...            this computer's code while one is shown; an outward pairing
@@ -37,6 +39,7 @@ const Seen = struct {
     this: u32 = 0,
     share: u32 = 0,
     roots: u32 = 0,
+    files: u32 = 0,
     devices: u32 = 0,
     networks: u32 = 0,
     pairing: u32 = 0,
@@ -201,7 +204,25 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
             seen.roots = read.generation;
             try out.print("roots {d}\n", .{read.len});
             for (roots[0..read.len]) |*r| {
-                try out.print("root {s} name=\"{s}\" standing={t} folder=\"{s}\"\n", .{ &State.uidText(r.uid), r.name.slice(), r.standing, r.folder.slice() });
+                try out.print("root {s} name=\"{s}\" standing={t} files={d} scanning={s} folder=\"{s}\"\n", .{ &State.uidText(r.uid), r.name.slice(), r.standing, r.files, yes(r.scanning), r.folder.slice() });
+            }
+        } else self.woken.set(self.io);
+    }
+    if (state.files.generation() != seen.files) {
+        var files: State.Files = undefined;
+        if (state.files.read(&files)) |generation| {
+            seen.files = generation;
+            try out.print("files {d} sort={t} down={s} first={d}\n", .{ files.count, files.column, yes(files.down), files.first });
+            for (files.rows[0..files.len]) |*f| {
+                try out.print("file title=\"{s}\" artist=\"{s}\" album=\"{s}\" tempo={d}.{d:0>6} rating={d} length_ms={d} format={s} rate={d} bits={d} refused={s} file=\"{s}\" folder=\"{s}\"\n", .{
+                    f.title.slice(),                                       f.artist.slice(),
+                    f.album.slice(),                                       f.tempo_micro_bpm / 1_000_000,
+                    f.tempo_micro_bpm % 1_000_000,                         f.rating,
+                    f.length_ms orelse 0,                                  if (f.format.len != 0) f.format.slice() else "none",
+                    f.rate_hz,                                             f.bits,
+                    if (f.refusal.len != 0) f.refusal.slice() else "none", f.file.slice(),
+                    f.folder.slice(),
+                });
             }
         } else self.woken.set(self.io);
     }
@@ -305,7 +326,7 @@ test "a line posts its command, what is published is written as lines, a line th
     defer if (!stopped) {
         _ = talking.cancel(io) catch {};
     };
-    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nadd /Music/A \nadd /Music/not there\r\nshow_code\n");
+    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nadd /Music/A \nadd /Music/not there\r\nshow_code\nsort tempo down\n");
 
     // a line longer than any command is refused whole: what follows its first bytes is not
     // read as a command, and the next line is
@@ -327,6 +348,7 @@ test "a line posts its command, what is published is written as lines, a line th
         " name=\"Booth\" ",
         " connections=0\n",
         "roots 0\n",
+        "files 0 sort=tempo down=yes first=0\n",
         "devices 0\n",
         "refused serve --root x: no such command\n",
         "refused pair nowhere 123456: something given is not what it takes\n",

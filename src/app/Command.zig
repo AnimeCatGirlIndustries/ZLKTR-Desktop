@@ -18,6 +18,16 @@ pub const Command = union(enum) {
     add: State.Path,
     /// `remove ROOT`: a folder served no longer, by its uid.
     remove: Uid,
+    /// `scan`: every root's folders walked, and its new and changed files read.
+    scan,
+    /// `rescan`: the same, with every file read again.
+    rescan,
+    /// `stop_scan`: every scan ended where it is.
+    stop_scan,
+    /// `sort COLUMN` or `sort COLUMN down`: the order of the files.
+    sort: struct { column: State.Files.Column, down: bool = false },
+    /// `rows N`: the files shown are those from the one at N on, the first being 0.
+    rows: u32,
     /// `port N`: the TCP port served on; 0 for any free one.
     port: u16,
     /// `announce INTERFACE`, or `announce` alone for none: where discovery runs.
@@ -101,6 +111,19 @@ pub const Command = union(enum) {
             if (rest.len == 0) return error.Missing;
             return .{ .remove = Uid.parse(rest) orelse return error.Wrong };
         }
+        if (eql(word, "scan")) return .scan;
+        if (eql(word, "rescan")) return .rescan;
+        if (eql(word, "stop_scan")) return .stop_scan;
+        if (eql(word, "sort")) {
+            if (rest.len == 0) return error.Missing;
+            const column, const way = two(rest) orelse .{ rest, "" };
+            if (way.len != 0 and !eql(way, "down")) return error.Wrong;
+            return .{ .sort = .{ .column = std.meta.stringToEnum(State.Files.Column, column) orelse return error.Wrong, .down = way.len != 0 } };
+        }
+        if (eql(word, "rows")) {
+            if (rest.len == 0) return error.Missing;
+            return .{ .rows = value.number(u32, rest) orelse return error.Wrong };
+        }
         if (eql(word, "port")) {
             if (rest.len == 0) return error.Missing;
             return .{ .port = value.port(rest) orelse return error.Wrong };
@@ -149,6 +172,12 @@ test "each command's line" {
     try t.expectEqualStrings("Studio Mac", (try Command.parse("name Studio Mac")).name.slice());
     try t.expectEqualStrings("/Music/Sets of 2026", (try Command.parse("  add /Music/Sets of 2026")).add.slice());
     try t.expectEqual(Uid.from(0xa7), (try Command.parse("remove 00000000000000a7")).remove);
+    try t.expect(try Command.parse("scan") == .scan);
+    try t.expect(try Command.parse("rescan") == .rescan);
+    try t.expect(try Command.parse("stop_scan") == .stop_scan);
+    try t.expectEqual(State.Files.Column.tempo, (try Command.parse("sort tempo")).sort.column);
+    try t.expect((try Command.parse("sort artist down")).sort.down);
+    try t.expectEqual(4096, (try Command.parse("rows 4096")).rows);
     try t.expectEqual(@as(u16, 5641), (try Command.parse("port 5641")).port);
     try t.expectEqualStrings("en0", (try Command.parse("announce en0")).announce.?.slice());
     try t.expect((try Command.parse("announce")).announce == null);
@@ -203,6 +232,11 @@ test "a line that is no command says why" {
     try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:0 123456"));
     try t.expectError(error.Missing, Command.parse("fetch 00000000000000a7"));
     try t.expectError(error.Wrong, Command.parse("port many"));
+    try t.expectError(error.Missing, Command.parse("sort"));
+    try t.expectError(error.Wrong, Command.parse("sort colour"));
+    try t.expectError(error.Wrong, Command.parse("sort title up"));
+    try t.expectError(error.Missing, Command.parse("rows"));
+    try t.expectError(error.Wrong, Command.parse("rows -1"));
     // the settings would give it back as two lines
     try t.expectError(error.Wrong, Command.parse("announce en0\nport = 1"));
     // not another folder in its place

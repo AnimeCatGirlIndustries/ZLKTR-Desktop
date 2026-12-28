@@ -85,8 +85,18 @@ const Shell = struct {
         while (true) if (self.app.state.networks.read(into)) |got| return into[0..got.len];
     }
 
+    /// The roots as published with no scan of any under way: each has one as it is served.
     fn roots(self: *Shell, into: *[State.roots_most]State.Root) []State.Root {
-        while (true) if (self.app.state.roots.read(into)) |got| return into[0..got.len];
+        for (0..500) |_| {
+            if (self.app.state.roots.read(into)) |got| {
+                const all = into[0..got.len];
+                for (all) |*root| {
+                    if (root.scanning) break;
+                } else return all;
+            }
+            self.io.sleep(.fromMilliseconds(10), .awake) catch break;
+        }
+        @panic("a scan is still under way after five seconds");
     }
 
     /// A folder added, as it is then published.
@@ -344,6 +354,104 @@ test "a folder that goes is away until it is back, with others served beside it,
     try shell.post(try std.fmt.bufPrint(&path_buffer, "remove {s}", .{&State.uidText(disk.uid)}));
     try shell.hear("removed disk: ");
     try testing.expectEqualDeep(@as([]const State.Root, &.{stays}), shell.roots(&into));
+}
+
+test "a root is scanned as it is served, and on asking; the files are published in the order chosen from the row asked for; one stopped is said, and a root removed takes its files" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    const count = 1500;
+    {
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(testing.allocator);
+        try T.wavOf(&bytes, 48_000, 48, "0000 title");
+        const at = std.mem.indexOf(u8, bytes.items, "0000 title").?;
+        for (0..count) |i| {
+            var digits: [4]u8 = undefined;
+            _ = std.fmt.bufPrint(&digits, "{d:0>4}", .{i}) catch unreachable;
+            bytes.items[at..][0..4].* = digits;
+            try music.tmp.dir.writeFile(io, .{ .sub_path = "f" ++ digits ++ ".wav", .data = bytes.items });
+        }
+    }
+    try shell.start();
+    defer shell.stop();
+    const root = try shell.add(try music.real(io));
+    var into: [State.roots_most]State.Root = undefined;
+    try testing.expectEqual(count, shell.roots(&into)[0].files);
+    try shell.hear(std.fmt.comptimePrint(": {0d} audio files met, {0d} read\n", .{count}));
+    // no row is published before one is asked for
+    try testing.expectEqual(count, shell.read("files").count);
+    try testing.expectEqual(0, shell.read("files").len);
+
+    try shell.post("sort title down");
+    try shell.post("rows 1490");
+    try shell.post("name Asked");
+    try shell.hear("name is \"Asked\"");
+    const files = shell.read("files");
+    try testing.expectEqual(1490, files.first);
+    try testing.expectEqual(10, files.len);
+    try testing.expectEqualStrings("0009 title", files.rows[0].title.slice());
+    try testing.expectEqualStrings("0000 title", files.rows[9].title.slice());
+
+    // known at its version, none is read; one begun in another's place says nothing of that one
+    try shell.post("scan");
+    try shell.hear(std.fmt.comptimePrint(": {d} audio files met, 0 read\n", .{count}));
+    try shell.drain();
+    shell.said.clearRetainingCapacity();
+    try shell.post("rescan");
+    try shell.post("rescan");
+    try shell.post("stop_scan");
+    try shell.hear("scan stopped, ");
+    _ = shell.roots(&into);
+    try testing.expectEqual(1, std.mem.count(u8, shell.said.items, "scan"));
+    try testing.expectEqual(count, shell.read("files").count);
+
+    try shell.post("rescan");
+    var line_buffer: [64]u8 = undefined;
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "remove {s}", .{&State.uidText(root.uid)}));
+    try shell.hear("removed ");
+    try testing.expectEqual(0, shell.read("files").count);
+}
+
+test "a controller lists and reads while a root is scanned" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(testing.allocator);
+    try T.wavOf(&bytes, 48_000, 48, null);
+    var name: [16]u8 = undefined;
+    for (0..1000) |i| try music.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "f{d:0>4}.wav", .{i}), .data = bytes.items });
+    try shell.start();
+    defer shell.stop();
+    const root = try shell.add(try music.real(io));
+    var into: [State.roots_most]State.Root = undefined;
+    _ = shell.roots(&into);
+    try shell.post("show_code");
+    try shell.hear("shown: a minute");
+    var remote = try Remote.init(io, testing.allocator, try connect(io, shell.read("this").port));
+    defer remote.deinit();
+    _ = try remote.open(.from(0xA7), "", .{ .code = &shell.read("pairing").code.? }, freshRandom(io), T.controller_msize);
+    var path_buffer: [128]u8 = undefined;
+    var first: ?[]u8 = null;
+    defer if (first) |held| testing.allocator.free(held);
+    // each turn a scan is begun again, so one is under way at every read
+    for (0..20) |i| {
+        try shell.post("rescan");
+        const got = try T.readPath(&remote, try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/{s}/f{d:0>4}.wav", .{ &shell.read("share").library, root.name.slice(), i * 50 }));
+        const wanted = first orelse {
+            first = got;
+            continue;
+        };
+        defer testing.allocator.free(got);
+        try testing.expectEqualSlices(u8, wanted, got);
+    }
+    _ = shell.roots(&into);
+    try testing.expectEqual(1000, shell.read("files").count);
 }
 
 fn noListener(_: Io.net.IpAddress) anyerror!Io.net.Server {

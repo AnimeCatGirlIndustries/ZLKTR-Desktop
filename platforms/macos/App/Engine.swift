@@ -12,6 +12,7 @@ final class Engine {
     private(set) var this = This()
     private(set) var connections = 0
     private(set) var roots: [Root] = []
+    private(set) var files = Files()
     private(set) var pairing = Pairing()
     private(set) var devices: [Device] = []
     private(set) var networks: [Network] = []
@@ -23,6 +24,8 @@ final class Engine {
 
     @ObservationIgnored private static weak var open: Engine?
     @ObservationIgnored private var lines = 0
+    /// Where the files' window is copied to at each read.
+    @ObservationIgnored private var fileRows = [ZlFile](repeating: ZlFile(), count: Files.windowMost)
 
     /// Starts the application with its files in `data`. Nil when it started; else why it
     /// did not, in words to show. With `loopback` it listens on this computer alone.
@@ -45,13 +48,15 @@ final class Engine {
     }
 
     /// A command, as its line (docs/spec/app.md). One the application could not take is
-    /// shown where what it says is shown.
-    func post(_ line: String) {
+    /// shown where what it says is shown, and false.
+    @discardableResult
+    func post(_ line: String) -> Bool {
         let bytes = Array(line.utf8)
         let why = bytes.withUnsafeBufferPointer { bytes in
             bytes.withMemoryRebound(to: CChar.self) { zl_post($0.baseAddress, $0.count) }
         }
         if let why { say(nil, "refused \(line): \(String(cString: why))") }
+        return why == nil
     }
 
     /// Reads each section and takes each event. A section that met a write keeps what was
@@ -68,6 +73,11 @@ final class Engine {
         var roots = [ZlRoot](repeating: ZlRoot(), count: Int(ZL_ROOTS_MOST))
         var count = zl_read_roots(&roots)
         if count >= 0 { self.roots = roots.prefix(Int(count)).map(Root.init) } else { again = true }
+        var files = ZlFiles()
+        if zl_read_files(&files, &fileRows) {
+            let read = Files(files, fileRows)
+            if read != self.files { self.files = read }
+        } else { again = true }
         var devices = [ZlDevice](repeating: ZlDevice(), count: Int(ZL_DEVICES_MOST))
         count = zl_read_devices(&devices)
         if count >= 0 { self.devices = devices.prefix(Int(count)).map(Device.init) } else { again = true }

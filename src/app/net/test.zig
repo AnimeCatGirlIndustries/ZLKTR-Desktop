@@ -456,7 +456,7 @@ test "roots come and go while a controller is connected: each is a folder of aud
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "more/crate/deep.wav", .data = "deep" });
     var converted: std.ArrayList(u8) = .empty;
     defer converted.deinit(testing.allocator);
-    try wavOf(&converted, 48_000, 60_000, false);
+    try T.wavOf(&converted, 48_000, 60_000, null);
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "more/long.wav", .data = converted.items });
 
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
@@ -544,7 +544,7 @@ test "a root removed whose last file is closed while its conversion is being sto
     var wav: std.ArrayList(u8) = .empty;
     defer wav.deinit(testing.allocator);
     // hundreds of chunks: the conversion is still at work when it is stopped
-    try wavOf(&wav, 48_000, 48_000 * 30, false);
+    try T.wavOf(&wav, 48_000, 48_000 * 30, null);
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "more/long.wav", .data = wav.items });
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
     defer _ = server.cancel(io) catch {};
@@ -789,37 +789,6 @@ const form_tags = core.audio.form_tags;
 const converting = core.audio.converting;
 const Converting = converting.Converting(@import("zlktr_mp3").Decoder);
 
-/// A 16-bit stereo WAV at `rate` of `frames` frames, a sawtooth left and half its negative
-/// right; with `tagged`, an ID3 chunk after the audio holding a tempo, a title and a cover.
-fn wavOf(list: *std.ArrayList(u8), rate: u32, frames: u32, tagged: bool) !void {
-    const a = testing.allocator;
-    var word: [4]u8 = undefined;
-    try list.appendSlice(a, "RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00");
-    std.mem.writeInt(u32, &word, rate, .little);
-    try list.appendSlice(a, &word);
-    std.mem.writeInt(u32, &word, rate * 4, .little);
-    try list.appendSlice(a, &word);
-    try list.appendSlice(a, "\x04\x00\x10\x00data");
-    std.mem.writeInt(u32, &word, frames * 4, .little);
-    try list.appendSlice(a, &word);
-    for (0..frames) |i| {
-        const left: i16 = @intCast(@as(i32, @intCast(i * 257 % 60_000)) - 30_000);
-        std.mem.writeInt(i16, word[0..2], left, .little);
-        std.mem.writeInt(i16, word[2..4], -@divTrunc(left, 2), .little);
-        try list.appendSlice(a, &word);
-    }
-    if (!tagged) return;
-    // an ID3v2.3 tag of three frames, each a name, a length, two flag bytes and a body
-    const tag_frames = "TBPM\x00\x00\x00\x04\x00\x00\x00126" ++ "TIT2\x00\x00\x00\x07\x00\x00\x00A song" ++
-        "APIC\x00\x00\x00\x17\x00\x00\x00image/jpeg\x00\x03\x00\xff\xd8cover\xff\xd9";
-    try list.appendSlice(a, "id3 ");
-    std.mem.writeInt(u32, &word, 10 + tag_frames.len, .little);
-    try list.appendSlice(a, &word);
-    try list.appendSlice(a, "ID3\x03\x00\x00\x00\x00\x00" ++ .{tag_frames.len});
-    try list.appendSlice(a, tag_frames);
-    if (tag_frames.len & 1 == 1) try list.append(a, 0);
-}
-
 /// A FLAC of `count` frames of 4,096 samples, 48,000 Hz, 16 bits, stereo: frame `i` holds
 /// `i + 1` on the left and twice its negative on the right. A tempo and a title in its
 /// comments, and a cover.
@@ -969,12 +938,12 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     // 48,000 Hz: converted. Several chunks, and several reads at a deck's 64 KiB.
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(testing.allocator);
-    try wavOf(&source, 48_000, 60_000, true);
+    try T.wavOf(&source, 48_000, 60_000, "A song");
     try folder.tmp.dir.createDirPath(io, "crate");
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/song.wav", .data = source.items });
     var plain: std.ArrayList(u8) = .empty;
     defer plain.deinit(testing.allocator);
-    try wavOf(&plain, 44_100, 5000, false);
+    try T.wavOf(&plain, 44_100, 5000, null);
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "plain.wav", .data = plain.items });
 
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
@@ -1067,7 +1036,7 @@ test "an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps plac
     // the same samples as a WAV: its audio is the AIFF's, whatever order the bytes lie in
     var wav: std.ArrayList(u8) = .empty;
     defer wav.deinit(testing.allocator);
-    try wavOf(&wav, 48_000, 60_000, false);
+    try T.wavOf(&wav, 48_000, 60_000, null);
     var same: std.ArrayList(u8) = .empty;
     defer same.deinit(testing.allocator);
     try pageForm(wav.items, 0, &same);
@@ -1119,11 +1088,11 @@ test "what a deck does not take is served as it is; a source that changes is ano
     // 64,000 Hz is no rate a deck takes
     var odd: std.ArrayList(u8) = .empty;
     defer odd.deinit(testing.allocator);
-    try wavOf(&odd, 64_000, 3000, true);
+    try T.wavOf(&odd, 64_000, 3000, "A song");
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "odd.wav", .data = odd.items });
     var first: std.ArrayList(u8) = .empty;
     defer first.deinit(testing.allocator);
-    try wavOf(&first, 48_000, 20_000, false);
+    try T.wavOf(&first, 48_000, 20_000, null);
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = first.items });
 
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
@@ -1161,7 +1130,7 @@ test "what a deck does not take is served as it is; a source that changes is ano
     // the source is written again, longer, while the first open stands
     var second: std.ArrayList(u8) = .empty;
     defer second.deinit(testing.allocator);
-    try wavOf(&second, 48_000, 30_000, false);
+    try T.wavOf(&second, 48_000, 30_000, null);
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = second.items });
     const later = try remote.openPath(path);
     var expected_now: std.ArrayList(u8) = .empty;
@@ -1194,7 +1163,7 @@ test "converted tracks are held up to the limit: past it the one opened longest 
     inline for (.{ "a.wav", "b.wav", "c.wav" }, 0..) |name, i| {
         var source: std.ArrayList(u8) = .empty;
         defer source.deinit(testing.allocator);
-        try wavOf(&source, 44_100, 10_000 + 1000 * @as(u32, i), false);
+        try T.wavOf(&source, 44_100, 10_000 + 1000 * @as(u32, i), null);
         try folder.tmp.dir.writeFile(io, .{ .sub_path = name, .data = source.items });
     }
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
@@ -1254,7 +1223,7 @@ test "a track nobody has open is let go while it is still being made, and a read
     // long enough that its conversion is many chunks
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(testing.allocator);
-    try wavOf(&source, 48_000, 2_000_000, false);
+    try T.wavOf(&source, 48_000, 2_000_000, null);
     try tmp.dir.writeFile(io, .{ .sub_path = "long.wav", .data = source.items });
     var cache: Converted = .{ .io = io, .gpa = testing.allocator };
     defer cache.clear();
@@ -1303,7 +1272,7 @@ test "a source appended to or written in place between its open and its conversi
     const gpa = testing.allocator;
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(gpa);
-    try wavOf(&source, 48_000, 20_000, false);
+    try T.wavOf(&source, 48_000, 20_000, null);
     var other: std.ArrayList(u8) = .empty;
     defer other.deinit(gpa);
     try other.appendSlice(gpa, source.items);
@@ -1373,7 +1342,7 @@ test "a source changed part of the way through its conversion is treated as one 
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(gpa);
     // a conversion of hundreds of chunks: there is a middle to find
-    try wavOf(&source, 48_000, 2_000_000, false);
+    try T.wavOf(&source, 48_000, 2_000_000, null);
     // a conversion whose audio was all made before the lock was had says nothing: it is made again
     changes: for ([_]enum { appended, written_in_place, replaced }{ .appended, .written_in_place, .replaced }) |change| for (0..20) |_| {
         errdefer std.debug.print("the source {s}\n", .{@tagName(change)});
@@ -1435,7 +1404,7 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
     defer folder.close(io);
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(gpa);
-    try wavOf(&source, 48_000, 100, false);
+    try T.wavOf(&source, 48_000, 100, null);
     var name: [16]u8 = undefined;
     const files = 400;
     for (0..files) |i| try folder.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "{d}.wav", .{i}), .data = source.items });
@@ -1499,7 +1468,7 @@ test "a folder is read a piece at a time: its open reads no file, a read makes t
     defer folder.close(io);
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(gpa);
-    try wavOf(&source, 48_000, 100, false);
+    try T.wavOf(&source, 48_000, 100, null);
     var name: [16]u8 = undefined;
     const files = 40;
     for (0..files) |i| try folder.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "{d}.wav", .{i}), .data = source.items });
@@ -1673,7 +1642,7 @@ test "two opens of one fid outstanding together leave it one: what the later to 
     defer folder.close(io);
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(gpa);
-    try wavOf(&source, 48_000, 20_000, false);
+    try T.wavOf(&source, 48_000, 20_000, null);
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = source.items });
 
     // the host alone, with no client: core's own sends one open a fid. Its connection holds

@@ -147,8 +147,38 @@ export fn zl_read_roots(out: [*c]c.ZlRoot) c_int {
         .folder = text(c.ZL_PATH_MOST, root.folder.slice()),
         .folder_len = root.folder.len,
         .standing = @backingInt(root.standing),
+        .files = root.files,
+        .scanning = root.scanning,
     };
     return @intCast(read.len);
+}
+
+export fn zl_read_files(out: [*c]c.ZlFiles, rows: [*c]c.ZlFile) bool {
+    var files: State.Files = undefined;
+    _ = (application() orelse return false).state.files.read(&files) orelse return false;
+    out.* = .{ .count = files.count, .first = files.first, .len = files.len, .column = @backingInt(files.column), .down = files.down };
+    for (files.rows[0..files.len], 0..) |*file, i| rows[i] = .{
+        .title = text(c.ZL_SHOWN_MOST, file.title.slice()),
+        .title_len = file.title.len,
+        .artist = text(c.ZL_SHOWN_MOST, file.artist.slice()),
+        .artist_len = file.artist.len,
+        .album = text(c.ZL_SHOWN_MOST, file.album.slice()),
+        .album_len = file.album.len,
+        .file = text(c.ZL_SHOWN_MOST, file.file.slice()),
+        .file_len = file.file.len,
+        .folder = text(c.ZL_SHOWN_MOST, file.folder.slice()),
+        .folder_len = file.folder.len,
+        .refusal = text(c.ZL_REFUSAL_MOST, file.refusal.slice()),
+        .refusal_len = file.refusal.len,
+        .format = text(c.ZL_FORMAT_MOST, file.format.slice()),
+        .format_len = file.format.len,
+        .tempo_micro_bpm = file.tempo_micro_bpm,
+        .rate_hz = file.rate_hz,
+        .length_ms = file.length_ms orelse 0,
+        .bits = file.bits,
+        .rating = file.rating,
+    };
+    return true;
 }
 
 export fn zl_read_pairing(out: [*c]c.ZlPairing) bool {
@@ -224,10 +254,14 @@ comptime {
     std.debug.assert(c.ZL_NETWORKS_MOST == State.networks_most);
     std.debug.assert(c.ZL_EVENT_MOST == State.Event.text_most);
     std.debug.assert(c.ZL_CODE_DIGITS == State.Pairing.digits);
+    std.debug.assert(c.ZL_SHOWN_MOST == State.Files.Shown.max);
+    std.debug.assert(c.ZL_REFUSAL_MOST == @FieldType(State.File, "refusal").max);
+    std.debug.assert(c.ZL_FORMAT_MOST == @FieldType(State.File, "format").max);
+    std.debug.assert(c.ZL_WINDOW_MOST == State.Files.window_most);
     std.debug.assert(c.ZL_UID_DIGITS == @typeInfo(@TypeOf(State.uidText(0))).array.len);
     for (std.meta.tags(@FieldType(State.Device, "kind"))) |kind| std.debug.assert(@tagName(kind).len <= c.ZL_KIND_MOST);
     // Every function exported here has the type the header declares for it.
-    for (.{ "zl_open", "zl_close", "zl_post", "zl_read_this", "zl_read_connections", "zl_read_roots", "zl_read_pairing", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
+    for (.{ "zl_open", "zl_close", "zl_post", "zl_read_this", "zl_read_connections", "zl_read_roots", "zl_read_files", "zl_read_pairing", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
         const here = @TypeOf(@field(Bridge, name));
         const declared = @TypeOf(@field(c, name));
         if (here != declared) @compileError(name ++ " is " ++ @typeName(here) ++ " here and " ++ @typeName(declared) ++ " in zlktr.h");

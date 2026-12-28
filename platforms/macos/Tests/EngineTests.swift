@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import ZLKTR
 
@@ -42,7 +43,7 @@ final class EngineTests: XCTestCase {
         let music = data.appending(path: "Music", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: music, withIntermediateDirectories: false)
         engine.post("add \(music.path(percentEncoded: false))")
-        try await until("the folder served") { engine.roots.first?.standing == .served }
+        try await until("the folder served") { engine.roots.first.map { $0.standing == .served && !$0.scanning } ?? false }
         let root = engine.roots[0]
         XCTAssertEqual(root.name, "Music")
         XCTAssertEqual(root.uid.count, 16)
@@ -57,6 +58,82 @@ final class EngineTests: XCTestCase {
         try await until("the folder served again") { again.roots == [root] }
         again.post("remove \(root.uid)")
         try await until("the folder removed") { again.roots.isEmpty }
+    }
+
+    func testAFoldersFilesAreReadAWindowAtATimeInTheOrderAskedFor() async throws {
+        let music = data.appending(path: "Music", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: music, withIntermediateDirectories: false)
+        for i in 0..<300 { try Data().write(to: music.appending(path: "\(i).wav")) }
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        defer { engine.close() }
+        engine.post("add \(music.path(percentEncoded: false))")
+        try await until("the files found") { engine.files.count == 300 && engine.roots.first?.scanning == false }
+        XCTAssertEqual(engine.roots[0].files, 300)
+        XCTAssertTrue(engine.files.rows.isEmpty)
+
+        engine.post("sort file down")
+        engine.post("rows 200")
+        try await until("the window") { engine.files.first == 200 && engine.files.rows.count == 100 }
+        XCTAssertEqual(engine.files.column, "file")
+        XCTAssertTrue(engine.files.down)
+        // by number, as a person reads names
+        XCTAssertEqual(engine.files.file(at: 299)?.file, "0.wav")
+        XCTAssertEqual(engine.files.file(at: 200)?.file, "99.wav")
+        XCTAssertNil(engine.files.file(at: 199))
+        XCTAssertEqual(engine.files.file(at: 299)?.folder, "Music")
+        XCTAssertEqual(engine.files.file(at: 299)?.refusal.isEmpty, false)
+    }
+
+    func testTheTableDrawsTheFilesItIsScrolledTo() async throws {
+        let music = data.appending(path: "Music", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: music, withIntermediateDirectories: false)
+        for i in 0..<300 { try Data().write(to: music.appending(path: "\(i).wav")) }
+        let engine = Engine()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: TracksView().environment(engine))
+        // drawn before the application is started, as the program's own window is
+        window.layoutIfNeeded()
+        defer { window.close() }
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        defer { engine.close() }
+        engine.post("add \(music.path(percentEncoded: false))")
+
+        func tableIn(_ view: NSView) -> NSTableView? {
+            view as? NSTableView ?? view.subviews.lazy.compactMap(tableIn).first
+        }
+        let table = try XCTUnwrap(tableIn(window.contentView!))
+        func drawn(_ row: Int) -> String? {
+            window.layoutIfNeeded()
+            return (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView)?.textField?.stringValue
+        }
+        try await until("the first row drawn") { table.numberOfRows == 300 && drawn(0) == "0.wav" }
+        table.scrollRowToVisible(299)
+        try await until("the last row drawn") { drawn(299) == "299.wav" }
+        // the order a person asks for by a column's head
+        table.sortDescriptors = [NSSortDescriptor(key: "title", ascending: false)]
+        try await until("the order turned") { drawn(299) == "0.wav" }
+    }
+
+    func testTheColumnsAreTheLibrarysInItsOrder() async throws {
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        defer { engine.close() }
+        for column in Files.columns.reversed() {
+            engine.post("sort \(column)")
+            try await until(column) { engine.files.column == column }
+        }
+        XCTAssertNil(engine.activity.first { $0.number == nil })
+    }
+
+    func testTheWindowAskedForHasTheRowsOnScreen() {
+        XCTAssertEqual(Files.windowStart(showing: 0..<30, of: 5000, asked: nil), 0)
+        // held while every row on screen is in it, else asked for with them in its middle
+        XCTAssertEqual(Files.windowStart(showing: 98..<128, of: 5000, asked: 0), 0)
+        XCTAssertEqual(Files.windowStart(showing: 99..<129, of: 5000, asked: 0), 50)
+        XCTAssertEqual(Files.windowStart(showing: 49..<79, of: 5000, asked: 50), 0)
+        XCTAssertEqual(Files.windowStart(showing: 4980..<5010, of: 5000, asked: 4880), 4880)
     }
 
     func testAWrongLineOfTheSettingsIsShownForAsLongAsItIsThere() async throws {

@@ -26,6 +26,10 @@
 #define ZL_NETWORKS_MOST 8
 #define ZL_EVENT_MOST 506
 #define ZL_CODE_DIGITS 6
+#define ZL_SHOWN_MOST 128
+#define ZL_REFUSAL_MOST 24
+#define ZL_FORMAT_MOST 8
+#define ZL_WINDOW_MOST 128
 
 /* This computer on the network. A uid is its text, as a command names it: always
    ZL_UID_DIGITS hexadecimal digits, lower case, with no length beside it. */
@@ -50,7 +54,41 @@ typedef struct {
     char folder[ZL_PATH_MOST];
     uint16_t folder_len;
     uint8_t standing; /* 0 opening, 1 served, 2 away */
+    uint32_t files;   /* its audio files, as its last scans found them */
+    bool scanning;
 } ZlRoot;
+
+/* The folders' audio files, and which of them are the rows given: `len` from the one at
+   `first`, counted from 0, in the order of `column`. */
+typedef struct {
+    uint32_t count;
+    uint32_t first;
+    uint32_t len;
+    uint8_t column; /* title, artist, album, tempo, rating, length, format, rate, bits, file, folder */
+    bool down;
+} ZlFiles;
+
+typedef struct {
+    char title[ZL_SHOWN_MOST]; /* its tag's, or the file's name */
+    uint16_t title_len;
+    char artist[ZL_SHOWN_MOST];
+    uint16_t artist_len;
+    char album[ZL_SHOWN_MOST];
+    uint16_t album_len;
+    char file[ZL_SHOWN_MOST];
+    uint16_t file_len;
+    char folder[ZL_SHOWN_MOST]; /* what a controller lists its root as, and the folders to it */
+    uint16_t folder_len;
+    char refusal[ZL_REFUSAL_MOST]; /* why no controller plays it, a word */
+    uint16_t refusal_len;          /* 0 for one that plays */
+    char format[ZL_FORMAT_MOST];
+    uint16_t format_len;
+    uint32_t tempo_micro_bpm; /* here and below, 0 where the file does not say */
+    uint32_t rate_hz;
+    uint64_t length_ms;
+    uint8_t bits;
+    uint8_t rating; /* in stars */
+} ZlFile;
 
 /* A device heard or paired. */
 typedef struct {
@@ -123,6 +161,8 @@ bool zl_read_connections(uint8_t *out);
 bool zl_read_pairing(ZlPairing *out);
 /* The folders added, into out[0..ZL_ROOTS_MOST): how many, or -1 when it met a write. */
 int zl_read_roots(ZlRoot *out);
+/* The files, and those of the window last asked for by `rows` into rows[0..ZL_WINDOW_MOST). */
+bool zl_read_files(ZlFiles *out, ZlFile *rows);
 /* The devices, into out[0..ZL_DEVICES_MOST): how many, or -1 when it met a write. */
 int zl_read_devices(ZlDevice *out);
 /* The networks, into out[0..ZL_NETWORKS_MOST): how many, or -1 when it met a write. */

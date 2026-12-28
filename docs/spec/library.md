@@ -1,6 +1,7 @@
 # The library on the desktop
 
-**Proposed, but for [Roots](#roots), which are served.** No database, scan or import exists in this repository. What a library is, its tables,
+**Proposed, but for [Roots](#roots), which are served, and [the scan](#the-scan), whose files are
+shown from memory.** No database or import exists in this repository. What a library is, its tables,
 its keys, its container and how libraries sync are core's
 (`../zlktr-core/docs/spec/tables.md`, `schema.md`, `container.md`, `drive.md`, `sync.md`,
 and `../zlktr-core/docs/library-plan.md` for what is built). This is what the desktop adds
@@ -15,7 +16,7 @@ around them and what it asks core to hold.
 | Serato's grid, cues and loops | core `tags`, `serato` | built |
 | A track's text: title, artist, album, genre, year, label, remixer, producer, comment, the key's text; its tempo, its rating in stars, its count of plays | core `tags.texts` | built, from ID3v2 in a WAV, an AIFF and an MP3, and from a FLAC's comments |
 | Text ordered the same on every device | core `sortkey` | built |
-| From a file's facts to its rows | core, import | planned |
+| From a file's facts to its rows | core `import` | built |
 | New, unchanged, changed, moved, missing | core, the scan's reconciliation | planned |
 | The tables; open and create; the statements; the browse; the write batch | core `zlktr_library` | open and create built; the tables proposed and unsettled; the rest planned |
 | The database as ops handed over and results taken later | core, the service | planned |
@@ -52,36 +53,57 @@ keeps the list ([app.md](app.md)); afterwards each is a row of the library's `ro
 
 ## The scan
 
-A job the owner starts for a root, as a task. It walks, reads, and reports; it decides
-nothing about rows.
+One walk of a root's folders, as a task the owner starts: when the root is served (added, found
+at a start, or back after it was away) and on asking. It reads what each audio file says of
+itself into the files table, and decides nothing about rows. Source: `src/app/Scan.zig`.
 
 ```
-walk a folder ─► for each regular file with a known extension
+walk a folder ─► for each regular file with a name core reads as audio (`import.isAudioName`)
+                   known at its size and time? then nothing more
                    open, and give core a source that reads at an offset
-                   core: header ─► audio region ─► audio key; the texts; Serato's objects; picture found
-                 ─► one Scanned value to the owner
+                   core's `import.read`: header ─► audio region ─► audio key; the texts
+                 ─► what the table shows of it, in the table
 ```
 
 | Rule | |
 |---|---|
-| Passed over | names beginning with a dot (so `.Spotlight-V100`, `.fseventsd`, `.Trashes` and `._*` on a drive, and `.zlktr`), links, anything not a regular file or a folder |
-| One file open at a time a scan; a scan a root | a slow disk is not hit from many tasks |
-| A file core refuses is still reported | with core's word, so the person sees why a controller will not load it |
-| A scan can be cancelled, and says how far it got | |
-| A scan never runs on the main thread or the owner | |
+| Passed over | names beginning with a dot (so `.Spotlight-V100`, `.fseventsd`, `.Trashes` and `._*` on a drive, and `.zlktr`), links, anything not a regular file or a folder. These are what no controller is served (`Serve.Root.takes`), and a name whose path is too long to be served is left out, and counted |
+| One file open at a time a scan; one scan a root | a slow disk is not hit from many tasks |
+| Each scan has a number, and speaks while that is its root's last | one begun in another's place ends the other. What a scan of a root removed, stopped or begun again says is not taken (`Files.current`) |
+| It ends between any two reads once it is to | told to stop, another begun, its root removed or away. A read the volume does not answer is waited for by its task alone |
+| A file is known by its size and its time, to the millisecond | taken from the open file before a byte of it is read. One known is not opened, one core refused among them. `rescan` reads every file |
+| A file or a folder that cannot be read is said | how many, and the first. What was known of a file stays, with core's word `read_failed`, and it is read at the next scan whatever its time; what lies below a folder not read stays as it was |
+| A file is gone only when a whole walk did not meet it | not after a scan that was stopped, and not for a root that is away |
+| A file core refuses is in the table | with core's word, so the person sees why a controller will not load it. A tag that does not hold together refuses nothing: the audio stands without its text |
+| A scan never runs on the main thread or the owner | what is served is not waited for by it, nor it by what is served |
 
-`Scanned` is the scan's whole output and the input of core's import: the path under its
-root, size and modification time, core's `audio.Header`, the audio key, the track's texts
-with its tempo, rating and count of plays as core's `tags.texts` read them, Serato's grid
-and markers as core decoded them, and where the picture lies.
+What import takes later is core's own (`import.trackRow`, `import.fileRow`): the scan reads a file
+by the function that will make its rows, and drops here what the table does not show, the audio
+key among it.
 
 ### Before the database
 
-The owner keeps the `Scanned` values in memory and publishes them as a table: title,
-artist, album, tempo, rating, length, format, rate, bits, file and folder, and core's word
-where a controller would refuse the file. It is ordered by core's sort key on the column
-chosen. Nothing is stored, and no row of any
-table is made: the tables are unsettled in core, and nothing here is built on them.
+The files table (`src/app/Files.zig`) is in memory, behind a lock that is held for work on memory
+alone: scans write it, and the owner publishes the window of it a shell asks for
+([app.md](app.md#published-state)). A row has a title, artist, album, tempo, rating, length,
+format, rate, bits, file and folder, and core's word where a controller would refuse the file. A
+file with no title goes by its name, and a text is kept to the 128 bytes that are shown.
+
+| Rule | |
+|---|---|
+| Ordered by the column chosen, up or down | a text by core's sort key with its English articles, a number by its size; a file without the value is after all that have it. Files alike are in the order of their paths, so the order is the same at every scan |
+| At most 200,000 files | what is past it is left out and said. A file takes about 370 bytes in all, by the process's memory before and after 50,000 of them |
+| A root removed takes its files; one that is away keeps them | |
+
+Nothing is stored, and no row of any table is made: the tables are unsettled in core, and nothing
+here is built on them. A start reads every file again.
+
+Measured on one computer with 50,000 generated files of a few hundred bytes on an external disk,
+a release build with safety: the first scan 10 s, one that reads every file again from the
+system's cache 1.5 s, one that found nothing changed 0.1 s, a stop under 1 ms, a sort 50 to 80 ms.
+A second process on the loopback, listing folders of 500 files and fetching files, 400 requests
+in all, took 2.3 ms (median) and 93 to 159 ms (most) with no scan, and 2.3 to 2.6 ms and 95 to
+107 ms while scans ran one after another. Real files are longer and their tags larger; no real library has been scanned.
 
 Roots are served to a controller as `lib/<library>/audio/<root>/…` ([net.md](net.md)), the
 path core's `tree.md` describes: a name for the wire. What the library stores is the root's uid and
@@ -97,7 +119,7 @@ served at `audio/` itself, a second root would change the path of every track.
 | The local library | `library.db` in the application's data directory, opened by core's `openLocal` (write-ahead log) |
 | SQLite | core's module `zlktr_library`, taken from core's package. Wanted with the write-ahead log, which `openLocal` needs, and with threads, which the service's thread needs; the package builds it with both off, and which options it offers a consumer is open in core (`../zlktr-core/docs/library-development.md`, decision 4) |
 | The service | one thread a library open, started by the owner; nothing else calls SQLite. Ops are handed over and results come back as messages |
-| Import | core's function turns a `Scanned` into rows; the owner hands the service a write batch |
+| Import | core's function turns what a file said into rows; the owner hands the service a write batch |
 | A scan after the first | core's reconciliation is asked, a file at a time, against the row found for its path |
 | The table a window shows | pages of core's capped copy, read by the ops below |
 
@@ -156,7 +178,7 @@ a mounted drive and a controller are its two implementations.
 
 | |
 |---|
-| All of it is unbuilt |
+| All of it but the roots, the scan and the files table is unbuilt |
 | Core's tables are unsettled, and every step past open and create waits on them: the questions are the open ones in core's library plan |
 | An MP3 has no audio key until core defines its region |
 | The track store is a proposal in core; its tables may change shape with it |

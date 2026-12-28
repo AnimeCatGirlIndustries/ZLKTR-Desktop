@@ -6,7 +6,8 @@ One application owner accepts [commands](spec/app.md), maintains device and
 folder state and publishes updates to the [macOS and headless shells](spec/shell.md).
 The application serves the [folders a person adds](spec/library.md#roots), announces itself over IPv4 and pairs
 with controllers on the local network. A controller can resume and read
-files while the pairing key is available. A file a deck plays is
+files while the pairing key is available. Each folder is [scanned](spec/library.md#the-scan) into
+a table of its audio files, in memory and shown on both shells. A file a deck plays is
 [served converted](spec/net.md#converted-files) to the deck's form, at its
 open; a deck stores such a file without decoding. The desktop has no durable
 play-report endpoint yet.
@@ -14,20 +15,13 @@ play-report endpoint yet.
 Run [local checks](../README.md) before changing the network path.
 Loopback tests cover the protocol. Xcode's tests drive the macOS program's
 side of the library. Neither verifies multicast permissions, physical
-playback or reconnect behavior, and none draws the window. See [network checks](spec/net.md) for the tested combinations.
+playback or reconnect behavior, and one draws a part of the window. See [network checks](spec/net.md) for the tested combinations.
 
-## Next change · cancellable scanning
+## Next change
 
-Follow the [library design](spec/library.md). Keep the first files table in
-memory and isolate it from the later database service.
-
-1. Give the scanner one open file at a time. Send a bounded result to the
-   owner. Test cancellation during a read, malformed tags, duplicate paths
-   and a removed root. A stale result cannot repopulate a removed root.
-2. Publish the requested window of sorted rows. Keep the interface responsive
-   while scanning. The shell posts a command when a folder is dropped.
-3. Exercise a large generated directory, cancel and restart. Check controller
-   access during scanning independently of the UI and sorting tests.
+None is chosen. Converting ahead for the prepare playlists waits for their paths, and the stored
+library for Core's tables; both are below. A folder dropped on the window is not taken yet, and
+nothing watches a folder for changes between scans.
 
 ## Dependencies and verification
 
@@ -42,7 +36,7 @@ memory and isolate it from the later database service.
 | Playback | [Audio isolation](spec/audio.md), loader and output device | Audition a track without interruption while scan and sync jobs run |
 | Deck view | Playback and Core's deck model and drawing commands | Compare the same inputs and frames with the emulator |
 
-Signing can proceed alongside scanning. The stored library must resolve
+Signing can proceed alongside. The stored library must resolve
 label semantics, undated sessions and merge precedence before writing
 interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.zon` names.
 
@@ -59,6 +53,8 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
   runs on Linux only, since macOS makes none. No test serves a name over 765 bytes:
   APFS holds none over 255, so the server's use of Core's name rule is by reading. No
   test would fail if the server named its library by another uid's text.
+- No real library has been scanned, and no slow or failing disk: the scan ran on generated
+  files. Neither the table's memory nor its scrolling was measured at 200,000 files.
 - Exercise headless discovery on a direct LAN, including late publication,
   lost links, re-pairing after restart and selection changes during a load.
 - Converting ahead for the prepare playlists waits for the library to supply

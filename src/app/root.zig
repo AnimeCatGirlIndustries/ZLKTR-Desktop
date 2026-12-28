@@ -18,6 +18,8 @@ test {
     _ = State;
     _ = @import("Store.zig");
     _ = @import("roots.zig");
+    _ = @import("Files.zig");
+    _ = @import("Scan.zig");
     _ = @import("value.zig");
     _ = net.Discovery;
     _ = @import("net/Serve.zig");

@@ -59,7 +59,8 @@ and says as lines on standard output. It has no flags and decides nothing.
 | `this uid=… name="…" port=… interface=… address=… discovery=…` | when the section moves |
 | `unkept TEXT` | after `this`, while nothing set is kept in this run: why |
 | `share library=… connections=…` | |
-| `roots N`, then `root UID name="…" standing=opening\|served\|away folder="…"` each | |
+| `roots N`, then `root UID name="…" standing=opening\|served\|away files=… scanning=yes\|no folder="…"` each | |
+| `files N sort=… down=yes\|no first=…`, then `file title="…" artist="…" album="…" tempo=… rating=… length_ms=… format=… rate=… bits=… refused=… file="…" folder="…"` each | rows once `rows` asked for some; 0 and `none` where the file does not say |
 | `devices N`, then `device UID kind=… name="…" address=…:… heard=yes\|no paired=yes\|no` each | |
 | `networks N`, then `network NAME address=…` each | |
 | `pairing code=… seconds=… tries=… outward=yes\|no`, or `pairing none outward=…` | |
@@ -90,7 +91,7 @@ the settings and signing are in [macos.md](macos.md).
 | `App/ZLKTRApp.swift` | the program's entry, its one window, and the application's life tied to the program's |
 | `App/Engine.swift` | the library as the views see it: the sections last read, the activity, `post` |
 | `App/Sections.swift` | each section as a Swift value, made from the header's struct |
-| `App/ContentView.swift` | the window's views |
+| `App/ContentView.swift`, `App/TracksView.swift` | the window's views |
 | `Tests/` | the program's tests |
 
 | Topic | |
@@ -99,25 +100,27 @@ the settings and signing are in [macos.md](macos.md).
 | Commands and state | plain C functions. Swift posts a command as its line of text, the same line the headless shell reads, and is given why if it was not taken; it copies each section out and takes each event. Swift names nothing of Core's or of `src/app` |
 | The header is checked, not trusted | the Zig build translates `zlktr.h`; `Bridge.zig` fills the header's own structs and compares, at compile time, every function it exports with the header's declaration of it. A wrong argument is a build failure; so is a size in the header that differs from the application's |
 | A new section | its value in `src/app/State.zig`, its struct and reader in `zlktr.h`, the copy in `Bridge.zig`, its Swift value in `Sections.swift`. An optional crosses as a value and a flag, text as bytes and a length, a uid as Core's text of it, always sixteen digits |
-| The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the six sections and takes the events; a section that met a write keeps what was read before and is read again at once |
-| Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes |
+| The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the seven sections and takes the events; a section that met a write keeps what was read before and is read again at once |
+| Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes. The table of tracks is AppKit's `NSTableView`, which asks for the rows it draws and no others: the program asks the application for the window those are in, with as many rows before them as after, and draws a row empty until it is there |
 | A field being typed in | is not overwritten by what is published until the person is done with it. Return posts what was typed when it differs from what is published, each time it is pressed. Leaving the field posts it too, unless that text was posted already, and the field then shows what is published |
 | Controls | every command's control is always offered, and the application says when it cannot be done. `Pair…` alone waits for a row that has an address and for no pairing under way, which are the command's own arguments |
 | Quitting | the program's end stops the application first, in order, and waits for it up to 5 s; then standard error says what was still waited for, and the program ends, an announcement not yet withdrawn left to expire |
 | Its files | `~/Library/Application Support/ZLKTR`, or the directory the environment's `ZLKTR_DATA` names, as for the headless shell |
 | The log | the process's standard error: the trace's lines |
 
-The window has three panes one above another, each with a divider to move: this computer, which
+The window has two parts, This Computer and Tracks, and opens at the one last shown. This
+Computer has three panes one above another, each with a divider to move: this computer, which
 scrolls since the folders are as many as a person adds, the devices, and the activity.
 
 | Part | Shows | Posts |
 |---|---|---|
 | Settings | nothing, or why what is set is not kept in this run ([app.md](app.md#what-is-kept-between-runs)) | |
 | Name | this computer's name | `name` |
-| Folders | each folder added: the name it is served under, its path, and "Not connected" while it is away | `add`, through the system's folder panel; `remove`, for the folder's row |
+| Folders | each folder added: the name it is served under, its path, "Not connected" while it is away, how many audio files are known of it, and "Scanning" while it is | `add`, through the system's folder panel; `remove`, for the folder's row |
 | Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, and connections | `announce`, with the name chosen or alone |
 | Pairing code | this computer's code with its seconds and tries left | `show_code`, `hide_code` |
 | Devices | each device heard or paired: name, kind, address, heard, paired | `pair`, for the row selected, by a sheet that takes the six digits |
+| Tracks | how many files are known, and a table of them: the columns of the files section, and "Not Played" with core's word for a file no controller plays, whose row is grey. The columns' widths and order are kept by the system | `scan`, `rescan`, `stop_scan`; `sort`, by a column's head; `rows`, by scrolling |
 | Activity | the events as they are said, and each command the application could not take; the last 1000 lines | |
 
 ## Tests
@@ -137,7 +140,7 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 | |
 |---|
 | The Swift window has not been used against the unit. The window it replaced was: the permission asked for, the controller paired with, files read from this computer. The application under it is the same; the first sitting with a controller repeats that |
-| No test draws the window: the tests stop at the `Engine` |
+| One test draws a part of the window, the table of tracks; for the rest they stop at the `Engine` |
 | The window has no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
 | The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run against a controller (the window has), and no packet it sent on a network has been seen ([net.md](net.md)) |

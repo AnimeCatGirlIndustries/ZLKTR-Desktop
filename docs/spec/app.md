@@ -17,6 +17,8 @@ Source: `src/main.zig`, `src/app/`.
 | `State.zig` | the sections and events a shell may read |
 | `Host.zig` | what the application asks of its platform ([shell.md](shell.md)) |
 | `Store.zig` | the application's own small file |
+| `roots.zig` | what a root is called, and which folders nest ([library.md](library.md#roots)) |
+| `Scan.zig`, `Files.zig` | a walk of a root, and the files found ([library.md](library.md#the-scan)) |
 | `value.zig` | what each value a person sets may be: one rule a value, for its command and for its line in that file |
 | `net/` | the network ([net.md](net.md)) |
 
@@ -31,12 +33,12 @@ moved. Nothing else writes that state.
 |---|---|
 | a `Command` | a shell, by `App.post` |
 | a report: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard | the network's tasks ([net.md](net.md), `Report.zig`) |
-| a pairing that stood; a folder opened to be added; a root looked for, and there or not; a line to say; a second passed | tasks the owner started |
+| a pairing that stood; a folder opened to be added; a root looked for, and there or not; a scan over; a line to say; a second passed | tasks the owner started |
 
 | Rule | |
 |---|---|
 | `App.post` copies the command and returns at once | a command holds its text inside itself. False when the mailbox is full: the shell says the command was not taken |
-| The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one, opening a folder, looking whether one is there, closing one | it writes its own store itself, and waits on nothing else |
+| The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one, opening a folder, looking whether one is there, closing one, scanning one | it writes its own store itself, and waits on nothing else |
 | A task's message waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
 | What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing is finished first, a save among it. Then the mailbox is closed, what was already in it is carried out (a `pair`, `list` or `fetch` is only begun, and ended with the rest), every task is cancelled and waited for, the listener and the folders are closed |
 | A stop is waited for up to 5 s (`App.end`, `stop_most`) | what does not answer (a served folder's volume) cannot be interrupted, so the shell says what was waited for, frees nothing the waiting task uses, and ends the process. Commands still behind the one it waits in are not carried out, though they were posted before the stop, and an announcement not yet withdrawn is left to expire. A stop for which no task can be had to wait beside is waited for without a bound |
@@ -51,6 +53,11 @@ reads, the window the ones it makes from what the person did.
 | `name TEXT` | the name this computer announces and its `device` record gives: 1 to 32 bytes, no control characters. Discovery is started again under it |
 | `add FOLDER` | one more folder served, a root ([library.md](library.md#roots)): at `lib/<library>/audio/<root>`. Its real path is kept. Refused, by a line: a folder that cannot be opened, one that is a root already, lies in one or holds one, and one more than 16 or than the settings have room for with every other setting at its longest, and one asked for while 16 others are still being opened. No connection is closed |
 | `remove ROOT` | a root, by its uid, served and kept no longer. Its files are not touched. What a controller has open of it is read on until it is closed; nothing more of it is found |
+| `scan` | each root served is scanned ([library.md](library.md#the-scan)): what is new or changed is read. One is begun for a root by itself whenever it is served |
+| `rescan` | the same, with every file read again |
+| `stop_scan` | every scan ends where it is. What was read stays |
+| `sort COLUMN`, `sort COLUMN down` | the order of the files: `title`, `artist`, `album`, `tempo`, `rating`, `length`, `format`, `rate`, `bits`, `file` or `folder` |
+| `rows N` | the files published are those from the one at `N` on, the first being 0. None are until a shell asks |
 | `port N` | the TCP port served on; 0 for any free one. Serving and discovery are started again on it |
 | `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name or one of its addresses; alone, discovery stops. Either is kept as the person's choice |
 | `pair DEVICE DIGITS` | pairs with a device as its client, by the six digits it shows, and keeps the key for its connection back. One pairing at a time |
@@ -87,7 +94,8 @@ write. Every section is published once at the start.
 |---|---|
 | `this` | uid, name, the port listened on (0 while not listening), the interface asked for, the address announced, discovery's standing: off, announced, retrying; and why nothing is kept in this run, in words, empty while what is set is kept |
 | `share` | the library's name in the tree; connections being served |
-| `roots` | up to 16 folders added, in the order they were: uid, the name each is served under, its real path, and whether it is being opened, served or away |
+| `roots` | up to 16 folders added, in the order they were: uid, the name each is served under, its real path, whether it is being opened, served or away, how many audio files are known of it, and whether a scan of it is under way |
+| `files` | how many files are known, their order, and up to 128 of them from the row last asked for, as [library.md](library.md#before-the-database) says of a row; none where none was asked for. Published when anything of it changed: at least once a second during a scan, and at each other message to the owner |
 | `networks` | up to 8 networks this computer is on now, which a controller could reach it by: each interface that is up, can multicast and is not the loopback, with its IPv4 address. Looked at again each second |
 | `devices` | up to 16 devices heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held. A device neither heard nor paired is let go |
 | `pairing` | this computer's code while one is shown, with its seconds and tries left; whether a pairing with another device is under way |
@@ -103,6 +111,7 @@ is then missing.
 | Said | When |
 |---|---|
 | `serving FOLDER as lib/LIBRARY/audio/ROOT`; `ROOT is not there (WHY), and is looked for until it is: FOLDER` | a root found, at a start, at `add` or when it is back; one that is not there, once until it is |
+| `scanned ROOT: N audio files met, M read`, or `scan stopped, ROOT: ...`; `N could not be read in ROOT, the first PATH`; `N left out in ROOT: ...` | a scan over. One another took the place of, and one of a root removed, says nothing |
 | `cannot add: WHY, FOLDER`; `removed ROOT: FOLDER` | `add`, `remove` |
 | `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
@@ -183,6 +192,10 @@ application does not choose again.
 | the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`, both also at a path of 4,096 bytes, whose facts are whole in an event cut in its path; a wrong key refused; serving through discovery's retries |
 | a deck hears the uid and port that the application answers with, also after the port has changed, and that it is gone when discovery is turned off | `announce`, `port`; the announcement decoded as a deck does, against the uid in the handshake at the port listened on |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
+| a root is scanned as it is served, and on asking; the files are published in the order chosen from the row asked for; one stopped is said, and a root removed takes its files | 1,500 generated files, through commands and published state |
+| a controller lists and reads while a root is scanned | 20 files read over the loopback, a scan of 1,000 begun again before each |
+| `Scan.zig`: a scan reads each audio file of the root's folders once, and again only what changed; a file and a folder that cannot be read are said, and what was known stays; a scan to be ended ends between two reads; folders are walked as deep as a path may go; memory running out anywhere ends it with everything let go | on a folder of generated files, with no owner |
+| `Files.zig`: the order by each column; a file known at its version; what a whole scan lets go of, and a scan that is not its root's last; the order and the paths after 4,000 random changes | the table alone |
 | `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
 | `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
 | `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing, the first is named with why, and the others are used; a file the application wrote before its settings were read by Core's form reads the same; folders are kept as long as they fit the file, and one that does not is not taken | the store |

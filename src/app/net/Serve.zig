@@ -80,6 +80,12 @@ pub const Root = struct {
         return belowMost(self.name.len, path_max);
     }
 
+    /// Whether a name is served in a folder of the root's: it is no hidden one, 9P's text can
+    /// carry it, and its path, which has `above` bytes before the name, is not too long.
+    pub fn takes(self: *const Root, above: usize, name: []const u8) bool {
+        return core.files.op.isName(name) and !core.listing.hidden(name) and ninep.codec.textOk(name) and above + name.len <= self.pathMost();
+    }
+
     /// The most a path below a root of a name so long may be, where the system opens `system`
     /// bytes: a client holds the whole of `lib/<library>/audio/<root>/<path>` within the cap.
     fn belowMost(name: usize, system: usize) usize {
@@ -1000,9 +1006,7 @@ pub const Host = struct {
         const root = s.root.?;
         const dir = entries.reader.dir;
         const entry = try entries.next(io) orelse return .end;
-        if (entry.name.len == 0 or core.listing.hidden(entry.name)) return .passed_over;
-        const above: usize = if (s.path_len == 0) 0 else s.path_len + 1;
-        if (above + entry.name.len > root.pathMost()) return .passed_over;
+        if (!root.takes(if (s.path_len == 0) 0 else s.path_len + 1, entry.name)) return .passed_over;
         const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch |e| switch (e) {
             error.Canceled => return error.Canceled,
             else => return .passed_over,
@@ -1015,8 +1019,7 @@ pub const Host = struct {
         return keepEntry(f, statFrom(st, entry.name, qidPath(root, rel), served));
     }
 
-    /// An entry made as a directory's read gives it. A name 9P's text cannot carry is not
-    /// listed.
+    /// An entry made as a directory's read gives it.
     fn keepEntry(f: *Folder, entry: p.Stat) Named {
         const wrote = ninep.codec.encodeStat(&f.left, entry) catch return .passed_over;
         f.left_len = @intCast(wrote.len);

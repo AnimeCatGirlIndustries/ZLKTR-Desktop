@@ -1,17 +1,30 @@
 import SwiftUI
 
-/// The window (docs/spec/shell.md, The window): this computer, the devices, the activity.
+/// The window (docs/spec/shell.md, The window): the tracks, and this computer with the devices
+/// and the activity.
 struct ContentView: View {
+    private enum Part: String { case computer, tracks }
+
+    /// The part last shown, which the window opens at again.
+    @AppStorage("part") private var part = Part.computer
+
     var body: some View {
-        VSplitView {
-            // Scrolls: the folders are as many as the person adds.
-            ThisComputerView()
-                .frame(minHeight: 200, idealHeight: 400)
-                .layoutPriority(1)
-            DevicesView()
-                .frame(minHeight: 140)
-            ActivityView()
-                .frame(minHeight: 120)
+        TabView(selection: $part) {
+            VSplitView {
+                // Scrolls: the folders are as many as the person adds.
+                ThisComputerView()
+                    .frame(minHeight: 200, idealHeight: 400)
+                    .layoutPriority(1)
+                DevicesView()
+                    .frame(minHeight: 140)
+                ActivityView()
+                    .frame(minHeight: 120)
+            }
+            .tabItem { Text("This Computer") }
+            .tag(Part.computer)
+            TracksView()
+                .tabItem { Text("Tracks") }
+                .tag(Part.tracks)
         }
         .frame(minWidth: 640, minHeight: 520)
     }
@@ -59,6 +72,10 @@ struct ThisComputerView: View {
                         if root.standing == .away {
                             Text("Not connected").foregroundStyle(.secondary)
                         }
+                        Text(root.scanning ? "Scanning, \(root.files.formatted())" : root.files.formatted())
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .help("Audio files found")
                         Text(root.folder)
                             .lineLimit(1)
                             .truncationMode(.middle)

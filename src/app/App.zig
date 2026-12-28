@@ -12,6 +12,8 @@ const Command = @import("Command.zig").Command;
 const State = @import("State.zig");
 const Host = @import("Host.zig");
 const Store = @import("Store.zig");
+const Files = @import("Files.zig");
+const Scan = @import("Scan.zig");
 const roots = @import("roots.zig");
 const value = @import("value.zig");
 const Serve = @import("net/Serve.zig");
@@ -57,6 +59,8 @@ const Message = union(enum) {
             away: anyerror,
         },
     },
+    /// A scan is over.
+    scanned: struct { uid: Uid, number: u32, said: Scan.Said },
     /// A second passed.
     tick,
 };
@@ -121,6 +125,7 @@ kept: Store.Kept,
 /// set is kept.
 unkept: State.Unkept = .{},
 shared: Serve.Shared,
+files: Files,
 listener: ?Io.net.Server = null,
 /// The accept loop and its connections; discovery; everything else the owner started.
 serving: Io.Group = .init,
@@ -136,6 +141,8 @@ standing: [State.roots_most]struct {
     is: State.Root.Standing = .opening,
     /// A task is looking for its folder.
     looking: bool = false,
+    /// The number of the scan of it under way.
+    scan: ?u32 = null,
 } = @splat(.{}),
 /// Folders being opened to be added: at most as many as there can be roots, however long the
 /// disks they are on take.
@@ -147,6 +154,8 @@ address: [4]u8 = @splat(0),
 pairing_outward: bool = false,
 /// The code's end last said, by its time: each end is said once.
 code_ended_at: u64 = 0,
+/// The first of the files a shell asked to see; none until one asks.
+rows_from: ?u32 = null,
 events_said: u32 = 0,
 /// Something was published or said since the shell was last woken.
 moved: bool = false,
@@ -158,6 +167,10 @@ published: struct {
     share: State.Share = .{},
     roots: [State.roots_most]State.Root = undefined,
     roots_len: usize = 0,
+    /// The window as published, of the files at that change of them, from that row on.
+    files: State.Files = .{},
+    files_change: u32 = 0,
+    files_from: ?u32 = null,
     devices: [State.devices_most]State.Device = undefined,
     devices_len: usize = 0,
     networks: [State.networks_most]State.Network = undefined,
@@ -178,6 +191,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
         .mailbox = undefined,
         .kept = .{},
         .shared = undefined,
+        .files = .init(io, gpa),
     };
     self.mailbox = .init(&self.mailbox_buffer);
     if (Store.load(io, host.data)) |loaded| {
@@ -299,6 +313,7 @@ fn stop(self: *App) void {
     if (self.listener) |*listener| listener.deinit(io);
     self.listener = null;
     self.shared.deinit();
+    self.files.deinit();
 }
 
 // ---- what reaches the owner
@@ -362,6 +377,7 @@ fn take(self: *App, message: Message) void {
             }
         },
         .looked => |l| self.rootLooked(l.uid, l.found),
+        .scanned => |s| self.scanOver(s.uid, s.number, &s.said),
         // each second: the networks are looked at again; the code's seconds are counted
         // at every publication
         .tick => {
@@ -399,8 +415,14 @@ fn obey(self: *App, command: Command) void {
             self.standing[self.standing.len - 1] = .{};
             self.keep();
             self.unserve(uid);
+            self.files.forget(uid);
             self.say("removed {s}: {s}", .{ root.name.slice(), root.path.slice() });
         },
+        .scan, .rescan => for (0..self.kept.roots_len) |i| self.scan(i, command == .rescan),
+        // each says so when it has ended
+        .stop_scan => for (self.kept.list()) |*root| self.files.halt(root.uid),
+        .sort => |order| self.files.sort(order.column, order.down),
+        .rows => |first| self.rows_from = first,
         .port => |port| {
             // kept before anything of the old one is waited for
             self.kept.port = port;
@@ -599,6 +621,44 @@ fn serveRoot(self: *App, i: usize, dir: Io.Dir) void {
     };
     self.standing[i].is = .served;
     self.say("serving {s} as lib/{s}/audio/{s}", .{ root.path.slice(), &self.shared.library_text, root.name.slice() });
+    self.scan(i, false);
+}
+
+/// A scan of a root, in place of any of it under way. A root that is not there has one when it
+/// is served again.
+fn scan(self: *App, i: usize, again: bool) void {
+    const root = &self.kept.roots[i];
+    const served = self.shared.hold(root.uid) orelse return;
+    const number = self.files.begin(root.uid, root.name);
+    self.tasks.concurrent(self.io, scanTask, .{ self, served, number, again }) catch {
+        self.shared.release(served);
+        self.files.halt(root.uid);
+        self.standing[i].scan = null;
+        return self.say("cannot scan {s}: no task could be started", .{root.name.slice()});
+    };
+    self.standing[i].scan = number;
+}
+
+fn scanTask(self: *App, root: *Serve.Root, number: u32, again: bool) void {
+    const uid = root.uid;
+    const said = Scan.run(self.io, self.gpa, &self.files, root, number, again);
+    self.shared.release(root);
+    _ = self.hand(.{ .scanned = .{ .uid = uid, .number = number, .said = said } });
+}
+
+fn scanOver(self: *App, uid: Uid, number: u32, said: *const Scan.Said) void {
+    // its root removed, or another begun in its place
+    const i = self.rootAt(uid) orelse return;
+    if (self.standing[i].scan != number) return;
+    self.standing[i].scan = null;
+    const name = self.kept.roots[i].name.slice();
+    self.say("{s} {s}: {d} audio files met, {d} read", .{ switch (said.end) {
+        .whole => "scanned",
+        .stopped => "scan stopped,",
+        .out_of_memory => "scan ended for want of memory,",
+    }, name, said.met, said.read });
+    if (said.unread != 0) self.say("{d} could not be read in {s}, the first {s}", .{ said.unread, name, said.first_unread.slice() });
+    if (said.left_out != 0) self.say("{d} left out in {s}: a name no controller can be given, or more than {d} files", .{ said.left_out, name, Files.files_most });
 }
 
 /// A root served no longer, if it is. Its folder is closed by a task, for a disk that is gone
@@ -890,7 +950,7 @@ fn publish(self: *App) void {
 
     var served: [State.roots_most]State.Root = undefined;
     for (self.kept.list(), self.standing[0..self.kept.roots_len], served[0..self.kept.roots_len]) |*root, standing, *into| {
-        into.* = .{ .uid = root.uid.value(), .name = root.name, .folder = root.path, .standing = standing.is };
+        into.* = .{ .uid = root.uid.value(), .name = root.name, .folder = root.path, .standing = standing.is, .files = self.files.countOf(root.uid), .scanning = standing.scan != null };
     }
     const now = served[0..self.kept.roots_len];
     const same_roots = now.len == self.published.roots_len and for (now, self.published.roots[0..now.len]) |a, b| {
@@ -900,6 +960,15 @@ fn publish(self: *App) void {
         _ = self.state.roots.publish(now);
         @memcpy(self.published.roots[0..now.len], now);
         self.published.roots_len = now.len;
+        self.moved = true;
+    }
+
+    const change = self.files.changed();
+    if (self.unpublished or change != self.published.files_change or self.rows_from != self.published.files_from) {
+        self.files.window(self.rows_from, &self.published.files);
+        self.state.files.publish(&self.published.files);
+        self.published.files_change = change;
+        self.published.files_from = self.rows_from;
         self.moved = true;
     }
 

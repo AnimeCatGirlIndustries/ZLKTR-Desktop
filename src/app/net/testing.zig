@@ -307,3 +307,40 @@ pub fn serveOne(io: Io, listener: *Io.net.Server, host: *Host) !void {
     conn.init(io, stream, host, null);
     conn.run();
 }
+
+/// A 16-bit stereo WAV at `rate` of `frames` frames, a sawtooth left and half its negative
+/// right; with a title, an ID3 chunk after the audio holding it, a tempo and a cover.
+pub fn wavOf(list: *std.ArrayList(u8), rate: u32, frames: u32, title: ?[]const u8) !void {
+    const a = std.testing.allocator;
+    var word: [4]u8 = undefined;
+    try list.appendSlice(a, "RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00");
+    std.mem.writeInt(u32, &word, rate, .little);
+    try list.appendSlice(a, &word);
+    std.mem.writeInt(u32, &word, rate * 4, .little);
+    try list.appendSlice(a, &word);
+    try list.appendSlice(a, "\x04\x00\x10\x00data");
+    std.mem.writeInt(u32, &word, frames * 4, .little);
+    try list.appendSlice(a, &word);
+    for (0..frames) |i| {
+        const left: i16 = @intCast(@as(i32, @intCast(i * 257 % 60_000)) - 30_000);
+        std.mem.writeInt(i16, word[0..2], left, .little);
+        std.mem.writeInt(i16, word[2..4], -@divTrunc(left, 2), .little);
+        try list.appendSlice(a, &word);
+    }
+    const named = title orelse return;
+    // an ID3v2.3 tag of three frames, each a name, a length, two flag bytes and a body
+    const before = "TBPM\x00\x00\x00\x04\x00\x00\x00126" ++ "TIT2\x00\x00\x00";
+    const after = "APIC\x00\x00\x00\x17\x00\x00\x00image/jpeg\x00\x03\x00\xff\xd8cover\xff\xd9";
+    // a length of one byte in either of its two forms
+    const tag_frames: u7 = @intCast(before.len + 4 + named.len + after.len);
+    try list.appendSlice(a, "id3 ");
+    std.mem.writeInt(u32, &word, @as(u32, 10) + tag_frames, .little);
+    try list.appendSlice(a, &word);
+    try list.appendSlice(a, "ID3\x03\x00\x00\x00\x00\x00");
+    try list.append(a, tag_frames);
+    try list.appendSlice(a, before);
+    try list.appendSlice(a, &.{ @as(u8, @intCast(named.len)) + 1, 0, 0, 0 });
+    try list.appendSlice(a, named);
+    try list.appendSlice(a, after);
+    if (tag_frames & 1 == 1) try list.append(a, 0);
+}

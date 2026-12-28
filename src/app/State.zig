@@ -60,6 +60,10 @@ pub const Root = struct {
     /// Where it is on this computer.
     folder: Path = .{},
     standing: Standing = .opening,
+    /// Its audio files, as its last scans found them.
+    files: u32 = 0,
+    /// A scan of it is under way.
+    scanning: bool = false,
 
     pub const Standing = enum(u8) {
         /// Asked of the system, which has not answered.
@@ -71,6 +75,42 @@ pub const Root = struct {
 };
 
 pub const roots_most = @import("net/Serve.zig").roots_most;
+
+/// The roots' audio files: how many, their order, and those of the window a shell asked for.
+pub const Files = struct {
+    /// What a list shows of a text; a longer one ends in `…`.
+    pub const Shown = Text(128);
+    pub const window_most = 128;
+    pub const Column = enum(u8) { title, artist, album, tempo, rating, length, format, rate, bits, file, folder };
+
+    count: u32 = 0,
+    column: Column = .title,
+    down: bool = false,
+    /// The first of `rows` in that order, counted from 0, and how many there are.
+    first: u32 = 0,
+    len: u32 = 0,
+    rows: [window_most]File = @splat(.{}),
+};
+
+pub const File = struct {
+    /// Its tag's, or the file's name where it has none.
+    title: Files.Shown = .{},
+    artist: Files.Shown = .{},
+    album: Files.Shown = .{},
+    file: Files.Shown = .{},
+    /// Its root's name, and the folders to it.
+    folder: Files.Shown = .{},
+    /// Why no controller plays it, by Core's word; empty for one that plays, as far as its
+    /// header says.
+    refusal: Text(24) = .{},
+    format: Text(8) = .{},
+    /// 0 where the file does not say: tempo, stars, rate, bits.
+    tempo_micro_bpm: u32 = 0,
+    length_ms: ?u64 = null,
+    rate_hz: u32 = 0,
+    bits: u8 = 0,
+    rating: u8 = 0,
+};
 
 /// A device heard or paired.
 pub const Device = struct {
@@ -152,6 +192,7 @@ pub const Events = rt.Ring(Event, .{ .capacity = 256, .element_bytes = 512 });
 this: rt.Published(This) = .{},
 share: rt.Published(Share) = .{},
 roots: rt.PublishedList(Root, roots_most) = .{},
+files: rt.Published(Files) = .{},
 devices: rt.PublishedList(Device, devices_most) = .{},
 networks: rt.PublishedList(Network, networks_most) = .{},
 pairing: rt.Published(Pairing) = .{},
