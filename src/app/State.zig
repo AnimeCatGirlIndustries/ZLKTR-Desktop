@@ -6,30 +6,7 @@ const std = @import("std");
 const core = @import("zlktr_core");
 const rt = core.rt;
 
-/// Text of at most `most` bytes, held inside the value. The bytes past `len` are zero, so
-/// two values of the same text are equal byte for byte.
-pub fn Text(comptime most: usize) type {
-    return struct {
-        const Self = @This();
-        pub const max = most;
-
-        bytes: [most]u8 = @splat(0),
-        len: u16 = 0,
-
-        /// Null when `text` is longer than `most`.
-        pub fn of(text: []const u8) ?Self {
-            if (text.len > most) return null;
-            var made: Self = .{};
-            @memcpy(made.bytes[0..text.len], text);
-            made.len = @intCast(text.len);
-            return made;
-        }
-
-        pub fn slice(self: *const Self) []const u8 {
-            return self.bytes[0..self.len];
-        }
-    };
-}
+const Text = core.text.Text;
 
 pub const Name = Text(core.discovery.name_most);
 /// A folder of this computer's, as its system names one.

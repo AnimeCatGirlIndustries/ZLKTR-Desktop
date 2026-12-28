@@ -28,7 +28,7 @@ pub const Options = struct {
     trace: ?*Log = null,
 };
 
-const Line = State.Text(State.Event.text_most);
+const Line = core.text.Text(State.Event.text_most);
 
 /// What reaches the owner, one at a time.
 const Message = union(enum) {
