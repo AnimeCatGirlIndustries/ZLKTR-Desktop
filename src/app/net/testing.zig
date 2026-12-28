@@ -134,6 +134,10 @@ pub const Host = struct {
     mutex: Io.Mutex = .init,
     /// The code shown and the keys kept, under `mutex`: zlktr-core's table.
     pairs: ninep.pairs.Pairs(4) = .{},
+    /// Every open is held and never answered.
+    holds: bool = false,
+    /// What each open and each read takes.
+    slow: Io.Duration = .fromMilliseconds(0),
 
     fn now(self: *Host) MonoNs {
         const ns = Io.Clock.awake.now(self.io).nanoseconds;
@@ -200,7 +204,9 @@ pub const Host = struct {
         return core.listing.stat(.{ .name = text[0..name.len], .directory = !node.isFile(), .bytes = device_bytes, .version = 0 }, node.qid().path);
     }
 
-    pub fn open(_: *Host, node: Spot, mode: u8, _: Token) Answer(Opened) {
+    pub fn open(self: *Host, node: Spot, mode: u8, _: Token) Answer(Opened) {
+        if (self.holds) return .pending;
+        self.io.sleep(self.slow, .awake) catch {};
         if (!ninep.tree.opensToRead(mode)) return .{ .refused = .read_only };
         return .{ .done = .{ .node = node, .qid = node.qid(), .iounit = 0 } };
     }
@@ -210,6 +216,7 @@ pub const Host = struct {
     }
 
     pub fn read(self: *Host, node: Spot, offset: u64, into: []u8, _: Token) Answer(u32) {
+        self.io.sleep(self.slow, .awake) catch {};
         if (node.isFile()) {
             if (offset >= self.device_record.len) return .{ .done = 0 };
             const at: usize = @intCast(offset);

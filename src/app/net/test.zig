@@ -3,6 +3,7 @@
 const std = @import("std");
 const core = @import("zlktr_core");
 const Wire = @import("Wire.zig");
+const Outward = @import("Outward.zig");
 const Remote = @import("Remote.zig");
 const Serve = @import("Serve.zig");
 const T = @import("testing.zig");
@@ -420,7 +421,7 @@ test "a second connection is served while the first is open and idle; requests o
 
 fn waitForBytes(io: Io, stream: Io.net.Stream) Wire.Error!usize {
     var bytes: [64]u8 = undefined;
-    return Wire.read(io, stream, &bytes);
+    return Wire.read(io, stream, &bytes, .none);
 }
 
 test "a receive waiting on an idle peer is canceled, and says so" {
@@ -1377,4 +1378,102 @@ test "two opens of one fid outstanding together leave it one: what the later to 
     conn.unlock();
     folder.shared.setConvertedLimit(0);
     try testing.expectEqual(@as(u64, 0), folder.shared.converted.?.heldBytes());
+}
+
+const code_digits = ninep.pairing.codeFrom(code_random);
+
+/// This computer as it calls another: no folder, no connection served.
+fn caller(io: Io, said: *T.Recorder, limits: Outward.Limits) Serve.Shared {
+    return .{ .io = io, .gpa = testing.allocator, .uid = .from(0xD0), .sink = said.sink(), .outward = limits };
+}
+
+test "a device that takes the connection and says nothing is given up, and so is one that never takes it" {
+    const io = testing.io;
+    var said: T.Recorder = .{};
+    var shared = caller(io, &said, .{ .open_ms = 60 });
+    var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{ .kernel_backlog = 1 });
+    defer listener.deinit(io);
+    const address = listener.socket.address;
+    var why: []const u8 = "";
+    // nothing accepts: the system takes the first, and once its short queue is full the
+    // connect itself is never answered
+    for (0..6) |_| {
+        const before = shared.now();
+        try testing.expectError(error.Failed, Outward.pair(&shared, address, &code_digits, &why));
+        try testing.expectEqualStrings("the device did not open a session within 5 s", why);
+        // the system's waits are in whole milliseconds
+        try testing.expect(shared.now().since(before) >= 59 * std.time.ns_per_ms);
+    }
+    try testing.expectEqual(@as(?ninep.pairing.Key, null), shared.keyFor(.from(0xC0)));
+}
+
+test "calling a device is canceled wherever it is: in the connect, just after it, or in the opening" {
+    const io = testing.io;
+    var said: T.Recorder = .{};
+    // a cancelation that is lost shows as a call given up at this limit
+    var shared = caller(io, &said, .{ .open_ms = 500 });
+    var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
+    defer listener.deinit(io);
+    var why: []const u8 = "";
+    for (0..400) |round| {
+        var calling = try io.concurrent(Outward.pair, .{ &shared, listener.socket.address, &code_digits, &why });
+        const stream = try listener.accept(io);
+        defer stream.close(io);
+        if (round % 4 != 0) try io.sleep(.fromMicroseconds(@intCast(round % 200)), .awake);
+        try testing.expectError(error.Canceled, calling.cancel(io));
+    }
+}
+
+test "a device that opens a session and then stops answering is given up; one that is slow and keeps answering is not" {
+    const io = testing.io;
+    var said: T.Recorder = .{};
+    var shared = caller(io, &said, .{ .quiet_ms = 400 });
+    var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
+    defer listener.deinit(io);
+    const address = listener.socket.address;
+    var record_buffer: [128]u8 = undefined;
+    const record = try T.device(.from(0xC0)).encode(&record_buffer);
+    var host: T.Host = .{ .io = io, .uid = .from(0xC0), .device_record = record };
+    host.pairs.pair(code_random, now(io));
+    var why: []const u8 = "";
+    {
+        var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
+        defer _ = serving.cancel(io) catch {};
+        try testing.expectEqual(core.ids.Uid.from(0xC0), try Outward.pair(&shared, address, &code_digits, &why));
+    }
+    {
+        // the open, the read and the read of the end: each within the limit, together past it
+        host.slow = .fromMilliseconds(200);
+        var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
+        defer _ = serving.cancel(io) catch {};
+        const before = shared.now();
+        const got = try Outward.fetch(&shared, .from(0xC0), address, "device", &why);
+        try testing.expectEqual(@as(u64, record.len), got.bytes);
+        try testing.expect(shared.now().since(before) > 400 * std.time.ns_per_ms);
+    }
+    host.slow = .fromMilliseconds(0);
+    host.holds = true;
+    shared.outward.quiet_ms = 60;
+    var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
+    defer _ = serving.cancel(io) catch {};
+    try testing.expectError(error.Failed, Outward.fetch(&shared, .from(0xC0), address, "device", &why));
+    try testing.expectEqualStrings("the device stopped answering", why);
+}
+
+test "a device that answers in another's place is refused, and nothing is asked of it" {
+    const io = testing.io;
+    var said: T.Recorder = .{};
+    var shared = caller(io, &said, .{});
+    const key: ninep.pairing.Key = @splat(7);
+    shared.keepSession(.from(0xC1), &key);
+    var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
+    defer listener.deinit(io);
+    var record_buffer: [128]u8 = undefined;
+    var host: T.Host = .{ .io = io, .uid = .from(0xC0), .device_record = try T.device(.from(0xC0)).encode(&record_buffer) };
+    host.pairs.keep(shared.uid, &key);
+    var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
+    defer _ = serving.cancel(io) catch {};
+    var why: []const u8 = "";
+    try testing.expectError(error.Failed, Outward.fetch(&shared, .from(0xC1), listener.socket.address, "device", &why));
+    try testing.expectEqualStrings("another device answered at that address", why);
 }

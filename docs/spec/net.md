@@ -15,7 +15,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 |---|---|
 | `Wire.zig` | a TCP stream's bytes for one of core's links: some bytes received, a link's bytes sent whole. Knows no 9P |
 | `Remote.zig` | a device reached as a client: core's `ninep.link.Client` (16 files, 8 requests) over one stream. Its opening pairs by a code or resumes by a key; requests may be outstanding together |
-| `Outward.zig` | the three things this computer asks of another device, each one connection: pair by the code it shows, list a directory, read a file whole. A failure is given in words |
+| `Outward.zig` | the three things this computer asks of another device, each one connection: pair by the code it shows, list a directory, read a file whole. How long each waits is [below](#calling-a-device). A failure is given in words |
 | `Server.zig` | one accepted connection: core's `ninep.link.Server` over one stream, a task of its own, one lock a connection. A host that answers later does its work in tasks and calls `complete` |
 | `Converted.zig` | the shared folder's audio in a deck's page form: which files are served converted, each one's size before a sample is made, the conversion, and the converted tracks held ([Converted files](#converted-files)) |
 | `Serve.zig` | the tree served, the accept loop, and what every connection shares: the folder, this device's name, the pairs table |
@@ -102,6 +102,17 @@ waits for the library to supply their paths. A range made out of order, for a de
 asks a cue point's audio before the track's start has been made, is not built either: the
 conversion is front to back.
 
+## Calling a device
+
+| Behaviour | |
+|---|---|
+| One connection a request | made, used and closed. Its life until the session is open is core's `ninep.reach` (`../zlktr-core/docs/spec/ninep.md`, Reaching a peer): the deadline, who answered, the first reason it is over |
+| The connect and the opening | 5 s together (`Outward.Limits.open_ms`), a choice. Past it the call fails with "the device did not open a session within 5 s", and a pairing given up so is over: the next is taken |
+| Silence | 10 s (`quiet_ms`), a choice: what a deck gives an answer of this computer's. Counted while something is due, from the last byte moved either way, so a long file that keeps coming never meets it. Past it the connection is closed: "the device stopped answering" |
+| Another device answers | refused before anything is asked of it. A pairing names none: it takes who holds the code |
+| The application stops | a call is canceled wherever it waits, and does not wait its limit out |
+| A send under a limit | is of 2 KiB at most: the limit is on the wait for room, and a larger send could wait past it |
+
 ## Pairing
 
 | Direction | How |
@@ -137,6 +148,8 @@ its own.
 |---|---|
 | a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
 | a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
+| a device that takes the connection and says nothing is given up, six times over, with a queue short enough that some connects are never answered; one that opens a session and then answers nothing; one that is slow and keeps answering is not, past the limit in all; a call canceled 400 times, at once and up to 0.2 ms on | the limits, each shorter than the program's, against listeners of the test's own. In the application, a second pairing is taken after the first was given up. With the connect's own limit taken out the first test fails |
+| a device that answers in another's place is refused | with the key of the one asked for |
 | a file a deck takes is served in a deck's page form: its size in a listing before a sample is made and the same at its open, its bytes core's, read from its end first or in order | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; those bytes put in the folder as a file are served as they are and nothing is held for them; a 44,100 Hz file's samples arrive unchanged |
 | a name that is not 9P's text is left out of a listing, which a client reads whole | a file of such a name beside a good one, on Linux; macOS makes no such name and the test skips there |
 | an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps places of, are served in a deck's page form: their bytes core's, their tempo and cover read from what was served | a FLAC of constant frames and an MP3 of silence, 100 frames each, made by field: the decoded sources' path through the conversion's own memory. An AIFF of 48,000 Hz 16-bit samples, its audio the same as that of a WAV of the same samples, and its tempo read from its `ID3 ` chunk |

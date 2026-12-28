@@ -8,25 +8,43 @@ const Io = std.Io;
 pub const Error = error{
     /// The peer closed the connection or it failed.
     Closed,
+    /// No byte moved within the limit given.
+    Late,
     Canceled,
 };
 
-/// Some bytes into `into`: how many, at least one. Waits for them.
-pub fn read(io: Io, stream: Io.net.Stream, into: []u8) Error!usize {
+/// The most sent at once under a limit. The limit is on the wait for room; the send after it
+/// waits too, for all it is given, so it is given no more than a socket with room takes: 2 KiB
+/// is the least macOS calls room.
+const limited_send = 2048;
+
+/// Some bytes into `into`: how many, at least one. Waits for them as long as `limit` says.
+pub fn read(io: Io, stream: Io.net.Stream, into: []u8, limit: Io.Timeout) Error!usize {
     var data = [_][]u8{into};
-    const n = stream.read(io, &data) catch |e| return if (e == error.Canceled) error.Canceled else error.Closed;
-    if (n == 0) return error.Closed;
-    return n;
+    const result = io.operateTimeout(.{ .net_read = .{ .socket_handle = stream.socket.handle, .data = &data } }, limit) catch |e| return failed(e);
+    const got = result.net_read catch return error.Closed;
+    if (got.data_len == 0) return error.Closed;
+    return got.data_len;
 }
 
-/// All of `bytes`.
-pub fn writeAll(io: Io, stream: Io.net.Stream, bytes: []const u8) Error!void {
+/// All of `bytes`. A `limit` that is a duration is each send's own: it starts again when
+/// bytes were taken.
+pub fn writeAll(io: Io, stream: Io.net.Stream, bytes: []const u8, limit: Io.Timeout) Error!void {
     var at: usize = 0;
     while (at < bytes.len) {
-        const data = [_][]const u8{bytes[at..]};
-        const result = io.operate(.{ .net_write = .{ .socket_handle = stream.socket.handle, .data = &data } }) catch return error.Canceled;
-        const n = result.net_write catch |e| return if (e == error.Canceled) error.Canceled else error.Closed;
+        const most = if (limit == .none) bytes.len - at else @min(bytes.len - at, limited_send);
+        const data = [_][]const u8{bytes[at..][0..most]};
+        const result = io.operateTimeout(.{ .net_write = .{ .socket_handle = stream.socket.handle, .data = &data } }, limit) catch |e| return failed(e);
+        const n = result.net_write catch return error.Closed;
         if (n == 0) return error.Closed;
         at += n;
     }
+}
+
+fn failed(e: Io.OperateTimeoutError) Error {
+    return switch (e) {
+        error.Canceled => error.Canceled,
+        error.Timeout => error.Late,
+        error.ConcurrencyUnavailable => error.Closed,
+    };
 }

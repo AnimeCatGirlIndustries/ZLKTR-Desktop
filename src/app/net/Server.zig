@@ -59,7 +59,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                 const stop = self.over;
                 self.mutex.unlock(self.io);
                 if (stop) break;
-                const n = Wire.read(self.io, self.stream, space) catch break;
+                const n = Wire.read(self.io, self.stream, space, .none) catch break;
                 self.mutex.lockUncancelable(self.io);
                 self.link.arrived(n);
                 self.advance();
@@ -102,7 +102,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                 }
                 const bytes = self.link.pending() orelse break;
                 if (self.trace != null) self.say("->", bytes);
-                Wire.writeAll(self.io, self.stream, bytes) catch return self.end();
+                Wire.writeAll(self.io, self.stream, bytes, .none) catch return self.end();
                 self.link.sent(bytes.len);
             }
             self.freed.signal(self.io);

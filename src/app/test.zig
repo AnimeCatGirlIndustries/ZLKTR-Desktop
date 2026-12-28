@@ -637,3 +637,24 @@ test "with one network to be found on and none chosen, discovery runs on it and 
     try testing.expectEqual(@as(usize, 0), shell.read("this").interface.len);
     try testing.expectEqual(opens, discovery_opens.load(.acquire));
 }
+
+test "a pairing with a device that says nothing ends, and the next one is taken" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    try shell.start();
+    defer shell.stop();
+    try shell.hear("listening on port ");
+    // read by a pairing's task alone, and none is started yet
+    shell.app.shared.outward.open_ms = 60;
+    var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
+    defer listener.deinit(io);
+    var line_buffer: [64]u8 = undefined;
+    const line = try std.fmt.bufPrint(&line_buffer, "pair 127.0.0.1:{d} 123456", .{listener.socket.address.getPort()});
+    for (0..2) |_| {
+        try shell.post(line);
+        try shell.hear("pairing failed: the device did not open a session within 5 s");
+        while (shell.read("pairing").outward) try io.sleep(.fromMilliseconds(1), .awake);
+        shell.said.clearRetainingCapacity();
+    }
+}

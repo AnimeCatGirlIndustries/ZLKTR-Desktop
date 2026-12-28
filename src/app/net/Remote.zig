@@ -27,6 +27,10 @@ stream: Io.net.Stream,
 link: *Link,
 /// Why the session is over, once it is.
 ended: ?ninep.link.Ended = null,
+/// How long a byte is waited for, sent or received: a deadline for all of them, or a
+/// duration that starts again with each. Past it the call gives `Late`, and the connection
+/// is good for nothing but `deinit`.
+limit: Io.Timeout = .none,
 /// The last refusal: the device's word, or null for one this build does not know.
 refused: ?core.Refusal = null,
 
@@ -102,8 +106,8 @@ pub fn next(self: *Remote) Error!Link.Event {
 /// bytes are received first.
 fn step(self: *Remote) Wire.Error!Link.Event {
     while (self.link.pending()) |bytes| {
-        Wire.writeAll(self.io, self.stream, bytes) catch |e| {
-            if (e == error.Canceled) return e;
+        Wire.writeAll(self.io, self.stream, bytes, self.limit) catch |e| {
+            if (e != error.Closed) return e;
             self.link.closed();
             break;
         };
@@ -113,8 +117,8 @@ fn step(self: *Remote) Wire.Error!Link.Event {
     if (event != .none) return event;
     // a message was taken and another is due: sent before anything is waited for
     if (self.link.pending() != null) return .none;
-    const n = Wire.read(self.io, self.stream, self.link.space()) catch |e| {
-        if (e == error.Canceled) return e;
+    const n = Wire.read(self.io, self.stream, self.link.space(), self.limit) catch |e| {
+        if (e != error.Closed) return e;
         self.link.closed();
         return .none;
     };

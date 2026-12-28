@@ -23,6 +23,7 @@ const Server = @import("Server.zig");
 const Report = @import("Report.zig");
 const Log = @import("Log.zig");
 const Converted = @import("Converted.zig");
+const Outward = @import("Outward.zig");
 
 const ninep = core.ninep;
 const p = ninep.protocol;
@@ -75,6 +76,8 @@ pub const Shared = struct {
     accepted: ?*const fn (Io.net.Stream) void = null,
     /// Where each message's type is said for a connection accepted while `tracing`.
     trace: ?*Log = null,
+    /// How long this computer waits for a device it calls; a test's own.
+    outward: Outward.Limits = .{},
     /// `folder_turn_ns`; a test's own.
     folder_turn: u64 = folder_turn_ns,
     tracing: std.atomic.Value(bool) = .init(false),
@@ -133,7 +136,7 @@ pub const Shared = struct {
         return d.encode(buffer) catch unreachable; // `device_most` holds a name of 32 bytes and the program
     }
 
-    fn now(self: *Shared) MonoNs {
+    pub fn now(self: *Shared) MonoNs {
         const ns = Io.Clock.awake.now(self.io).nanoseconds;
         return .from(@intCast(@max(ns, 0)));
     }
