@@ -174,9 +174,11 @@ its own.
 Pairing outward, the return by key, and serving through discovery's retries are the
 application's tests ([app.md](app.md)).
 
-No test shows that a packet leaves this computer. Pairing with the unit does: the window
-pairs with a device discovery heard, and the controller reaches this computer by its
-announcement.
+No test shows that a packet leaves this computer. With the unit, the controller's
+connection back after pairing does: it finds this computer by its announcement. Pairing
+alone does not, since this computer then calls a device it heard. Nor does a test open
+`platforms/posix`'s multicast socket (the port shared, the group joined, the interface and
+TTL set); its Linux part has met no controller.
 
 Physical check on 2026-12-12 using the application as
 `ZLKTR.app` built from `cc91b0e` (core `171a8c4`), against the controller's flash root

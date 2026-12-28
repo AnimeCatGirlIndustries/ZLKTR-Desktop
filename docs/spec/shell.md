@@ -136,6 +136,7 @@ The window:
 | The window has no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
 | The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run against a controller (the window has), and no packet it sent on a network has been seen ([net.md](net.md)) |
+| No test here ends the process by SIGINT or SIGTERM. The umbrella's `tools/test desktop-deck` ends it by SIGTERM, on Linux |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |
 | Accessibility labels and keyboard paths for every control; drag and drop onto the window |

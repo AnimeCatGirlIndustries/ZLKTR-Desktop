@@ -514,19 +514,20 @@ const Air = struct {
         return .{ .net_send = .{ null, send.messages.len } };
     }
 
-    /// Waits, up to five seconds, until the deck knows `uid` at `port`.
-    fn hears(uid: core.ids.Uid, port: u16) !void {
-        var last: ?Discovery.Peer = null;
+    /// Waits, up to five seconds, until the deck knows `uid` at `port`, or with none does
+    /// not know it.
+    fn hears(uid: core.ids.Uid, port: ?u16) !void {
+        var last: ?u16 = null;
         for (0..500) |_| {
             {
                 mutex.lockUncancelable(testing.io);
                 defer mutex.unlock(testing.io);
-                last = deck.peer(uid);
+                last = if (deck.peer(uid)) |peer| peer.port else null;
             }
-            if (last) |peer| if (peer.port == port) return;
+            if (last == port) return;
             try testing.io.sleep(.fromMilliseconds(10), .awake);
         }
-        std.debug.print("the deck never heard {x} at port {d}; last {any}\n", .{ uid.value(), port, if (last) |peer| peer.port else null });
+        std.debug.print("the deck never heard {x} at port {any}; last {any}\n", .{ uid.value(), port, last });
         return error.NeverHeard;
     }
 
@@ -548,7 +549,7 @@ const Air = struct {
     }
 };
 
-test "a deck hears the uid and port that the application answers with, also after the port has changed" {
+test "a deck hears the uid and port that the application answers with, also after the port has changed, and that it is gone when discovery is turned off" {
     try Air.quiet();
     const io = Air.io();
     var shell = try Shell.make(io, .{ .advertisement = Air.advertisement, .accepted = null, .networks = noNetworks, .listen = null });
@@ -559,16 +560,13 @@ test "a deck hears the uid and port that the application answers with, also afte
     for ([_]core.ids.Uid{ .from(0xA7), .from(0xA8) }, 0..) |client, round| {
         if (round != 0) {
             const before = shell.read("this").port;
-            // a port known free a moment ago, and not the one held
-            const free = free: {
-                var probe = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
-                defer probe.deinit(io);
-                break :free probe.socket.address.getPort();
-            };
-            try testing.expect(free != before);
-            var line: [32]u8 = undefined;
-            try shell.post(try std.fmt.bufPrint(&line, "port {d}", .{free}));
-            try shell.hear(try std.fmt.bufPrint(&line, "listening on port {d},", .{free}));
+            // any free port; the system may give the one just let go, and is asked again
+            for (0..20) |_| {
+                shell.said.clearRetainingCapacity();
+                try shell.post("port 0");
+                try shell.hear("listening on port ");
+                if (shell.read("this").port != before) break;
+            } else return error.NoOtherPort;
         }
         try shell.post("show_code");
         try shell.hear("shown: a minute");
@@ -581,6 +579,9 @@ test "a deck hears the uid and port that the application answers with, also afte
         try Air.hears(opened.server, port);
         shell.said.clearRetainingCapacity();
     }
+    // discovery turned off is said to the deck, which then knows no such device
+    try shell.post("announce");
+    try Air.hears(.from(shell.read("this").uid), null);
 }
 
 /// A controller's server: the pairing the application makes with it, then the

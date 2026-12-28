@@ -41,7 +41,8 @@ whole and for both architectures. The tests are of the debug build either way.
 Origin runs the format check, the build and the tests on every pushed branch and
 tag, on macOS and on Linux with the headless shell, against the Core commit
 `build.zig.zon` names ([workflow](.github/workflows/ci.yml)). No test shows a packet leaving
-the computer; pairing with the unit does.
+the computer; the controller's connection back after pairing with the unit does
+([net.md](docs/spec/net.md#tests)).
 
 The temporary directory isolates headless state. To keep the device identity,
 choose a persistent application data directory instead. The macOS program reads
