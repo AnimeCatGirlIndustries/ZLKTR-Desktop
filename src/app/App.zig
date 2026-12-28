@@ -199,7 +199,9 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     // the one folder an earlier version shared is a root from now on
     const shared = self.kept.share;
     self.kept.share = null;
-    if (shared) |path| if (!self.kept.add(self.drawn(), path)) self.say("cannot add: there is no room for one more folder, {s}", .{path.slice()});
+    if (shared) |path| {
+        if (self.nestedWith(path)) |root| self.saysNested(root, path) else if (!self.kept.add(self.drawn(), path)) self.say("cannot add: there is no room for one more folder, {s}", .{path.slice()});
+    }
     if ((fresh or no_library or shared != null) and self.unkept.len == 0) self.keep();
     self.networks_len = host.network.networks(io, &self.networks);
     self.publish();
@@ -495,11 +497,20 @@ fn closeFolder(io: Io, dir: Io.Dir) void {
     dir.close(io);
 }
 
+fn nestedWith(self: *const App, path: State.Path) ?*const Store.Root {
+    for (self.kept.list()) |*root| if (roots.nested(root.path.slice(), path.slice())) return root;
+    return null;
+}
+
+fn saysNested(self: *App, root: *const Store.Root, path: State.Path) void {
+    self.say("cannot add: it is {s}, or one of the two is in the other: {s}", .{ root.name.slice(), path.slice() });
+}
+
 fn addRoot(self: *App, path: State.Path, dir: Io.Dir) void {
-    for (self.kept.list()) |*root| if (roots.nested(root.path.slice(), path.slice())) {
+    if (self.nestedWith(path)) |root| {
         self.letGo(dir);
-        return self.say("cannot add: it is {s}, or one of the two is in the other: {s}", .{ root.name.slice(), path.slice() });
-    };
+        return self.saysNested(root, path);
+    }
     const uid = self.drawn();
     if (!self.kept.add(uid, path)) {
         self.letGo(dir);

@@ -269,6 +269,22 @@ test "the folder an earlier version shared is served as a root, and kept as one 
     try testing.expectEqualStrings(folder, loaded.kept.roots[0].path.slice());
 }
 
+test "a folder an earlier version shared that is a root already, or in one, is not added, and the settings stay ones that are read" {
+    const io = testing.io;
+    for ([_][]const u8{ "/none/a", "/none/a/in", "/none" }) |shared| {
+        var shell = try Shell.make(io, quiet);
+        defer shell.close();
+        var settings: [256]u8 = undefined;
+        try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = try std.fmt.bufPrint(&settings, "uid = 0123456789abcdef\nport = 0\nshare = {s}\nroot.00000000000000b0 = /none/a\n", .{shared}) });
+        try shell.start();
+        try shell.hear("cannot add: it is a, or one of the two is in the other: ");
+        shell.stop();
+        const loaded = try Store.load(io, shell.data.dir);
+        try testing.expect(loaded.wrong == null and loaded.kept.share == null);
+        try testing.expectEqual(1, loaded.kept.roots_len);
+    }
+}
+
 test "a folder that goes is away until it is back, with others served beside it, and is the same root then" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);
