@@ -33,12 +33,16 @@ fn names(bytes: []const u8, into: [][]const u8) !usize {
     var at: usize = 0;
     var count: usize = 0;
     while (try core.listing.next(bytes, &at)) |e| : (count += 1) into[count] = e.name;
-    std.mem.sort([]const u8, into[0..count], {}, struct {
+    sort(into[0..count]);
+    return count;
+}
+
+fn sort(list: [][]const u8) void {
+    std.mem.sort([]const u8, list, {}, struct {
         fn lt(_: void, a: []const u8, b: []const u8) bool {
             return std.mem.lessThan(u8, a, b);
         }
     }.lt);
-    return count;
 }
 
 fn now(io: Io) core.units.MonoNs {
@@ -247,15 +251,22 @@ const Volume = struct {
         testing.allocator.destroy(self);
     }
 
+    /// All that is due, sent.
+    fn send(self: *Volume) !void {
+        while (self.peer.link.pending()) |bytes| {
+            try Wire.writeAll(self.io, self.stream, bytes, limit);
+            self.peer.link.sent(bytes.len);
+        }
+    }
+
     /// What happened next, the stream's bytes moved until something has.
     fn next(self: *Volume) !Peer.Event {
         const link = &self.peer.link;
         while (true) {
             const event = self.peer.next();
             if (event != .none) return event;
-            if (link.pending()) |bytes| {
-                try Wire.writeAll(self.io, self.stream, bytes, limit);
-                link.sent(bytes.len);
+            if (link.pending() != null) {
+                try self.send();
                 continue;
             }
             if (Wire.read(self.io, self.stream, link.space(), limit)) |n| link.arrived(n) else |e| {
@@ -285,6 +296,7 @@ const Volume = struct {
         var held = (try self.open(path, .directory)).opened.held;
         var bytes: [2 * core.files.op.list_least]u8 = undefined;
         var count: usize = 0;
+        errdefer for (into[0..count]) |name| testing.allocator.free(name);
         var lists: usize = 0;
         while (true) {
             const listed = (try self.do(.{ .list = .{ .file = unnamed, .into = &bytes } }, held)).listed;
@@ -295,11 +307,7 @@ const Volume = struct {
             while (try core.listing.next(bytes[0..listed.bytes], &from)) |e| : (count += 1) into[count] = try testing.allocator.dupe(u8, e.name);
         }
         try testing.expectEqual(session.Result.ok, try self.do(.{ .close = unnamed }, held));
-        std.mem.sort([]const u8, into[0..count], {}, struct {
-            fn lt(_: void, a: []const u8, b: []const u8) bool {
-                return std.mem.lessThan(u8, a, b);
-            }
-        }.lt);
+        sort(into[0..count]);
         return .{ .count = count, .lists = lists };
     }
 };
@@ -328,10 +336,12 @@ test "a deck's file ops, by Core's session as a volume, are answered by this ser
     defer volume.destroy();
 
     var found: [tracks + 1][]const u8 = undefined;
-    try testing.expectEqual(@as(usize, 1), (try volume.list("lib", &found)).count);
+    var libs: [2][]const u8 = undefined;
+    const shared = (try volume.list("lib", &libs)).count;
+    defer for (libs[0..shared]) |name| testing.allocator.free(name);
+    try testing.expectEqual(@as(usize, 1), shared);
     var audio_buffer: [64]u8 = undefined;
-    const audio = try std.fmt.bufPrintSentinel(&audio_buffer, "lib/{s}/audio", .{found[0]}, 0);
-    testing.allocator.free(found[0]);
+    const audio = try std.fmt.bufPrintSentinel(&audio_buffer, "lib/{s}/audio", .{libs[0]}, 0);
     const listed = try volume.list(audio, &found);
     defer for (found[0..listed.count]) |name| testing.allocator.free(name);
     try testing.expectEqual(found.len, listed.count);
@@ -361,16 +371,21 @@ test "a deck's file ops, by Core's session as a volume, are answered by this ser
         try testing.expectEqualSlices(u8, track[@intCast(offsets[done.id])..][0..n], pieces[done.id][0..n]);
     }
 
-    // one given up fails at once and its buffer is left alone; the session goes on
+    // one given up after it was sent fails at once, and its buffer is left alone whatever the
+    // server answers; the server answers its flush, and the session goes on
     @memset(&pieces[0], '.');
     try testing.expectEqual(Volume.session.Submit.flying, volume.peer.submit(5, Volume.readOf(0, &pieces[0]), opened.held));
+    try volume.send();
     volume.peer.late(5, now(io));
+    try testing.expect(volume.peer.link.pending() != null);
     const late = volume.peer.next().done;
     try testing.expectEqual(@as(u32, 5), late.id);
     try testing.expectEqual(Volume.session.Result{ .failed = .late }, late.result);
     try testing.expectEqual(Volume.session.Result{ .read = piece }, try volume.do(Volume.readOf(7, &pieces[1]), opened.held));
     try testing.expectEqualSlices(u8, track[7..][0..piece], &pieces[1]);
     try testing.expect(std.mem.allEqual(u8, &pieces[0], '.'));
+    // past the flush's time: one not answered would end the session
+    volume.peer.overdue(.from(std.math.maxInt(u64)));
 
     var gone_buffer: [128]u8 = undefined;
     const faults = [_]struct { [:0]const u8, core.files.op.Access, core.files.op.Fault }{
