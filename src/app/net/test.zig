@@ -1055,6 +1055,8 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
     const entries = try gpa.alloc(u8, deck_msize);
     defer gpa.free(entries);
     const cache = &folder.shared.converted.?;
+    // however slow the host is
+    folder.shared.folder_turn = std.math.maxInt(u64);
     // a listing that had ended before it was told says nothing: another is begun
     for (0..20) |_| {
         conn.init(io, undefined, host, null);
@@ -1137,14 +1139,18 @@ test "a folder is read a piece at a time: its open reads no file, a read makes t
             return self.host.read(self.node, offset, into, .{ .slot = 0, .generation = 0 });
         }
 
-        /// What one read gives; the folder says where it ended.
+        /// What one read gives. With one asked at a time its job is the first.
         fn bytes(self: @This(), offset: u64, into: []u8) ![]const u8 {
             try testing.expect(self.ask(offset, into) == .pending);
             try self.host.workers.await(testing.io);
-            return into[0..@intCast(self.host.table[self.node].folder.?.at - offset)];
+            const n = self.host.jobs[0].what.read.n.?;
+            try testing.expectEqual(offset + n, self.host.table[self.node].folder.?.at);
+            return into[0..n];
         }
     };
     const read: Read = .{ .host = host, .node = audio };
+    // however slow the host is
+    folder.shared.folder_turn = std.math.maxInt(u64);
 
     // room for two entries and part of a third, to the end: each name once, in as many
     // reads as that takes, and no file's header read before its entry is made
@@ -1186,7 +1192,17 @@ test "a folder is read a piece at a time: its open reads no file, a read makes t
     // no room for one entry is no end, and the folder is read from its start after it
     try testing.expect(read.ask(0, room[0..8]) == .pending);
     try host.workers.await(io);
-    try testing.expectEqual(@as(u64, 0), host.table[audio].folder.?.at);
+    try testing.expectEqual(core.Refusal.malformed, host.jobs[0].what.read.refused);
+    try testing.expect(host.jobs[0].what.read.n == null);
+    try testing.expectEqualSlices(u8, whole.items[0..first], try read.bytes(0, &room));
+
+    // a read given up takes its entries with it, and the start is read as before
+    conn.lock();
+    const given_up = host.read(audio, first, &room, token);
+    host.forget(token);
+    conn.unlock();
+    try testing.expect(given_up == .pending);
+    try host.workers.await(io);
     try testing.expectEqualSlices(u8, whole.items[0..first], try read.bytes(0, &room));
 
     // its time up at once, a read still gives an entry, and one alone
@@ -1200,6 +1216,16 @@ test "a folder is read a piece at a time: its open reads no file, a read makes t
         at += got.len;
     }
     try testing.expectEqual(@as(usize, files), alone);
+
+    // let go while a read has it: the read ends, then the folder goes
+    conn.lock();
+    const last = host.read(audio, 0, &room, token);
+    host.clunk(audio);
+    const kept = host.table[audio].folder != null;
+    conn.unlock();
+    try testing.expect(last == .pending and kept);
+    try host.workers.await(io);
+    try testing.expect(!host.table[audio].used and host.table[audio].folder == null);
 }
 
 test "a folder that the system gives no handle for is refused, and opens once there is one" {
@@ -1234,6 +1260,10 @@ test "a folder that the system gives no handle for is refused, and opens once th
         try testing.expect(opening == .pending);
         try host.workers.await(io);
         try testing.expectEqual(handles, host.table[audio].folder != null);
+        if (!handles) {
+            try testing.expect(host.jobs[0].what.open.facts == null);
+            try testing.expectEqual(core.Refusal.read_failed, host.jobs[0].what.open.refused);
+        }
     }
 }
 

@@ -45,7 +45,8 @@ const slots = 64;
 /// nor walked, so nothing is listed that cannot be opened.
 pub const path_max = @min(core.constants.files.path_bytes, std.fs.max_path_bytes - 1);
 /// Once a folder's read has an entry and has taken this long it answers with what it has. A
-/// deck gives an answer 10 s; one file whose header is slow to come may still pass this.
+/// deck gives an answer 10 s; one file whose header is slow to come may still pass this, and so
+/// may names that are not served, before the first entry.
 pub const folder_turn_ns = std.time.ns_per_s;
 /// Connections served at once; one more is closed as it is accepted.
 pub const connections_most = 8;
@@ -850,8 +851,13 @@ pub const Host = struct {
             f.left_len = 0;
         }
         var n: u32 = 0;
+        // the time is looked at after every name, one that is not served too
         while (n == 0 or Io.Clock.awake.now(io).nanoseconds - began < self.shared.folder_turn) {
-            if (f.left_len == 0) f.left_len = try self.nextEntry(s, f) orelse break;
+            if (f.left_len == 0) switch (try self.nextName(s, f)) {
+                .made => {},
+                .passed_over => continue,
+                .end => break,
+            };
             if (f.left_len > into.len - n) {
                 if (n == 0) return error.NoRoom;
                 break;
@@ -864,29 +870,28 @@ pub const Host = struct {
         return n;
     }
 
-    /// The next entry that is served, made in `f.left` as a directory's read gives it: its
-    /// length, or null at the folder's end. One stat an entry.
-    fn nextEntry(self: *Host, s: *const Slot, f: *Folder) !?u16 {
+    /// The folder's next name: its entry made in `f.left` as a directory's read gives it, or
+    /// passed over where it is not served. One stat a name.
+    fn nextName(self: *Host, s: *const Slot, f: *Folder) !enum { made, passed_over, end } {
         const io = self.shared.io;
         const dir = f.entries.reader.dir;
-        while (try f.entries.next(io)) |entry| {
-            if (entry.name.len == 0 or core.listing.hidden(entry.name)) continue;
-            const above: usize = if (s.path_len == 0) 0 else s.path_len + 1;
-            if (above + entry.name.len > path_max) continue;
-            const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch |e| switch (e) {
-                error.Canceled => return error.Canceled,
-                else => continue,
-            };
-            if (st.kind != .file and st.kind != .directory) continue;
-            var path: [path_max]u8 = undefined;
-            const rel = if (s.path_len == 0) entry.name else std.fmt.bufPrint(&path, "{s}/{s}", .{ s.rel(), entry.name }) catch unreachable;
-            // a file's size is the served one's: read from the file once, then kept
-            const served: ?u64 = if (st.kind != .file) null else if (try self.shared.converted.?.plan(self.shared.root.?, rel, st, null)) |plan| plan.size() else null;
-            // a name 9P's text cannot carry is not listed
-            const wrote = ninep.codec.encodeStat(&f.left, statFrom(st, entry.name, qidPath(rel), served)) catch continue;
-            return @intCast(wrote.len);
-        }
-        return null;
+        const entry = try f.entries.next(io) orelse return .end;
+        if (entry.name.len == 0 or core.listing.hidden(entry.name)) return .passed_over;
+        const above: usize = if (s.path_len == 0) 0 else s.path_len + 1;
+        if (above + entry.name.len > path_max) return .passed_over;
+        const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch |e| switch (e) {
+            error.Canceled => return error.Canceled,
+            else => return .passed_over,
+        };
+        if (st.kind != .file and st.kind != .directory) return .passed_over;
+        var path: [path_max]u8 = undefined;
+        const rel = if (s.path_len == 0) entry.name else std.fmt.bufPrint(&path, "{s}/{s}", .{ s.rel(), entry.name }) catch unreachable;
+        // a file's size is the served one's: read from the file once, then kept
+        const served: ?u64 = if (st.kind != .file) null else if (try self.shared.converted.?.plan(self.shared.root.?, rel, st, null)) |plan| plan.size() else null;
+        // a name 9P's text cannot carry is not listed
+        const wrote = ninep.codec.encodeStat(&f.left, statFrom(st, entry.name, qidPath(rel), served)) catch return .passed_over;
+        f.left_len = @intCast(wrote.len);
+        return .made;
     }
 };
 
