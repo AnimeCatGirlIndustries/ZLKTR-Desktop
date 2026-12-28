@@ -215,6 +215,57 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
     try testing.expectEqual(@as(usize, 1), attached);
 }
 
+test "a directory of the tree's own read with no room for its next entry is refused malformed, not answered as its end" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x1213_1415_1617_1819));
+    defer remote.deinit();
+
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+    const library = audio[0 .. audio.len - "/audio".len];
+    for ([_]struct { path: []const u8, first: []const u8 }{
+        .{ .path = "", .first = "device" },
+        .{ .path = "lib", .first = library["lib/".len..] },
+        .{ .path = library, .first = "audio" },
+    }) |case| {
+        const opened = try remote.openPath(case.path);
+        var into: [128]u8 = undefined;
+        const one = core.listing.entryBytes(case.first.len);
+        try testing.expectError(error.Refused, remote.request(.{ .read = .{ .file = opened.file, .offset = 0, .into = into[0 .. one - 1] } }));
+        try testing.expectEqual(@as(?core.Refusal, .malformed), remote.refused);
+        // with just its room, the entry
+        const n = (try remote.request(.{ .read = .{ .file = opened.file, .offset = 0, .into = into[0..one] } })).read;
+        var at: usize = 0;
+        try testing.expectEqualStrings(case.first, (try core.listing.next(into[0..n], &at)).?.name);
+        try testing.expectEqual(one, at);
+        try T.close(&remote, opened.file);
+    }
+}
+
+test "a library no longer shared has no stat: a fid still on its directory is refused read_failed" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    // the host alone: no connection runs, so what is shared may change under it
+    var host: Serve.Host = undefined;
+    host.init(&folder.shared, undefined, &.{});
+    const library = folder.shared.library_text;
+    const attached = host.attach(&library, .{ .client = .from(0x1213), .proved = .code, .binding = undefined }, undefined).done;
+    var text: [64]u8 = undefined;
+    try testing.expectEqualStrings(&library, host.stat(attached.node, &text, undefined).done.name);
+
+    const root = folder.shared.root;
+    folder.shared.share(null, "");
+    defer folder.shared.root = root;
+    try testing.expectEqual(core.Refusal.read_failed, host.stat(attached.node, &text, undefined).refused);
+}
+
 test "a name that is not 9P's text is left out of a listing, which a client reads whole" {
     const io = testing.io;
     var folder: Folder = undefined;

@@ -28,6 +28,7 @@ const ninep = core.ninep;
 const p = ninep.protocol;
 const cpace = ninep.pairing;
 const server = ninep.server;
+const Place = ninep.tree.Place;
 const Uid = core.ids.Uid;
 const MonoNs = core.units.MonoNs;
 
@@ -207,8 +208,6 @@ pub const Shared = struct {
     }
 };
 
-const Kind = enum(u8) { root, device, lib, library, audio };
-
 /// An opened folder: how far it is read. A read takes its entries on from where the last
 /// ended, as 9P reads a directory, so none is held but one the last read had no room for.
 /// Its handle's place is one, so one read at a time has it.
@@ -230,9 +229,9 @@ const Folder = struct {
 /// A node a fid holds: where it is in the tree, and what its open made.
 const Slot = struct {
     used: bool = false,
-    kind: Kind = .root,
+    place: Place = .root,
     dir: bool = true,
-    /// Below the folder, for `.audio`; empty for the folder itself.
+    /// Below the folder, for `audio`; empty for the folder itself.
     path_len: u16 = 0,
     path: [path_max]u8 = undefined,
     /// An opened file's handle, of a file served as it is.
@@ -258,8 +257,8 @@ pub const Host = struct {
     /// outlives the attach's own still names its root.
     const tree_root: Node = 0xFFFF;
     const library_root: Node = 0xFFFE;
-    const tree_slot: Slot = .{ .used = true, .kind = .root };
-    const library_slot: Slot = .{ .used = true, .kind = .library };
+    const tree_slot: Slot = .{ .used = true, .place = .root };
+    const library_slot: Slot = .{ .used = true, .place = .library };
 
     /// A walk whose names the disk must confirm.
     const Walk = struct {
@@ -272,7 +271,7 @@ pub const Host = struct {
         qids: [p.max_walk_names]p.Qid,
         /// Where the machine wants them.
         out: *[p.max_walk_names]p.Qid,
-        final_kind: Kind,
+        final_place: Place,
         /// Names walked, and whether the last the disk was asked about is a folder: the
         /// task's answer.
         count: u8 = 0,
@@ -343,7 +342,7 @@ pub const Host = struct {
     fn take(self: *Host, from: *const Slot) ?Node {
         for (&self.table, 0..) |*s, i| {
             if (!s.used) {
-                s.* = .{ .used = true, .kind = from.kind, .dir = from.dir, .path_len = from.path_len };
+                s.* = .{ .used = true, .place = from.place, .dir = from.dir, .path_len = from.path_len };
                 @memcpy(s.path[0..from.path_len], from.rel());
                 return @intCast(i);
             }
@@ -360,107 +359,44 @@ pub const Host = struct {
 
     // ---- what is answered at once: the tree's own names
 
-    /// The qid of a name of the tree's own; the folder itself is one, whatever its time.
-    fn fixedQid(kind: Kind) p.Qid {
-        return .{ .type = if (kind == .device) p.qid_type.file else p.qid_type.dir, .version = 0, .path = @as(u64, @backingInt(kind)) + 1 };
+    /// The places served now: `lib/` always, a library in it while a folder is shared.
+    fn tree(self: *const Host) ninep.tree.Tree {
+        return .{ .lib = true, .library = if (self.shared.root != null) self.shared.library_text else null };
     }
 
-    fn fixedName(self: *Host, kind: Kind) []const u8 {
-        return switch (kind) {
-            .root => "/",
-            .device => "device",
-            .lib => "lib",
-            .library => &self.shared.library_text,
-            .audio => "audio",
-        };
+    /// The `device` record's length now, for the places whose stat or read says it; 0 for
+    /// the others, as it takes the lock.
+    fn deviceBytes(self: *Host, place: Place) u32 {
+        if (place != .device and place != .root) return 0;
+        var record: [device_most]u8 = undefined;
+        return @intCast(self.shared.device(&record).len);
     }
 
-    fn fixedStat(self: *Host, kind: Kind, text: []u8) ?p.Stat {
-        const name = self.fixedName(kind);
-        if (text.len < name.len) return null;
-        @memcpy(text[0..name.len], name);
-        const dir = kind != .device;
-        return .{
-            .type = 0,
-            .dev = 0,
-            .qid = fixedQid(kind),
-            .mode = if (dir) p.dm.dir | 0o555 else 0o444,
-            .atime = 0,
-            .mtime = 0,
-            .length = if (dir) 0 else blk: {
-                var record: [device_most]u8 = undefined;
-                break :blk self.shared.device(&record).len;
+    /// One name walked from `at`, in place, by its text alone: why not, when it names
+    /// nothing the tree could hold. Whether a name under the folder is there is the disk's
+    /// to say.
+    fn step(self: *Host, at: *Slot, name: []const u8, root: Place) ?core.Refusal {
+        if (!at.dir) return .not_a_directory;
+        if (at.path_len != 0 and std.mem.eql(u8, name, "..")) {
+            at.path_len = @intCast(std.mem.lastIndexOfScalar(u8, at.rel(), '/') orelse 0);
+            return null;
+        }
+        switch (self.tree().step(at.place, name, root)) {
+            .place => |place| {
+                at.place = place;
+                at.dir = place != .device;
             },
-            .name = text[0..name.len],
-            .uid = "",
-            .gid = "",
-            .muid = "",
-        };
-    }
-
-    /// The entries of a directory of the tree's own.
-    fn fixedListing(self: *Host, kind: Kind, buffer: []u8) []const u8 {
-        const children: []const Kind = switch (kind) {
-            .root => &.{ .device, .lib },
-            .lib => if (self.shared.root != null) &.{.library} else &.{},
-            .library => &.{.audio},
-            .device, .audio => &.{},
-        };
-        var at: usize = 0;
-        for (children) |child| {
-            var text: [Uid.text_bytes]u8 = undefined;
-            const st = self.fixedStat(child, &text) orelse continue;
-            at += (ninep.codec.encodeStat(buffer[at..], st) catch break).len;
-        }
-        return buffer[0..at];
-    }
-
-    /// One name walked from `at`, in place, by its text alone: false when it names nothing
-    /// the tree could hold. Whether a name under the folder is there is the disk's to say.
-    fn step(self: *Host, at: *Slot, name: []const u8, root_kind: Kind) bool {
-        if (!at.dir) return false;
-        if (std.mem.eql(u8, name, "..")) {
-            if (at.kind == root_kind and at.path_len == 0) return true;
-            switch (at.kind) {
-                .root, .device => {},
-                .lib => at.kind = .root,
-                .library => at.kind = .lib,
-                .audio => if (at.path_len == 0) {
-                    at.kind = .library;
-                } else {
-                    at.path_len = @intCast(std.mem.lastIndexOfScalar(u8, at.rel(), '/') orelse 0);
-                },
-            }
-            at.dir = true;
-            return true;
-        }
-        // one name a path may hold (not empty, `.` or `..`, no zero byte, no longer than a
-        // drive's), and not a hidden one
-        if (!core.files.op.isName(name) or core.listing.hidden(name)) return false;
-        switch (at.kind) {
-            .root => if (std.mem.eql(u8, name, "device")) {
-                at.kind = .device;
-                at.dir = false;
-            } else if (std.mem.eql(u8, name, "lib")) {
-                at.kind = .lib;
-            } else return false,
-            .lib => if (self.shared.root != null and std.mem.eql(u8, name, &self.shared.library_text)) {
-                at.kind = .library;
-            } else return false,
-            .library => if (std.mem.eql(u8, name, "audio")) {
-                at.kind = .audio;
-                at.path_len = 0;
-            } else return false,
-            .audio => {
+            .below => {
                 const sep: usize = if (at.path_len == 0) 0 else 1;
-                if (at.path_len + sep + name.len > path_max) return false;
+                if (at.path_len + sep + name.len > path_max) return .no_such_file;
                 if (sep == 1) at.path[at.path_len] = '/';
                 @memcpy(at.path[at.path_len + sep ..][0..name.len], name);
                 at.path_len += @intCast(sep + name.len);
             },
-            .device => return false,
+            .no_such_file => return .no_such_file,
+            .not_a_directory => return .not_a_directory,
         }
-        return true;
+        return null;
     }
 
     // ---- the host's functions, called with the connection's lock held
@@ -469,37 +405,37 @@ pub const Host = struct {
         const library = aname.len != 0;
         if (library and (self.shared.root == null or !std.mem.eql(u8, aname, &self.shared.library_text))) return .{ .refused = .no_such_library };
         self.shared.sink.tell(.{ .attached = .{ .client = peer.client, .proved = peer.proved } });
-        if (library) return .{ .done = .{ .node = library_root, .qid = fixedQid(.library) } };
-        return .{ .done = .{ .node = tree_root, .qid = fixedQid(.root) } };
+        if (library) return .{ .done = .{ .node = library_root, .qid = ninep.tree.qid(.library) } };
+        return .{ .done = .{ .node = tree_root, .qid = ninep.tree.qid(.root) } };
     }
 
     pub fn walk(self: *Host, root: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, token: server.Token) server.Answer(server.Walked(Node)) {
-        const root_kind = self.slot(root).kind;
+        const root_place = self.slot(root).place;
         const begin = self.slot(from);
-        var at: Slot = .{ .used = true, .kind = begin.kind, .dir = begin.dir, .path_len = begin.path_len };
+        var at: Slot = .{ .used = true, .place = begin.place, .dir = begin.dir, .path_len = begin.path_len };
         @memcpy(at.path[0..begin.path_len], begin.rel());
 
         // the names' text first: where each leads, and which the disk must be asked about
         const index = self.freeJob() orelse return .{ .refused = .busy };
         const paths = self.piece(index);
-        var plan: Walk = .{ .asked = @intCast(names.len), .names = 0, .lens = @splat(0), .qids = undefined, .out = qids, .final_kind = at.kind };
+        var plan: Walk = .{ .asked = @intCast(names.len), .names = 0, .lens = @splat(0), .qids = undefined, .out = qids, .final_place = at.place };
         var asks_disk = false;
         for (names, 0..) |name, i| {
-            if (!self.step(&at, name, root_kind)) {
+            if (self.step(&at, name, root_place)) |why| {
                 if (asks_disk) break; // the names before it are the disk's to confirm
-                if (i == 0) return .{ .refused = if (!at.dir) .not_a_directory else .no_such_file };
+                if (i == 0) return .{ .refused = why };
                 @memcpy(qids[0..i], plan.qids[0..i]);
                 return .{ .done = .{ .count = @intCast(i), .node = from } };
             }
-            if (at.kind == .audio and at.path_len != 0) {
+            if (at.place == .audio and at.path_len != 0) {
                 asks_disk = true;
                 plan.lens[i] = at.path_len;
                 @memcpy(paths[i * path_max ..][0..at.path_len], at.rel());
             } else {
-                plan.qids[i] = fixedQid(at.kind);
+                plan.qids[i] = ninep.tree.qid(at.place);
             }
             plan.names = @intCast(i + 1);
-            plan.final_kind = at.kind;
+            plan.final_place = at.place;
         }
         if (!asks_disk) {
             @memcpy(qids[0..names.len], plan.qids[0..names.len]);
@@ -511,16 +447,16 @@ pub const Host = struct {
 
     pub fn stat(self: *Host, node: Node, text: []u8, token: server.Token) server.Answer(p.Stat) {
         const s = self.slot(node);
-        if (s.kind != .audio or s.path_len == 0) return .{ .done = self.fixedStat(s.kind, text) orelse return .{ .refused = .read_failed } };
+        if (s.place != .audio or s.path_len == 0) return .{ .done = self.tree().stat(s.place, self.deviceBytes(s.place), text) orelse return .{ .refused = .read_failed } };
         const index = self.freeJob() orelse return .{ .refused = .busy };
         return if (self.start(index, token, node, .{ .stat = .{ .text = text } })) .pending else .{ .refused = .busy };
     }
 
     pub fn open(self: *Host, node: Node, mode: u8, token: server.Token) server.Answer(server.Opened(Node)) {
         // to read, and nothing else: no truncation, no removal at its close
-        if (mode != p.open_mode.read and mode != p.open_mode.exec) return .{ .refused = .read_only };
+        if (!ninep.tree.opensToRead(mode)) return .{ .refused = .read_only };
         const s = self.slot(node);
-        if (s.kind != .audio) return .{ .done = .{ .node = node, .qid = fixedQid(s.kind), .iounit = 0 } };
+        if (s.place != .audio) return .{ .done = .{ .node = node, .qid = ninep.tree.qid(s.place), .iounit = 0 } };
         const index = self.freeJob() orelse return .{ .refused = .busy };
         return if (self.start(index, token, node, .{ .open = .{} })) .pending else .{ .refused = .busy };
     }
@@ -531,8 +467,7 @@ pub const Host = struct {
 
     pub fn read(self: *Host, node: Node, offset: u64, into: []u8, token: server.Token) server.Answer(u32) {
         const s = self.slot(node);
-        var fixed: [512]u8 = undefined;
-        const listing: []const u8 = switch (s.kind) {
+        switch (s.place) {
             .device => {
                 var record: [device_most]u8 = undefined;
                 const text = self.shared.device(&record);
@@ -542,7 +477,10 @@ pub const Host = struct {
                 @memcpy(into[0..n], text[at..][0..n]);
                 return .{ .done = @intCast(n) };
             },
-            .root, .lib, .library => self.fixedListing(s.kind, &fixed),
+            .root, .lib, .library => {
+                const n = self.tree().read(s.place, self.deviceBytes(s.place), offset, into) catch return .{ .refused = .malformed };
+                return .{ .done = @intCast(n) };
+            },
             .audio => {
                 if (s.file == null and s.track == null and s.folder == null) return .{ .refused = .not_open };
                 if (s.folder) |f| {
@@ -554,10 +492,7 @@ pub const Host = struct {
                 if (s.folder) |f| f.reading = true;
                 return .pending;
             },
-        };
-        const entries = ninep.codec.wholeStats(listing, offset, into.len);
-        @memcpy(into[0..entries.len], entries);
-        return .{ .done = @intCast(entries.len) };
+        }
     }
 
     pub fn write(_: *Host, _: Node, _: u64, _: []const u8, _: server.Token) server.Answer(u32) {
@@ -690,8 +625,8 @@ pub const Host = struct {
                 const last: usize = w.asked - 1;
                 var at: Slot = .{
                     .used = true,
-                    .kind = w.final_kind,
-                    .dir = if (w.lens[last] != 0) w.final_dir else w.final_kind != .device,
+                    .place = w.final_place,
+                    .dir = if (w.lens[last] != 0) w.final_dir else w.final_place != .device,
                     .path_len = w.lens[last],
                 };
                 @memcpy(at.path[0..at.path_len], scratch[last * path_max ..][0..at.path_len]);
@@ -721,7 +656,7 @@ pub const Host = struct {
                 s.file = o.file;
                 s.track = o.track;
                 s.folder = o.folder;
-                const qid = if (s.path_len == 0) fixedQid(.audio) else statFrom(found, "", qidPath(s.rel()), null).qid;
+                const qid = if (s.path_len == 0) ninep.tree.qid(.audio) else statFrom(found, "", qidPath(s.rel()), null).qid;
                 return .{ .opened = .{ .node = job.slot.?, .qid = qid, .iounit = 0 } };
             },
             .read => |r| {
@@ -903,21 +838,12 @@ fn qidPath(rel: []const u8) u64 {
 /// A file's or a folder's stat as 9P carries it. A change of its time is a new version,
 /// as a row compares it. `length` is a converted file's size; null for the file's own.
 fn statFrom(st: Io.File.Stat, name: []const u8, qid_path: u64, length: ?u64) p.Stat {
-    const dir = st.kind == .directory;
-    const seconds = Converted.versionOf(st);
-    return .{
-        .type = 0,
-        .dev = 0,
-        .qid = .{ .type = if (dir) p.qid_type.dir else p.qid_type.file, .version = seconds, .path = qid_path },
-        .mode = if (dir) p.dm.dir | 0o555 else 0o444,
-        .atime = seconds,
-        .mtime = seconds,
-        .length = if (dir) 0 else length orelse st.size,
+    return core.listing.stat(.{
         .name = name,
-        .uid = "",
-        .gid = "",
-        .muid = "",
-    };
+        .directory = st.kind == .directory,
+        .bytes = length orelse st.size,
+        .version = Converted.versionOf(st),
+    }, qid_path);
 }
 
 /// One connection being served: its link, its tree, and the memory of both.

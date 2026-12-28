@@ -95,45 +95,36 @@ pub const controller_msize: u32 = 64 * 1024;
 const capacity: ninep.server.Capacity = .{ .fids = 32, .pending = 3 };
 pub const Conn = Server.Connection(Host, capacity, controller_msize);
 
-const Tree = enum(u8) {
-    root,
-    device,
-    lib,
-    /// An opened `device`: its own value, so that each open could hold a snapshot.
-    device_open,
-    root_open,
-    lib_open,
-    /// Not listed in the root: a directory whose every child named `d...` is itself, for
-    /// paths of any length, and whose every child named `t...` holds the `device` file's
-    /// bytes. Its entries are one directory of the longest name there is.
+/// Where a fid is: a place every tree has, or one of the stand-in's own, which its root
+/// does not list.
+const Spot = union(enum) {
+    place: Place,
+    /// A directory whose every child named `d...` is itself, for paths of any length, and
+    /// whose every child named `t...` is `track`. Its entries are one directory of the
+    /// longest name there is.
     deep,
+    /// A file that holds the `device` file's bytes.
     track,
-    deep_open,
-    track_open,
 
-    fn isFile(self: Tree) bool {
-        return self.walked() == .device or self.walked() == .track;
-    }
-
-    fn walked(self: Tree) Tree {
+    /// The stand-in's own have the top bit set, as a file's under `audio/`: no place's.
+    fn qid(self: Spot) p.Qid {
         return switch (self) {
-            .device_open => .device,
-            .root_open => .root,
-            .lib_open => .lib,
-            .deep_open => .deep,
-            .track_open => .track,
-            else => self,
+            .place => |place| ninep.tree.qid(place),
+            .deep => .{ .type = p.qid_type.dir, .version = 0, .path = 1 << 63 | 1 },
+            .track => .{ .type = p.qid_type.file, .version = 0, .path = 1 << 63 | 2 },
         };
     }
 
-    fn qid(self: Tree) p.Qid {
-        const n = self.walked();
-        return .{ .type = if (n.isFile()) p.qid_type.file else p.qid_type.dir, .version = 0, .path = @backingInt(n) };
+    fn isFile(self: Spot) bool {
+        return self.qid().type == p.qid_type.file;
     }
 };
 
+/// `lib/` with nothing shared in it.
+const tree: ninep.tree.Tree = .{ .lib = true };
+
 pub const Host = struct {
-    pub const Node = Tree;
+    pub const Node = Spot;
 
     io: Io,
     uid: Uid,
@@ -151,89 +142,107 @@ pub const Host = struct {
 
     pub fn attach(_: *Host, aname: []const u8, _: Peer, _: Token) Answer(Attached) {
         if (aname.len != 0) return .{ .refused = .no_such_library };
-        return .{ .done = .{ .node = .root, .qid = Tree.root.qid() } };
+        return .{ .done = .{ .node = .{ .place = .root }, .qid = ninep.tree.qid(.root) } };
     }
 
-    pub fn walk(_: *Host, root: Tree, from: Tree, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: Token) Answer(Walked) {
-        var at = from.walked();
+    /// One name walked: where it leads, or why not.
+    fn step(root: Place, at: Spot, name: []const u8) union(enum) { to: Spot, refused: core.Refusal } {
+        switch (at) {
+            .place => |place| {
+                if (place == .root and std.mem.eql(u8, name, "deep")) return .{ .to = .deep };
+                return switch (tree.step(place, name, root)) {
+                    .place => |to| .{ .to = .{ .place = to } },
+                    .below, .no_such_file => .{ .refused = .no_such_file },
+                    .not_a_directory => .{ .refused = .not_a_directory },
+                };
+            },
+            .deep => {
+                if (std.mem.eql(u8, name, "..")) return .{ .to = .{ .place = .root } };
+                return switch (name[0]) {
+                    'd' => .{ .to = .deep },
+                    't' => .{ .to = .track },
+                    else => .{ .refused = .no_such_file },
+                };
+            },
+            .track => return .{ .refused = .not_a_directory },
+        }
+    }
+
+    pub fn walk(_: *Host, root: Spot, from: Spot, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: Token) Answer(Walked) {
+        var at = from;
         for (names, 0..) |name, i| {
-            const next: ?Tree = if (std.mem.eql(u8, name, ".."))
-                (if (at == root.walked()) at else .root)
-            else if (at == .root and std.mem.eql(u8, name, "device"))
-                .device
-            else if (at == .root and std.mem.eql(u8, name, "lib"))
-                .lib
-            else if (at == .root and std.mem.eql(u8, name, "deep"))
-                .deep
-            else if (at == .deep and name[0] == 'd')
-                .deep
-            else if (at == .deep and name[0] == 't')
-                .track
-            else
-                null;
-            const n = next orelse {
-                if (i == 0) return .{ .refused = if (at.isFile()) .not_a_directory else .no_such_file };
-                return .{ .done = .{ .count = @intCast(i), .node = at } };
-            };
-            at = n;
+            // an attach gives a place alone
+            switch (step(root.place, at, name)) {
+                .to => |to| at = to,
+                .refused => |why| {
+                    if (i == 0) return .{ .refused = why };
+                    return .{ .done = .{ .count = @intCast(i), .node = at } };
+                },
+            }
             qids[i] = at.qid();
         }
         return .{ .done = .{ .count = @intCast(names.len), .node = at } };
     }
 
-    pub fn stat(self: *Host, node: Tree, text: []u8, _: Token) Answer(p.Stat) {
-        return .{ .done = statOf(self, node.walked(), text) orelse return .{ .refused = .out_of_memory } };
+    pub fn stat(self: *Host, node: Spot, text: []u8, _: Token) Answer(p.Stat) {
+        return .{ .done = self.statOf(node, text) orelse return .{ .refused = .out_of_memory } };
     }
 
-    pub fn open(_: *Host, node: Tree, mode: u8, _: Token) Answer(Opened) {
-        if (mode & 3 != p.open_mode.read) return .{ .refused = .read_only };
-        const opened: Tree = switch (node.walked()) {
-            .device => .device_open,
-            .root => .root_open,
-            .lib => .lib_open,
-            .deep => .deep_open,
-            .track => .track_open,
-            else => unreachable,
+    fn statOf(self: *Host, node: Spot, text: []u8) ?p.Stat {
+        const device_bytes: u32 = @intCast(self.device_record.len);
+        const name: []const u8 = switch (node) {
+            .place => |place| return tree.stat(place, device_bytes, text),
+            .deep => &deep_name,
+            .track => "track",
         };
-        return .{ .done = .{ .node = opened, .qid = opened.qid(), .iounit = 0 } };
+        if (text.len < name.len) return null;
+        @memcpy(text[0..name.len], name);
+        return core.listing.stat(.{ .name = text[0..name.len], .directory = !node.isFile(), .bytes = device_bytes, .version = 0 }, node.qid().path);
     }
 
-    pub fn create(_: *Host, _: Tree, _: []const u8, _: u32, _: u8, _: Token) Answer(Opened) {
+    pub fn open(_: *Host, node: Spot, mode: u8, _: Token) Answer(Opened) {
+        if (!ninep.tree.opensToRead(mode)) return .{ .refused = .read_only };
+        return .{ .done = .{ .node = node, .qid = node.qid(), .iounit = 0 } };
+    }
+
+    pub fn create(_: *Host, _: Spot, _: []const u8, _: u32, _: u8, _: Token) Answer(Opened) {
         return .{ .refused = .read_only };
     }
 
-    pub fn read(self: *Host, node: Tree, offset: u64, into: []u8, _: Token) Answer(u32) {
-        var scratch: [1024]u8 = undefined;
-        const run: []const u8 = switch (node) {
-            .device_open, .track_open => text: {
-                if (offset >= self.device_record.len) return .{ .done = 0 };
-                const at: usize = @intCast(offset);
-                break :text self.device_record[at..][0..@min(into.len, self.device_record.len - at)];
-            },
-            // a directory's entries are given whole or not at all
-            .root_open => ninep.codec.wholeStats(directory(self, &scratch, &.{ .device, .lib }) orelse return .{ .refused = .out_of_memory }, offset, into.len),
-            .lib_open => "",
-            .deep_open => ninep.codec.wholeStats(directory(self, &scratch, &.{.deep}) orelse return .{ .refused = .out_of_memory }, offset, into.len),
-            else => return .{ .refused = .not_open },
-        };
+    pub fn read(self: *Host, node: Spot, offset: u64, into: []u8, _: Token) Answer(u32) {
+        if (node.isFile()) {
+            if (offset >= self.device_record.len) return .{ .done = 0 };
+            const at: usize = @intCast(offset);
+            const n = @min(into.len, self.device_record.len - at);
+            @memcpy(into[0..n], self.device_record[at..][0..n]);
+            return .{ .done = @intCast(n) };
+        }
+        if (node == .place) {
+            const n = tree.read(node.place, @intCast(self.device_record.len), offset, into) catch return .{ .refused = .malformed };
+            return .{ .done = @intCast(n) };
+        }
+        var text: [deep_name.len]u8 = undefined;
+        var bytes: [core.listing.entryBytes(deep_name.len)]u8 = undefined;
+        const listing = ninep.codec.encodeStat(&bytes, self.statOf(.deep, &text).?) catch unreachable; // `bytes` holds its name's entry
+        const run = ninep.codec.wholeStats(listing, offset, into.len) catch return .{ .refused = .malformed };
         @memcpy(into[0..run.len], run);
         return .{ .done = @intCast(run.len) };
     }
 
-    pub fn write(_: *Host, _: Tree, _: u64, _: []const u8, _: Token) Answer(u32) {
+    pub fn write(_: *Host, _: Spot, _: u64, _: []const u8, _: Token) Answer(u32) {
         return .{ .refused = .read_only };
     }
 
-    pub fn remove(_: *Host, _: Tree, _: Token) Answer(void) {
+    pub fn remove(_: *Host, _: Spot, _: Token) Answer(void) {
         return .{ .refused = .read_only };
     }
 
     /// The tree refuses Twstat: a file is committed by `ctl commit` only.
-    pub fn wstat(_: *Host, _: Tree, _: p.Stat, _: Token) Answer(void) {
+    pub fn wstat(_: *Host, _: Spot, _: p.Stat, _: Token) Answer(void) {
         return .{ .refused = .read_only };
     }
 
-    pub fn clunk(_: *Host, _: Tree) void {}
+    pub fn clunk(_: *Host, _: Spot) void {}
 
     pub fn forget(_: *Host, _: Token) void {}
 
@@ -258,56 +267,15 @@ pub const Host = struct {
     }
 };
 
+const Place = ninep.tree.Place;
 const Token = ninep.server.Token;
 const Peer = ninep.server.Peer;
 const Answer = ninep.server.Answer;
-const Attached = ninep.server.Attached(Tree);
-const Walked = ninep.server.Walked(Tree);
-const Opened = ninep.server.Opened(Tree);
+const Attached = ninep.server.Attached(Spot);
+const Walked = ninep.server.Walked(Spot);
+const Opened = ninep.server.Opened(Spot);
 
 const deep_name: [core.constants.files.name_bytes]u8 = @splat('d');
-
-fn nameOf(node: Tree) []const u8 {
-    return switch (node) {
-        .root => "/",
-        .device => "device",
-        .lib => "lib",
-        .deep => &deep_name,
-        .track => "track",
-        else => unreachable,
-    };
-}
-
-fn statOf(self: *Host, node: Tree, text: []u8) ?p.Stat {
-    const name = nameOf(node);
-    if (text.len < name.len) return null;
-    @memcpy(text[0..name.len], name);
-    const dir = !node.isFile();
-    return .{
-        .type = 0,
-        .dev = 0,
-        .qid = node.qid(),
-        .mode = if (dir) p.dm.dir | 0o555 else 0o444,
-        .atime = 0,
-        .mtime = 0,
-        .length = if (dir) 0 else self.device_record.len,
-        .name = text[0..name.len],
-        .uid = "",
-        .gid = "",
-        .muid = "",
-    };
-}
-
-/// A directory's bytes: each child's stat as 9P lays it out.
-fn directory(self: *Host, out: []u8, children: []const Tree) ?[]const u8 {
-    var at: usize = 0;
-    for (children) |child| {
-        var text: [core.constants.files.name_bytes]u8 = undefined;
-        const st = statOf(self, child, &text) orelse return null;
-        at += (ninep.codec.encodeStat(out[at..], st) catch return null).len;
-    }
-    return out[0..at];
-}
 
 /// What the stand-in says of itself: a deck's kind.
 pub fn device(uid: Uid) core.model.device.Device {
