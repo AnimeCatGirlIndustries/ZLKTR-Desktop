@@ -171,8 +171,8 @@ pub const Xcode = struct {
         // The program and its tests, without the linker's map to the object files. At a
         // failure XCTest, inside the program, looks up the call stack's names and opens the
         // files such a map names. On an external drive macOS asks a person first, and the
-        // run waits on that answer with nothing said. A failure's own file and line come
-        // from the test.
+        // run waits on that answer with nothing said. An assertion's file and line come
+        // from the test; an error thrown out of one is said with no place.
         tests.addArg("OTHER_LDFLAGS=$(inherited) -Wl,-S");
         tests.step.dependOn(built);
         return &tests.step;
