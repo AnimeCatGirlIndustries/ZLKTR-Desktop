@@ -106,7 +106,7 @@ final class EngineTests: XCTestCase {
         let table = try XCTUnwrap(tableIn(window.contentView!))
         func drawn(_ row: Int) -> String? {
             window.layoutIfNeeded()
-            return (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView)?.textField?.stringValue
+            return (table.view(atColumn: table.column(withIdentifier: .init("title")), row: row, makeIfNecessary: false) as? NSTableCellView)?.textField?.stringValue
         }
         try await until("the first row drawn") { table.numberOfRows == 300 && drawn(0) == "0.wav" }
         table.scrollRowToVisible(299)

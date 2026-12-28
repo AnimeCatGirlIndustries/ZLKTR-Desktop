@@ -20,11 +20,13 @@ struct ZLKTRApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = Engine()
 
+    /// The program hosts the project's tests, which the scheme says by ZLKTR_HOSTS_TESTS.
+    static let hostsTests = ProcessInfo.processInfo.environment["ZLKTR_HOSTS_TESTS"] != nil
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Hosting the project's tests, which the scheme says by ZLKTR_HOSTS_TESTS, the
-        // program starts nothing: a test opens the application itself, with files of its
-        // own.
-        guard ProcessInfo.processInfo.environment["ZLKTR_HOSTS_TESTS"] == nil else { return }
+        // Hosting tests it starts nothing: a test opens the application itself, with files of
+        // its own.
+        guard !AppDelegate.hostsTests else { return }
         // Its files: where the environment's ZLKTR_DATA names, as the headless program's
         // are, so that a build being tried keeps its own; else the person's.
         let data = ProcessInfo.processInfo.environment["ZLKTR_DATA"].map { URL(filePath: $0, directoryHint: .isDirectory) }

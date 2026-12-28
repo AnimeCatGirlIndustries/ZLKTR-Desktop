@@ -14,6 +14,8 @@ io: Io,
 gpa: std.mem.Allocator,
 files: *Files,
 root: *const Serve.Root,
+/// Where the root's folder is.
+path: []const u8,
 /// The scan's, by `Files.begin`: it goes on while it is the root's.
 number: u32,
 /// Files known at their version are read too.
@@ -21,7 +23,7 @@ again: bool,
 work: *Work,
 /// Folders still to be walked, by their paths below the root; the last goes first.
 folders: std.ArrayList([]const u8) = .empty,
-unread_folders: std.ArrayList([]const u8) = .empty,
+unread_folders: Files.Folders = .empty,
 said: Said = .{},
 
 /// What a walk has to say when it is over.
@@ -47,26 +49,26 @@ const Work = struct {
 };
 
 /// The walk, until it is over, by the task that calls. `root` is held by the caller.
-pub fn run(io: Io, gpa: std.mem.Allocator, files: *Files, root: *const Serve.Root, number: u32, again: bool) Said {
+pub fn run(io: Io, gpa: std.mem.Allocator, files: *Files, root: *const Serve.Root, path: []const u8, number: u32, again: bool) Said {
     const work = gpa.create(Work) catch return .{ .end = .out_of_memory };
     defer gpa.destroy(work);
     work.* = .{};
-    var self: Scan = .{ .io = io, .gpa = gpa, .files = files, .root = root, .number = number, .again = again, .work = work };
+    var self: Scan = .{ .io = io, .gpa = gpa, .files = files, .root = root, .path = path, .number = number, .again = again, .work = work };
     self.said.end = if (self.walk()) .whole else |e| switch (e) {
         error.Stopped => .stopped,
         error.OutOfMemory => .out_of_memory,
     };
-    for ([_]*std.ArrayList([]const u8){ &self.folders, &self.unread_folders }) |list| {
-        for (list.items) |path| self.gpa.free(path);
-        list.deinit(self.gpa);
-    }
+    for (self.folders.items) |folder| gpa.free(folder);
+    self.folders.deinit(gpa);
+    self.forgetUnread();
+    self.unread_folders.deinit(gpa);
     return self.said;
 }
 
 const Error = error{ Stopped, OutOfMemory };
 
 fn walk(self: *Scan) Error!void {
-    try self.push(&self.folders, "");
+    try self.push("");
     while (self.folders.pop()) |folder| {
         defer self.gpa.free(folder);
         self.walkFolder(folder) catch |e| switch (e) {
@@ -74,13 +76,33 @@ fn walk(self: *Scan) Error!void {
             error.Unread => try self.folderUnread(folder),
         };
     }
-    if (!self.files.finish(self.number, self.root.uid, self.unread_folders.items)) return error.Stopped;
+    // a folder deleted, or on a disk that went, lists as one with nothing in it
+    if (!self.isThere()) return error.Stopped;
+    if (!self.files.finish(self.number, self.root.uid, &self.unread_folders)) return error.Stopped;
 }
 
-fn push(self: *Scan, list: *std.ArrayList([]const u8), path: []const u8) error{OutOfMemory}!void {
+fn push(self: *Scan, path: []const u8) error{OutOfMemory}!void {
     const kept = try self.gpa.dupe(u8, path);
     errdefer self.gpa.free(kept);
-    try list.append(self.gpa, kept);
+    try self.folders.append(self.gpa, kept);
+}
+
+fn forgetUnread(self: *Scan) void {
+    var paths = self.unread_folders.keyIterator();
+    while (paths.next()) |path| self.gpa.free(path.*);
+    self.unread_folders.clearRetainingCapacity();
+}
+
+/// Whether the folder walked is the one at the root's path still.
+fn isThere(self: *Scan) bool {
+    const walked = self.root.dir.stat(self.io) catch |e| return self.gone(e);
+    const found = Io.Dir.cwd().statFile(self.io, self.path, .{}) catch |e| return self.gone(e);
+    return walked.inode == found.inode;
+}
+
+fn gone(self: *Scan, e: anyerror) bool {
+    if (e == error.Canceled) self.io.recancel();
+    return false;
 }
 
 /// Told to stop, another begun in its place, or its root served no longer.
@@ -101,7 +123,11 @@ fn failed(self: *Scan, e: anyerror) error{ Stopped, Unread } {
 fn walkFolder(self: *Scan, folder: []const u8) (Error || error{Unread})!void {
     const io = self.io;
     try self.check();
-    var dir = self.root.dir.openDir(io, if (folder.len == 0) "." else folder, .{ .iterate = true, .follow_symlinks = false }) catch |e| return self.failed(e);
+    var dir = self.root.dir.openDir(io, if (folder.len == 0) "." else folder, .{ .iterate = true, .follow_symlinks = false }) catch |e| {
+        // gone since the folder it is in was read; the root's own is asked for at the end
+        if (e == error.FileNotFound and folder.len != 0) return;
+        return self.failed(e);
+    };
     defer dir.close(io);
     var entries = dir.iterate();
     var buffer: [Serve.path_max]u8 = undefined;
@@ -122,11 +148,13 @@ fn walkFolder(self: *Scan, folder: []const u8) (Error || error{Unread})!void {
                 error.Stopped => return error.Stopped,
                 error.Unread => {},
             }
-            if (entry.kind == .directory) try self.folderUnread(path) else if (core.import.isAudioName(entry.name)) try self.fileUnread(path);
+            // where the system does not say what it is, a name that is no file's is a folder's
+            const audio = core.import.isAudioName(entry.name);
+            if (entry.kind == .directory or (entry.kind == .unknown and !audio)) try self.folderUnread(path) else if (audio) try self.fileUnread(path);
             continue;
         };
         switch (st.kind) {
-            .directory => if (self.folders.items.len == folders_most) try self.folderUnread(path) else try self.push(&self.folders, path),
+            .directory => if (self.folders.items.len == folders_most) try self.folderUnread(path) else try self.push(path),
             .file => if (core.import.isAudioName(entry.name)) try self.file(dir, entry.name, path, st),
             else => {},
         }
@@ -136,6 +164,7 @@ fn walkFolder(self: *Scan, folder: []const u8) (Error || error{Unread})!void {
 fn file(self: *Scan, dir: Io.Dir, name: []const u8, path: []const u8, st: Io.File.Stat) Error!void {
     self.said.met += 1;
     const what = self.files.met(self.number, self.root.uid, path, .of(st)) orelse return error.Stopped;
+    if (what == .no_room) return self.notHeld(error.Full);
     if (what == .known and !self.again) return;
     self.readFile(dir, name, path, st) catch |e| switch (e) {
         error.Stopped, error.OutOfMemory => |own| return own,
@@ -145,7 +174,11 @@ fn file(self: *Scan, dir: Io.Dir, name: []const u8, path: []const u8, st: Io.Fil
 
 fn readFile(self: *Scan, dir: Io.Dir, name: []const u8, path: []const u8, before: Io.File.Stat) (Error || error{Unread})!void {
     const io = self.io;
-    const open = dir.openFile(io, name, .{}) catch |e| return self.failed(e);
+    const open = dir.openFile(io, name, .{}) catch |e| {
+        // gone since it was met: the next scan lets go of what is known of it
+        if (e == error.FileNotFound) return;
+        return self.failed(e);
+    };
     defer open.close(io);
     // the version is the open file's, taken before a byte of it is read
     const st = open.stat(io) catch |e| return self.failed(e);
@@ -192,10 +225,16 @@ fn fileUnread(self: *Scan, path: []const u8) Error!void {
 
 fn folderUnread(self: *Scan, path: []const u8) error{OutOfMemory}!void {
     self.sayUnread(path);
-    if (self.unread_folders.items.len < folders_most) return self.push(&self.unread_folders, path);
-    // no room for one more: the root's own stands for them all
-    self.gpa.free(self.unread_folders.pop().?);
-    try self.push(&self.unread_folders, "");
+    if (self.unread_folders.contains("")) return;
+    // with no room for one more, the root's own stands for them all
+    const full = self.unread_folders.count() == folders_most;
+    if (full) self.forgetUnread();
+    const kept = try self.gpa.dupe(u8, if (full) "" else path);
+    const entry = self.unread_folders.getOrPut(self.gpa, kept) catch |e| {
+        self.gpa.free(kept);
+        return e;
+    };
+    if (entry.found_existing) self.gpa.free(kept);
 }
 
 fn sayUnread(self: *Scan, path: []const u8) void {
@@ -249,11 +288,14 @@ const T = @import("net/testing.zig");
 const Bench = struct {
     tmp: t.TmpDir,
     root: Serve.Root,
+    path: State.Path,
     files: Files,
 
     fn make() !Bench {
         const tmp = t.tmpDir(.{ .iterate = true });
-        return .{ .tmp = tmp, .files = .init(t.io, t.allocator), .root = .{ .uid = .from(1), .name = State.RootName.of("Music").?, .dir = tmp.dir } };
+        var path: State.Path = .{};
+        path.len = @intCast(try tmp.dir.realPath(t.io, &path.bytes));
+        return .{ .tmp = tmp, .path = path, .files = .init(t.io, t.allocator), .root = .{ .uid = .from(1), .name = State.RootName.of("Music").?, .dir = tmp.dir } };
     }
 
     fn close(self: *Bench) void {
@@ -262,7 +304,7 @@ const Bench = struct {
     }
 
     fn scan(self: *Bench, again: bool) Said {
-        return run(t.io, t.allocator, &self.files, &self.root, self.files.begin(self.root.uid, self.root.name), again);
+        return run(t.io, t.allocator, &self.files, &self.root, self.path.slice(), self.files.begin(self.root.uid, self.root.name), again);
     }
 
     fn wav(self: *Bench, path: []const u8, rate: u32, title: ?[]const u8) !void {
@@ -382,7 +424,12 @@ test "a file and a folder that cannot be read are said, and what was known of th
         \\Music/shut/b.wav 'Two' 126 48000 
         \\
     );
-    // read as soon as they can be, though its version is the one that could not be
+    // read as soon as they can be, though its version is the one that could not be; also one
+    // that is what it was when it was last read
+    try dir.setFilePermissions(io, "a.wav", .fromMode(0o644), .{});
+    _ = bench.scan(false);
+    try dir.setFilePermissions(io, "a.wav", .fromMode(0), .{});
+    try t.expectEqual(0, bench.scan(true).read);
     try dir.setFilePermissions(io, "a.wav", .fromMode(0o644), .{});
     try dir.setFilePermissions(io, "shut", .fromMode(0o755), .{});
     said = bench.scan(false);
@@ -410,12 +457,12 @@ test "a scan told to stop, of a root served no longer or with another begun ends
     const old = bench.files.begin(bench.root.uid, bench.root.name);
     const last = bench.files.begin(bench.root.uid, bench.root.name);
     for ([_]u32{ halted, old }) |number| {
-        const said = run(io, t.allocator, &bench.files, &bench.root, number, true);
+        const said = run(io, t.allocator, &bench.files, &bench.root, bench.path.slice(), number, true);
         try t.expectEqual(.stopped, said.end);
         try t.expectEqual(0, said.read);
     }
     bench.root.gone.store(true, .release);
-    try t.expectEqual(.stopped, run(io, t.allocator, &bench.files, &bench.root, last, true).end);
+    try t.expectEqual(.stopped, run(io, t.allocator, &bench.files, &bench.root, bench.path.slice(), last, true).end);
     bench.root.gone.store(false, .release);
     try t.expectEqual(40, bench.files.countOf(bench.root.uid));
 
@@ -424,13 +471,71 @@ test "a scan told to stop, of a root served no longer or with another begun ends
     defer open.close(io);
     const work = try t.allocator.create(Work);
     defer t.allocator.destroy(work);
-    var scan: Scan = .{ .io = io, .gpa = t.allocator, .files = &bench.files, .root = &bench.root, .number = bench.files.begin(bench.root.uid, bench.root.name), .again = true, .work = work };
+    var scan: Scan = .{ .io = io, .gpa = t.allocator, .files = &bench.files, .root = &bench.root, .path = bench.path.slice(), .number = bench.files.begin(bench.root.uid, bench.root.name), .again = true, .work = work };
     var source: Source = .{ .scan = &scan, .file = open };
     var bytes: [12]u8 = undefined;
     try t.expectEqual(12, try source.readAt(0, &bytes));
     bench.files.halt(bench.root.uid);
     try t.expectError(error.ReadFailed, source.readAt(1 << 20, &bytes));
     try t.expect(source.stopped);
+}
+
+test "a root's folder that is deleted, or has another in its place, lets go of nothing" {
+    const io = t.io;
+    var bench = try Bench.make();
+    defer bench.close();
+    try bench.tmp.dir.createDir(io, "root", .default_dir);
+    try bench.wav("root/a.wav", 48_000, "Known");
+    const dir = try bench.tmp.dir.openDir(io, "root", .{ .iterate = true });
+    defer dir.close(io);
+    bench.root.dir = dir;
+    const path = "/root";
+    @memcpy(bench.path.bytes[bench.path.len..][0..path.len], path);
+    bench.path.len += path.len;
+    try t.expectEqual(.whole, bench.scan(false).end);
+    try bench.tmp.dir.deleteTree(io, "root");
+    try t.expectEqual(.stopped, bench.scan(false).end);
+    try bench.tmp.dir.createDir(io, "root", .default_dir);
+    try t.expectEqual(.stopped, bench.scan(false).end);
+    try t.expectEqual(1, bench.files.countOf(bench.root.uid));
+}
+
+test "a scan whose task is cancelled ends there, and lets go of nothing" {
+    const io = t.io;
+    var bench = try Bench.make();
+    defer bench.close();
+    var name: [16]u8 = undefined;
+    const count = 400;
+    for (0..count) |i| try bench.wav(try std.fmt.bufPrint(&name, "{d}.wav", .{i}), 48_000, null);
+    _ = bench.scan(false);
+    // from the first call it makes on; a scan that was over before it was cancelled says nothing
+    var stopped: usize = 0;
+    for (0..20) |i| {
+        var scanning = try io.concurrent(Bench.scan, .{ &bench, true });
+        io.sleep(.fromMicroseconds(@intCast(i * 200)), .awake) catch {};
+        const said = scanning.cancel(io);
+        if (said.end == .whole) continue;
+        try t.expectEqual(.stopped, said.end);
+        try t.expect(said.read < count);
+        try t.expectEqual(0, said.unread);
+        stopped += 1;
+    }
+    try t.expect(stopped != 0);
+    try t.expectEqual(count, bench.files.countOf(bench.root.uid));
+}
+
+test "a file past the most that are held is not opened, and is said" {
+    var bench = try Bench.make();
+    defer bench.close();
+    for ([_][]const u8{ "a.wav", "b.wav", "c.wav" }) |path| try bench.wav(path, 48_000, null);
+    bench.files.most = 2;
+    for ([_]u32{ 2, 0 }) |read| {
+        const said = bench.scan(false);
+        try t.expectEqual(3, said.met);
+        try t.expectEqual(read, said.read);
+        try t.expectEqual(1, said.left_out);
+        try t.expectEqual(2, bench.files.countOf(bench.root.uid));
+    }
 }
 
 test "folders are walked as deep as a path may go, and what lies deeper is left out and said" {
@@ -478,7 +583,7 @@ test "memory running out anywhere in a walk ends it with everything let go" {
         var failing: std.testing.FailingAllocator = .init(t.allocator, .{ .fail_index = fail_at });
         var files: Files = .init(io, failing.allocator());
         defer files.deinit();
-        const ended = run(io, failing.allocator(), &files, &bench.root, files.begin(bench.root.uid, bench.root.name), false);
+        const ended = run(io, failing.allocator(), &files, &bench.root, bench.path.slice(), files.begin(bench.root.uid, bench.root.name), false);
         if (ended.end == .whole) break;
         try t.expectEqual(.out_of_memory, ended.end);
     }

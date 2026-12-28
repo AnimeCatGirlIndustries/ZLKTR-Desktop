@@ -20,9 +20,12 @@ pub const files_most = 200_000;
 io: Io,
 gpa: std.mem.Allocator,
 mutex: Io.Mutex = .init,
-/// Every file, first to last by `column`; the last is shown first when `down`.
+/// Every file, first to last by `column`; those that have a value are shown from the last when
+/// `down`.
 order: std.ArrayList(*Row) = .empty,
 by_path: std.StringHashMapUnmanaged(*Row) = .empty,
+/// Files held at the most; a test's own is smaller.
+most: usize = files_most,
 column: Column = .title,
 down: bool = false,
 roots: [State.roots_most]?Found = @splat(null),
@@ -42,6 +45,9 @@ pub const Version = struct {
         return .{ .bytes = st.size, .modified_ms = @intCast(@divFloor(st.mtime.nanoseconds, std.time.ns_per_ms)) };
     }
 };
+
+/// Folders of a root, by their paths below it; the root's own is empty.
+pub const Folders = std.StringHashMapUnmanaged(void);
 
 /// What a file's header and tags gave.
 pub const Facts = struct {
@@ -65,7 +71,9 @@ const Row = struct {
     /// The last scan that met it.
     scan: u32,
     facts: Facts,
-    /// `keyOf`: all rows are in the order of these, then of their names.
+    /// It has nothing in the column: it is after every row that has, whichever way that goes.
+    none: bool = false,
+    /// `makeKey`: rows are in the order of these, then of their names.
     key: [key_most]u8 = undefined,
     key_len: u8 = 0,
     /// The root's uid as text and then the path below the root: its name in `by_path`. The
@@ -78,6 +86,7 @@ const Row = struct {
     }
 
     fn before(_: void, a: *const Row, b: *const Row) bool {
+        if (a.none != b.none) return b.none;
         return switch (std.mem.order(u8, a.key[0..a.key_len], b.key[0..b.key_len])) {
             .lt => true,
             .gt => false,
@@ -134,7 +143,7 @@ pub fn forget(self: *Files, uid: Uid) void {
     for (&self.roots) |*slot| if (slot.*) |root| if (root.uid == uid) {
         slot.* = null;
     };
-    self.sweep(uid, null, &.{});
+    self.sweep(uid, null, &.empty);
 }
 
 /// How many files are known of a root.
@@ -144,13 +153,14 @@ pub fn countOf(self: *Files, uid: Uid) u32 {
     return if (self.found(uid)) |root| root.files else 0;
 }
 
-/// What a scan is to do with a file it met: null when the scan is no longer the root's.
-pub fn met(self: *Files, scan: u32, uid: Uid, path: []const u8, version: Version) ?enum { known, new } {
+/// What a scan is to do with a file it met: null when the scan is no longer the root's. One there
+/// is no room for need not be read.
+pub fn met(self: *Files, scan: u32, uid: Uid, path: []const u8, version: Version) ?enum { known, new, no_room } {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     _ = self.current(scan, uid) orelse return null;
     var buffer: [name_most]u8 = undefined;
-    const row = self.by_path.get(nameOf(&buffer, uid, path)) orelse return .new;
+    const row = self.by_path.get(nameOf(&buffer, uid, path)) orelse return if (self.order.items.len >= self.most) .no_room else .new;
     row.scan = scan;
     return if (row.version != null and std.meta.eql(row.version.?, version)) .known else .new;
 }
@@ -190,7 +200,7 @@ fn keep(self: *Files, scan: u32, uid: Uid, path: []const u8, version: ?Version, 
         return false;
     };
     const old = self.by_path.get(row.name);
-    if (old == null and self.order.items.len == files_most) return error.Full;
+    if (old == null and self.order.items.len >= self.most) return error.Full;
     try self.order.ensureUnusedCapacity(self.gpa, 1);
     try self.by_path.ensureUnusedCapacity(self.gpa, 1);
     if (old) |known| {
@@ -207,7 +217,7 @@ fn keep(self: *Files, scan: u32, uid: Uid, path: []const u8, version: ?Version, 
 
 /// A scan met every name of its root but what lies below the folders of `unread_folders`: a file
 /// it did not meet is gone. False when the scan is no longer the root's.
-pub fn finish(self: *Files, scan: u32, uid: Uid, unread_folders: []const []const u8) bool {
+pub fn finish(self: *Files, scan: u32, uid: Uid, unread_folders: *const Folders) bool {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     _ = self.current(scan, uid) orelse return false;
@@ -243,7 +253,12 @@ pub fn window(self: *Files, first: ?u32, out: *State.Files) void {
     const from = @min(first orelse 0, all.len);
     const len = if (first == null) 0 else @min(all.len - from, out.rows.len);
     out.* = .{ .count = @intCast(all.len), .first = @intCast(from), .len = @intCast(len), .column = self.column, .down = self.down };
-    for (out.rows[0..len], from..) |*into, i| self.show(all[if (self.down) all.len - 1 - i else i], into);
+    const valued = if (self.down) std.sort.partitionPoint(*Row, all, {}, hasValue) else 0;
+    for (out.rows[0..len], from..) |*into, i| self.show(all[if (i < valued) valued - 1 - i else i], into);
+}
+
+fn hasValue(_: void, row: *Row) bool {
+    return !row.none;
 }
 
 fn show(self: *Files, row: *const Row, into: *State.File) void {
@@ -295,7 +310,7 @@ fn placeOf(self: *const Files, row: *const Row) usize {
 }
 
 /// A root's rows let go: all, or those that `scan` did not meet and could have.
-fn sweep(self: *Files, uid: Uid, scan: ?u32, unread_folders: []const []const u8) void {
+fn sweep(self: *Files, uid: Uid, scan: ?u32, unread_folders: *const Folders) void {
     var kept: usize = 0;
     for (self.order.items) |row| {
         const gone = row.root == uid and (scan == null or (row.scan != scan.? and !isBelow(row.path(), unread_folders)));
@@ -313,21 +328,19 @@ fn sweep(self: *Files, uid: Uid, scan: ?u32, unread_folders: []const []const u8)
     self.changes += 1;
 }
 
-fn isBelow(path: []const u8, folders: []const []const u8) bool {
-    for (folders) |folder| {
-        if (folder.len == 0) return true;
-        if (path.len > folder.len and path[folder.len] == '/' and std.mem.startsWith(u8, path, folder)) return true;
-    }
+fn isBelow(path: []const u8, folders: *const Folders) bool {
+    if (folders.count() == 0) return false;
+    if (folders.contains("")) return true;
+    var from: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, path, from, '/')) |slash| : (from = slash + 1) if (folders.contains(path[0..slash])) return true;
     return false;
 }
 
-/// What a row is ordered by in the column chosen. A number is its bytes, the largest first; one
-/// a file does not have is after all that do, as Core's key of an empty text is.
+/// What a row is ordered by in the column chosen. A number is its bytes, the largest first.
 fn makeKey(self: *Files, row: *Row, root: *const Found) void {
     const facts = &row.facts;
     const file = std.fs.path.basenamePosix(row.path());
-    const none = std.math.maxInt(u64);
-    const number: u64 = switch (self.column) {
+    const number: ?u64 = switch (self.column) {
         .title => return textKey(row, if (facts.title.len != 0) facts.title else file),
         .artist => return textKey(row, facts.artist),
         .album => return textKey(row, facts.album),
@@ -337,17 +350,19 @@ fn makeKey(self: *Files, row: *Row, root: *const Found) void {
             return textKey(row, std.fmt.bufPrint(&buffer, "{s}/{s}", .{ root.name.slice(), std.fs.path.dirnamePosix(row.path()) orelse "" }) catch unreachable);
         },
         .format => return textKey(row, if (facts.format) |format| @tagName(format) else ""),
-        .tempo => facts.tempo_micro_bpm orelse none,
-        .rating => if (facts.rating != 0) facts.rating else none,
-        .length => facts.length_ms orelse none,
-        .rate => if (facts.rate_hz != 0) facts.rate_hz else none,
-        .bits => if (facts.bits != 0) facts.bits else none,
+        .tempo => if (facts.tempo_micro_bpm) |tempo| tempo else null,
+        .rating => if (facts.rating != 0) facts.rating else null,
+        .length => facts.length_ms,
+        .rate => if (facts.rate_hz != 0) facts.rate_hz else null,
+        .bits => if (facts.bits != 0) facts.bits else null,
     };
-    std.mem.writeInt(u64, row.key[0..8], number, .big);
+    row.none = number == null;
+    std.mem.writeInt(u64, row.key[0..8], number orelse 0, .big);
     row.key_len = 8;
 }
 
 fn textKey(row: *Row, text: []const u8) void {
+    row.none = text.len == 0;
     // a text here is a tag's as Core made it fit to store, or a name the server serves: UTF-8
     row.key_len = @intCast((core.sortkey.key(text, &core.sortkey.Articles.english, &row.key) catch unreachable).len);
 }
@@ -428,6 +443,16 @@ test "files are in the order of the column chosen, up or down, what a file does 
         files.sort(case[0], false);
         try expectShown(&files, &case[1]);
     }
+    // down, what a file has is turned and what it does not have is last still
+    for ([_]struct { Column, [4][]const u8 }{
+        .{ .artist, .{ "The Écho", "Coda 10.wav", "Coda 9.wav", "delta" } },
+        .{ .tempo, .{ "The Écho", "delta", "Coda 10.wav", "Coda 9.wav" } },
+        .{ .rating, .{ "Coda 10.wav", "Coda 9.wav", "delta", "The Écho" } },
+    }) |case| {
+        files.sort(case[0], true);
+        try expectShown(&files, &case[1]);
+    }
+    files.sort(.title, false);
     // a window past the first, and one past the end
     const shown = try t.allocator.create(State.Files);
     defer t.allocator.destroy(shown);
@@ -479,21 +504,43 @@ test "a whole scan lets go of what it did not meet, but not of what lies below a
     try t.expectEqual(null, files.met(old, root, "here.wav", version_a));
     try t.expect(!try files.put(old, root, "late.wav", version_a, .{}));
     try t.expect(!try files.unread(old, root, "here.wav"));
-    try t.expect(!files.finish(old, root, &.{}));
+    try t.expect(!files.finish(old, root, &.empty));
     try t.expectEqual(5, files.order.items.len);
 
     try t.expectEqual(.known, files.met(scan, root, "here.wav", version_a).?);
-    try t.expect(files.finish(scan, root, &.{"shut"}));
+    var shut: Folders = .empty;
+    defer shut.deinit(t.allocator);
+    try shut.put(t.allocator, "shut", {});
+    try t.expect(files.finish(scan, root, &shut));
     try expectShown(&files, &.{ "a.wav", "Beside", "here.wav" });
     // the root's own folder not read: nothing of it is known to be gone
     const blind = files.begin(root, State.RootName.of("Music").?);
-    try t.expect(files.finish(blind, root, &.{""}));
+    try shut.put(t.allocator, "", {});
+    try t.expect(files.finish(blind, root, &shut));
     try t.expectEqual(2, files.countOf(root));
 
     files.forget(root);
     try expectShown(&files, &.{"Beside"});
     try t.expect(!try files.put(blind, root, "late.wav", version_a, .{}));
     try t.expectEqual(0, files.countOf(root));
+}
+
+test "no more files are held than there is room for, and one past them is not to be read" {
+    var files: Files = .init(t.io, t.allocator);
+    defer files.deinit();
+    files.most = 2;
+    const root: Uid = .from(1);
+    const scan = files.begin(root, State.RootName.of("Music").?);
+    for ([_][]const u8{ "a.wav", "b.wav" }) |path| {
+        try t.expectEqual(.new, files.met(scan, root, path, version_a).?);
+        try t.expect(try files.put(scan, root, path, version_a, .{}));
+    }
+    try t.expectEqual(.no_room, files.met(scan, root, "c.wav", version_a).?);
+    try t.expectError(error.Full, files.put(scan, root, "c.wav", version_a, .{}));
+    // one that is held is read again as it changes
+    try t.expectEqual(.new, files.met(scan, root, "a.wav", .{ .bytes = 2, .modified_ms = 1 }).?);
+    try t.expect(try files.put(scan, root, "a.wav", .{ .bytes = 2, .modified_ms = 1 }, .{}));
+    try t.expectEqual(2, files.countOf(root));
 }
 
 test "whatever is put, replaced and let go, the order is the sort's and every file is found by its path" {
@@ -513,7 +560,7 @@ test "whatever is put, replaced and let go, the order is the sort's and every fi
             files.sort(r.enumValue(Column), r.boolean());
             scan = files.begin(root, State.RootName.of("Music").?);
             for (0..200) |n| _ = files.met(scan, root, try std.fmt.bufPrint(&path, "{d}.wav", .{n}), version_a);
-            try t.expect(files.finish(scan, root, &.{}));
+            try t.expect(files.finish(scan, root, &.empty));
         }
         if (i % 50 != 0) continue;
         try t.expect(std.sort.isSorted(*Row, files.order.items, {}, Row.before));

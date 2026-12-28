@@ -630,7 +630,7 @@ fn scan(self: *App, i: usize, again: bool) void {
     const root = &self.kept.roots[i];
     const served = self.shared.hold(root.uid) orelse return;
     const number = self.files.begin(root.uid, root.name);
-    self.tasks.concurrent(self.io, scanTask, .{ self, served, number, again }) catch {
+    self.tasks.concurrent(self.io, scanTask, .{ self, served, root.path, number, again }) catch {
         self.shared.release(served);
         self.files.halt(root.uid);
         self.standing[i].scan = null;
@@ -639,9 +639,9 @@ fn scan(self: *App, i: usize, again: bool) void {
     self.standing[i].scan = number;
 }
 
-fn scanTask(self: *App, root: *Serve.Root, number: u32, again: bool) void {
+fn scanTask(self: *App, root: *Serve.Root, path: State.Path, number: u32, again: bool) void {
     const uid = root.uid;
-    const said = Scan.run(self.io, self.gpa, &self.files, root, number, again);
+    const said = Scan.run(self.io, self.gpa, &self.files, root, path.slice(), number, again);
     self.shared.release(root);
     _ = self.hand(.{ .scanned = .{ .uid = uid, .number = number, .said = said } });
 }

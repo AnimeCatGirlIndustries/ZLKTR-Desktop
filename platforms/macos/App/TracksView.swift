@@ -71,8 +71,6 @@ private struct FilesTable: NSViewRepresentable {
         table.usesAlternatingRowBackgroundColors = true
         table.selectionHighlightStyle = .none
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        // its widths and order are the person's, kept by the system
-        table.autosaveName = "Tracks"
         for column in Self.columns {
             let made = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.name))
             made.title = column.title
@@ -81,7 +79,11 @@ private struct FilesTable: NSViewRepresentable {
             if column.name != "refusal" { made.sortDescriptorPrototype = NSSortDescriptor(key: column.name, ascending: true) }
             table.addTableColumn(made)
         }
-        table.autosaveTableColumns = true
+        // its widths and order are the person's, kept by the system; a test's are nobody's
+        if !AppDelegate.hostsTests {
+            table.autosaveName = "Tracks"
+            table.autosaveTableColumns = true
+        }
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         let scroll = NSScrollView()
@@ -128,10 +130,10 @@ private struct FilesTable: NSViewRepresentable {
                 table.sortDescriptors = [NSSortDescriptor(key: files.column, ascending: !files.down)]
                 ordering = false
             }
-            let visible = table.rows(in: table.visibleRect)
-            if let rows = Range(visible), !rows.isEmpty {
-                table.reloadData(forRowIndexes: IndexSet(integersIn: rows), columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
-            }
+            // every row that has views, those the system made ahead of a scroll among them
+            var rows = IndexSet()
+            table.enumerateAvailableRowViews { _, row in rows.insert(row) }
+            table.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
             ask()
         }
 

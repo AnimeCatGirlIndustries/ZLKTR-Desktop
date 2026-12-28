@@ -73,7 +73,7 @@ walk a folder ─► for each regular file with a name core reads as audio (`imp
 | It ends between any two reads once it is to | told to stop, another begun, its root removed or away. A read the volume does not answer is waited for by its task alone |
 | A file is known by its size and its time, to the millisecond | taken from the open file before a byte of it is read. One known is not opened, one core refused among them. `rescan` reads every file |
 | A file or a folder that cannot be read is said | how many, and the first. What was known of a file stays, with core's word `read_failed`, and it is read at the next scan whatever its time; what lies below a folder not read stays as it was |
-| A file is gone only when a whole walk did not meet it | not after a scan that was stopped, and not for a root that is away |
+| A file is gone only when a whole walk did not meet it | not after a scan that was stopped, and not for a root that is away: at the end of a walk the root's path is asked whether the folder there is the one walked, since one deleted lists as empty. A file or folder gone between its folder's read and its own is passed over |
 | A file core refuses is in the table | with core's word, so the person sees why a controller will not load it. A tag that does not hold together refuses nothing: the audio stands without its text |
 | A scan never runs on the main thread or the owner | what is served is not waited for by it, nor it by what is served |
 
@@ -91,8 +91,8 @@ file with no title goes by its name, and a text is kept to the 128 bytes that ar
 
 | Rule | |
 |---|---|
-| Ordered by the column chosen, up or down | a text by core's sort key with its English articles, a number by its size; a file without the value is after all that have it. Files alike are in the order of their paths, so the order is the same at every scan |
-| At most 200,000 files | what is past it is left out and said. A file takes about 370 bytes in all, by the process's memory before and after 50,000 of them |
+| Ordered by the column chosen, up or down | a text by core's sort key with its English articles, a number by its size; a file without the value is after all that have it. Files alike are in the order of their roots' uids and then of their paths, so the order is the same at every scan |
+| At most 200,000 files | what is past it is not opened, and is said. A file takes about 370 bytes in all, by the process's memory before and after 50,000 of them |
 | A root removed takes its files; one that is away keeps them | |
 
 Nothing is stored, and no row of any table is made: the tables are unsettled in core, and nothing
