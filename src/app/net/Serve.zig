@@ -413,7 +413,7 @@ pub const Host = struct {
         }
         // one name a path may hold (not empty, `.` or `..`, no zero byte, no longer than a
         // drive's), and not a hidden one
-        if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or !core.files.op.wellFormed(name) or core.listing.hidden(name)) return false;
+        if (!core.files.op.isName(name) or core.listing.hidden(name)) return false;
         switch (at.kind) {
             .root => if (std.mem.eql(u8, name, "device")) {
                 at.kind = .device;
