@@ -1,6 +1,6 @@
 # The library on the desktop
 
-**Proposed.** No library code exists in this repository. What a library is, its tables,
+**Proposed, but for [Roots](#roots), which are served.** No database, scan or import exists in this repository. What a library is, its tables,
 its keys, its container and how libraries sync are core's
 (`../zlktr-core/docs/spec/tables.md`, `schema.md`, `container.md`, `drive.md`, `sync.md`,
 and `../zlktr-core/docs/library-plan.md` for what is built). This is what the desktop adds
@@ -45,8 +45,10 @@ keeps the list ([app.md](app.md)); afterwards each is a row of the library's `ro
 | Rule | |
 |---|---|
 | A path is bytes, kept as the platform gave them | never normalised; core's rule until its test on the unit settles the form |
-| Roots do not nest | adding a folder inside a root, or one that holds a root, is refused by a word |
-| A root that is not there (a disk unplugged) is shown as away | its files are not treated as deleted |
+| Roots do not nest | adding a folder inside a root, or one that holds a root, is refused by a word. Read from the real paths, as the system gives them |
+| A root has a uid | drawn when it is added; the row's own when the database exists. A folder removed and added again is a new root |
+| A root has a name, which is its folder under `audio/` | given when it is added: its folder's name, without dots, spaces and tabs at its start. Where another root has a name alike, a number follows it: `Music 2`. Alike is by Core's sort key with no articles (`sortkey`), so case, accents, the ways Unicode has of writing one letter and most punctuation do not tell two apart; where a key is as long as one may be the bytes are compared, the case of a to z aside. `Folder` stands for a name that is none by Core's rule (`files.op.isName`), no UTF-8 or none that a line of the settings gives back, so no folder is refused for its name alone. It is kept, so a path a deck holds is the same after a restart, a disk's return and any other root's coming or going. No command changes it |
+| A root that is not there (a disk unplugged) is shown as away | its files are not treated as deleted, and nothing of it is served. Every root's folder is looked for every 5 s (`App.Options.look_s`), each by a task of its own; found again it is served as before. The look sees a folder that is another than the one served, as after a disk came back between two looks |
 
 ## The scan
 
@@ -81,8 +83,12 @@ where a controller would refuse the file. It is ordered by core's sort key on th
 chosen. Nothing is stored, and no row of any
 table is made: the tables are unsettled in core, and nothing here is built on them.
 
-Roots are served to a controller as `lib/<library>/audio/<root>/…` in place of the one
-shared folder ([net.md](net.md)).
+Roots are served to a controller as `lib/<library>/audio/<root>/…` ([net.md](net.md)), the
+path core's `tree.md` describes: a name for the wire. What the library stores is the root's uid and
+the path below it, since a root removed leaves its name to the next. A
+deck lists that tree as it is: after the library and `audio`, a row a root, by its name, and
+the music in it. One root is one such row, never passed over by this computer: were its files
+served at `audio/` itself, a second root would change the path of every track.
 
 ### With the database
 

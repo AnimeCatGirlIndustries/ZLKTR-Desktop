@@ -20,6 +20,8 @@
 #define ZL_UNKEPT_MOST 200
 #define ZL_INTERFACE_MOST 15
 #define ZL_KIND_MOST 8
+#define ZL_ROOT_NAME_MOST 765
+#define ZL_ROOTS_MOST 16
 #define ZL_DEVICES_MOST 16
 #define ZL_NETWORKS_MOST 8
 #define ZL_EVENT_MOST 506
@@ -40,12 +42,15 @@ typedef struct {
     uint16_t unkept_len;         /* 0 while what is set is kept */
 } ZlThis;
 
-/* The folder served. */
+/* A folder added. */
 typedef struct {
+    char uid[ZL_UID_DIGITS];
+    char name[ZL_ROOT_NAME_MOST]; /* what a controller lists it as */
+    uint16_t name_len;
     char folder[ZL_PATH_MOST];
-    uint16_t folder_len; /* 0 for none */
-    uint8_t connections;
-} ZlShare;
+    uint16_t folder_len;
+    uint8_t standing; /* 0 opening, 1 served, 2 away */
+} ZlRoot;
 
 /* A device heard or paired. */
 typedef struct {
@@ -113,8 +118,11 @@ const char *zl_post(const char *line, size_t len);
 /* Each copies a section out and returns true, or returns false when it met a write: the
  * program then keeps what it has and reads again soon. */
 bool zl_read_this(ZlThis *out);
-bool zl_read_share(ZlShare *out);
+/* The connections being served. */
+bool zl_read_connections(uint8_t *out);
 bool zl_read_pairing(ZlPairing *out);
+/* The folders added, into out[0..ZL_ROOTS_MOST): how many, or -1 when it met a write. */
+int zl_read_roots(ZlRoot *out);
 /* The devices, into out[0..ZL_DEVICES_MOST): how many, or -1 when it met a write. */
 int zl_read_devices(ZlDevice *out);
 /* The networks, into out[0..ZL_NETWORKS_MOST): how many, or -1 when it met a write. */

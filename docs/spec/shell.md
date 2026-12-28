@@ -58,7 +58,8 @@ and says as lines on standard output. It has no flags and decides nothing.
 | `event N TEXT` | each event, in order |
 | `this uid=… name="…" port=… interface=… address=… discovery=…` | when the section moves |
 | `unkept TEXT` | after `this`, while nothing set is kept in this run: why |
-| `share folder="…" library=… connections=…`, or `share none connections=…` | |
+| `share library=… connections=…` | |
+| `roots N`, then `root UID name="…" standing=opening\|served\|away folder="…"` each | |
 | `devices N`, then `device UID kind=… name="…" address=…:… heard=yes\|no paired=yes\|no` each | |
 | `networks N`, then `network NAME address=…` each | |
 | `pairing code=… seconds=… tries=… outward=yes\|no`, or `pairing none outward=…` | |
@@ -98,7 +99,7 @@ the settings and signing are in [macos.md](macos.md).
 | Commands and state | plain C functions. Swift posts a command as its line of text, the same line the headless shell reads, and is given why if it was not taken; it copies each section out and takes each event. Swift names nothing of Core's or of `src/app` |
 | The header is checked, not trusted | the Zig build translates `zlktr.h`; `Bridge.zig` fills the header's own structs and compares, at compile time, every function it exports with the header's declaration of it. A wrong argument is a build failure; so is a size in the header that differs from the application's |
 | A new section | its value in `src/app/State.zig`, its struct and reader in `zlktr.h`, the copy in `Bridge.zig`, its Swift value in `Sections.swift`. An optional crosses as a value and a flag, text as bytes and a length, a uid as Core's text of it, always sixteen digits |
-| The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the five sections and takes the events; a section that met a write keeps what was read before and is read again at once |
+| The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the six sections and takes the events; a section that met a write keeps what was read before and is read again at once |
 | Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes |
 | A field being typed in | is not overwritten by what is published until the person is done with it. Return posts what was typed when it differs from what is published, each time it is pressed. Leaving the field posts it too, unless that text was posted already, and the field then shows what is published |
 | Controls | every command's control is always offered, and the application says when it cannot be done. `Pair…` alone waits for a row that has an address and for no pairing under way, which are the command's own arguments |
@@ -112,7 +113,7 @@ The window:
 |---|---|---|
 | Settings | nothing, or why what is set is not kept in this run ([app.md](app.md#what-is-kept-between-runs)) | |
 | Name | this computer's name | `name` |
-| Sharing | the folder shared, or nothing | `share`, through the system's folder panel; `share` alone |
+| Folders | each folder added: the name it is served under, its path, and "Not connected" while it is away | `add`, through the system's folder panel; `remove`, for the folder's row |
 | Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, and connections | `announce`, with the name chosen or alone |
 | Pairing code | this computer's code with its seconds and tries left | `show_code`, `hide_code` |
 | Devices | each device heard or paired: name, kind, address, heard, paired | `pair`, for the row selected, by a sheet that takes the six digits |

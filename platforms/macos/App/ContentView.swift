@@ -45,20 +45,32 @@ struct ThisComputerView: View {
                     }
                 }
 
-            LabeledContent("Sharing") {
-                HStack {
-                    Text(engine.share.folder.isEmpty ? "Nothing" : engine.share.folder)
+            LabeledContent("Folders") {
+                Button("Add Folder…") { choosingFolder = true }
+            }
+            .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder], allowsMultipleSelection: true) { chosen in
+                guard case .success(let folders) = chosen else { return }
+                for folder in folders { engine.post("add \(pathOf(folder))") }
+            }
+            .fileDialogConfirmationLabel("Add")
+            ForEach(engine.roots) { root in
+                LabeledContent {
+                    HStack {
+                        if root.standing == .away {
+                            Text("Not connected").foregroundStyle(.secondary)
+                        }
+                        Text(root.folder)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(root.folder)
+                        Button("Remove") { engine.post("remove \(root.uid)") }
+                    }
+                } label: {
+                    Text(root.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(engine.share.folder)
-                    Button("Choose…") { choosingFolder = true }
-                    Button("Stop Sharing") { engine.post("share") }
                 }
             }
-            .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { chosen in
-                if case .success(let folder) = chosen { engine.post("share \(folder.path(percentEncoded: false))") }
-            }
-            .fileDialogConfirmationLabel("Share")
 
             Picker("Announce on", selection: announcedOn) {
                 Text("Not announced").tag("")
@@ -97,6 +109,12 @@ struct ThisComputerView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// A folder's path as the system names it: the panel's ends with a slash.
+    private func pathOf(_ folder: URL) -> String {
+        let path = folder.path(percentEncoded: false)
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
     /// The name typed, posted when it is not the one published. Return asks for it each
     /// time; leaving the field does not post again what was posted already.
     private func postName(asked: Bool) {
@@ -125,7 +143,7 @@ struct ThisComputerView: View {
             case .off: serving = "Serving on port \(this.port), not announced: controllers will not find this computer"
             }
         }
-        return "\(serving) · \(engine.share.connections) connected"
+        return "\(serving) · \(engine.connections) connected"
     }
 }
 

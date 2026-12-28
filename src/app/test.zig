@@ -55,7 +55,7 @@ const Shell = struct {
         self.app = try testing.allocator.create(App);
         errdefer testing.allocator.destroy(self.app);
         self.published_events.store(0, .release);
-        self.app.init(self.io, testing.allocator, .{ .context = self, .wake = woke, .data = self.data.dir, .network = self.network }, .{ .loopback = true });
+        self.app.init(self.io, testing.allocator, .{ .context = self, .wake = woke, .data = self.data.dir, .network = self.network }, .{ .loopback = true, .look_s = 1 });
         self.owner = try self.io.concurrent(App.run, .{self.app});
         self.active = true;
     }
@@ -83,6 +83,20 @@ const Shell = struct {
 
     fn networks(self: *Shell, into: *[State.networks_most]State.Network) []State.Network {
         while (true) if (self.app.state.networks.read(into)) |got| return into[0..got.len];
+    }
+
+    fn roots(self: *Shell, into: *[State.roots_most]State.Root) []State.Root {
+        while (true) if (self.app.state.roots.read(into)) |got| return into[0..got.len];
+    }
+
+    /// A folder added, as it is then published.
+    fn add(self: *Shell, folder: []const u8) !State.Root {
+        var line: [1100]u8 = undefined;
+        try self.post(try std.fmt.bufPrint(&line, "add {s}", .{folder}));
+        try self.hear(try std.fmt.bufPrint(&line, "serving {s} as lib/", .{folder}));
+        var into: [State.roots_most]State.Root = undefined;
+        for (self.roots(&into)) |root| if (std.mem.eql(u8, root.folder.slice(), folder)) return root;
+        return error.NotPublished;
     }
 
     fn drain(self: *Shell) !void {
@@ -176,39 +190,127 @@ test "commands change what is published, and what is kept outlasts the applicati
     const first = shell.read("this");
     try testing.expect(first.uid != 0 and first.port != 0);
     try testing.expectEqualStrings(Store.default_name, first.name.slice());
-    try testing.expectEqual(@as(usize, 0), shell.read("share").folder.len);
+    var into: [State.roots_most]State.Root = undefined;
+    try testing.expectEqual(0, shell.roots(&into).len);
     try testing.expect(shell.wakes.load(.monotonic) != 0);
 
     try shell.post("name Studio Mac");
-    var line_buffer: [1100]u8 = undefined;
-    try shell.post(try std.fmt.bufPrint(&line_buffer, "share {s}", .{folder}));
-    try shell.hear("sharing ");
+    try music.tmp.dir.createDirPath(io, "one/Sets");
+    try music.tmp.dir.createDirPath(io, "two/Sets");
+    var path_buffer: [1100]u8 = undefined;
+    const one = try shell.add(try std.fmt.bufPrint(&path_buffer, "{s}/one/Sets", .{folder}));
+    const two = try shell.add(try std.fmt.bufPrint(&path_buffer, "{s}/two/Sets", .{folder}));
     try testing.expectEqualStrings("Studio Mac", shell.read("this").name.slice());
-    const shared = shell.read("share");
-    try testing.expectEqualStrings(folder, shared.folder.slice());
-    try testing.expect(!std.mem.eql(u8, &shared.library, "0000000000000000"));
+    try testing.expect(one.uid != two.uid);
+    try testing.expectEqualStrings("Sets", one.name.slice());
+    try testing.expectEqualStrings("Sets 2", two.name.slice());
+    const library = shell.read("share").library;
 
-    // a folder that is not there is refused in words, and the share stands
-    try shell.post("share /no/such/folder/anywhere");
-    try shell.hear("cannot share: FileNotFound, /no/such/folder/anywhere\n");
-    try testing.expectEqualStrings(folder, shell.read("share").folder.slice());
+    // what cannot be added is refused in words, and those served stand
+    var line_buffer: [1200]u8 = undefined;
+    try shell.post("add /no/such/folder/anywhere");
+    try shell.hear("cannot add: FileNotFound, /no/such/folder/anywhere\n");
+    for ([_][]const u8{ "", "/one", "/one/Sets" }) |path| {
+        try shell.drain();
+        shell.said.clearRetainingCapacity();
+        try shell.post(try std.fmt.bufPrint(&line_buffer, "add {s}{s}", .{ folder, path }));
+        try shell.hear("cannot add: it is Sets, or one of the two is in the other: ");
+    }
+    try shell.post("remove 0000000000000001");
+    try shell.hear("remove refused: there is no such folder here");
+    try testing.expectEqualDeep(@as([]const State.Root, &.{ one, two }), shell.roots(&into));
     shell.stop();
 
-    // a second run over the same data is the same device, with the same name and share
+    // a second run over the same data is the same device, with the same name and folders
     shell.said.clearRetainingCapacity();
     shell.last_event = 0;
     try shell.start();
     defer shell.stop();
-    try shell.hear("sharing ");
+    try shell.hear("/audio/Sets\n");
+    try shell.hear("/audio/Sets 2\n");
     const second = shell.read("this");
     try testing.expectEqual(first.uid, second.uid);
     try testing.expectEqualStrings("Studio Mac", second.name.slice());
-    try testing.expectEqualStrings(folder, shell.read("share").folder.slice());
-    try testing.expectEqualSlices(u8, &shared.library, &shell.read("share").library);
+    try testing.expectEqualDeep(@as([]const State.Root, &.{ one, two }), shell.roots(&into));
+    try testing.expectEqualSlices(u8, &library, &shell.read("share").library);
 
-    try shell.post("share");
-    try shell.hear("sharing nothing");
-    try testing.expectEqual(@as(usize, 0), shell.read("share").folder.len);
+    // the one left is called what it was
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "remove {s}", .{&State.uidText(one.uid)}));
+    try shell.hear("removed Sets: ");
+    try testing.expectEqualDeep(@as([]const State.Root, &.{two}), shell.roots(&into));
+    const kept = (try Store.load(io, shell.data.dir)).kept;
+    try testing.expectEqual(1, kept.roots_len);
+    try testing.expectEqualStrings("Sets 2", kept.roots[0].name.slice());
+}
+
+test "the folder an earlier version shared is served as a root, and kept as one from then on" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    const folder = try music.real(io);
+    var settings: [1200]u8 = undefined;
+    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = try std.fmt.bufPrint(&settings, "uid = 0123456789abcdef\nname = Studio Mac\nport = 0\nshare = {s}\ninterface =\n", .{folder}) });
+    try shell.start();
+    var line_buffer: [1200]u8 = undefined;
+    try shell.hear(try std.fmt.bufPrint(&line_buffer, "serving {s} as lib/", .{folder}));
+    var into: [State.roots_most]State.Root = undefined;
+    const root = shell.roots(&into)[0];
+    try testing.expectEqual(0x0123_4567_89ab_cdef, shell.read("this").uid);
+    const library = shell.read("share").library;
+    shell.stop();
+    const loaded = try Store.load(io, shell.data.dir);
+    try testing.expect(loaded.wrong == null and loaded.kept.share == null);
+    try testing.expectEqual(root.uid, loaded.kept.roots[0].uid.value());
+    // and the library is one of its own, drawn then and kept
+    try testing.expectEqualSlices(u8, &library, &loaded.kept.library.?.text());
+    try testing.expect(loaded.kept.library.?.value() != 0x0123_4567_89ab_cdef);
+    try testing.expectEqualStrings(folder, loaded.kept.roots[0].path.slice());
+}
+
+test "a folder that goes is away until it is back, with others served beside it, and is the same root then" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    const folder = try music.real(io);
+    try music.tmp.dir.createDirPath(io, "disk");
+    try music.tmp.dir.createDirPath(io, "stays");
+    try shell.start();
+    var path_buffer: [1100]u8 = undefined;
+    const disk = try shell.add(try std.fmt.bufPrint(&path_buffer, "{s}/disk", .{folder}));
+    const stays = try shell.add(try std.fmt.bufPrint(&path_buffer, "{s}/stays", .{folder}));
+
+    try music.tmp.dir.rename("disk", music.tmp.dir, "unplugged", io);
+    try shell.hear("disk is not there (FileNotFound), and is looked for until it is: ");
+    var into: [State.roots_most]State.Root = undefined;
+    var away = disk;
+    away.standing = .away;
+    try testing.expectEqualDeep(@as([]const State.Root, &.{ away, stays }), shell.roots(&into));
+    try testing.expect(shell.app.shared.hold(.from(disk.uid)) == null);
+    shell.app.shared.release(shell.app.shared.hold(.from(stays.uid)).?);
+    // kept though it is away: a start without it changes nothing of it
+    shell.stop();
+    shell.said.clearRetainingCapacity();
+    shell.last_event = 0;
+    try shell.start();
+    try shell.hear("disk is not there (FileNotFound)");
+    try testing.expectEqualDeep(@as([]const State.Root, &.{ away, stays }), shell.roots(&into));
+
+    try music.tmp.dir.rename("unplugged", music.tmp.dir, "disk", io);
+    try shell.hear("/audio/disk\n");
+    try testing.expectEqualDeep(@as([]const State.Root, &.{ disk, stays }), shell.roots(&into));
+    // another folder in its place is served in its place
+    try shell.drain();
+    shell.said.clearRetainingCapacity();
+    try music.tmp.dir.rename("disk", music.tmp.dir, "first", io);
+    try music.tmp.dir.createDirPath(io, "disk/new");
+    try shell.hear("/audio/disk\n");
+    const root = shell.app.shared.hold(.from(disk.uid)).?;
+    defer shell.app.shared.release(root);
+    _ = try root.dir.statFile(io, "new", .{});
 }
 
 fn noListener(_: Io.net.IpAddress) anyerror!Io.net.Server {
@@ -255,7 +357,7 @@ test "settings with no uid are left as they are, and how to get out of it is sai
     const settings = "name = Studio Mac\nport = 0\n";
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
     try shell.start();
-    const why = "desktop.conf has no uid line, or a wrong one. Give it this computer's: uid = and its 16 digits. Or delete the file, to begin as a new device. Until then nothing is kept";
+    const why = "desktop.conf has no uid line, or a wrong one: this run is another device, and keeps nothing. Write uid = and this computer's 16 digits in it, or delete it to begin as a new device";
     try shell.hear("settings: " ++ why);
     try testing.expectEqualStrings(why, shell.read("this").unkept.slice());
     shell.stop();
@@ -380,57 +482,35 @@ test "a stop waits so long and no longer for what does not answer, and says what
     try testing.expect(none == null);
 }
 
-test "a new port and a new shared folder are kept before the old one's connections are waited for" {
+test "a new port is kept before the old one's connections are waited for" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);
     defer shell.close();
-    var music = Music.make();
-    defer music.tmp.cleanup();
-    const folder = try music.real(io);
     try shell.start();
     try shell.hear("listening on port");
-    var line: [1100]u8 = undefined;
-    kinds: for ([_]enum { port, share }{ .port, .share }) |kind| {
-        errdefer std.debug.print("the new {s}\n", .{@tagName(kind)});
-        // the owner held where it counts the connections it is about to close. A tick
-        // that came first holds it before the command instead: that says nothing, and
-        // another value is asked for
-        for (1..20) |attempt| {
-            var name: [8]u8 = undefined;
-            const sub = try std.fmt.bufPrint(&name, "{d}", .{attempt});
-            try music.tmp.dir.createDirPath(io, sub);
-            // what was said before is no answer to this
-            try shell.drain();
-            shell.said.clearRetainingCapacity();
-            shell.app.shared.mutex.lockUncancelable(io);
-            const posted = shell.post(switch (kind) {
-                .port => try std.fmt.bufPrint(&line, "port {d}", .{attempt}),
-                .share => try std.fmt.bufPrint(&line, "share {s}/{d}", .{ folder, attempt }),
-            });
-            const reached = for (0..200) |_| {
-                if (shell.app.doing.load(.acquire) == .closing_connections) break true;
-                io.sleep(.fromMilliseconds(5), .awake) catch {};
-            } else false;
-            const kept = Store.load(io, shell.data.dir);
-            shell.app.shared.mutex.unlock(io);
-            try posted;
-            // done with before the next is asked for: it is not seen in this one's place
-            try shell.hear(switch (kind) {
-                .port => try std.fmt.bufPrint(&line, "on port {d}", .{attempt}),
-                .share => try std.fmt.bufPrint(&line, "audio: {s}/{d}", .{ folder, attempt }),
-            });
-            if (!reached) continue;
-            switch (kind) {
-                .port => try testing.expectEqual(attempt, (try kept).kept.port),
-                .share => {
-                    const share = (try kept).kept.share orelse return error.NotKept;
-                    try testing.expect(std.mem.eql(u8, std.fs.path.basenamePosix(share.slice()), sub));
-                },
-            }
-            continue :kinds;
-        }
-        return error.NeverHeld;
+    var line: [64]u8 = undefined;
+    // the owner held where it counts the connections it is about to close. A tick that came
+    // first holds it before the command instead: that says nothing, and another value is
+    // asked for
+    for (1..20) |attempt| {
+        // what was said before is no answer to this
+        try shell.drain();
+        shell.said.clearRetainingCapacity();
+        shell.app.shared.mutex.lockUncancelable(io);
+        const posted = shell.post(try std.fmt.bufPrint(&line, "port {d}", .{attempt}));
+        const reached = for (0..200) |_| {
+            if (shell.app.doing.load(.acquire) == .closing_connections) break true;
+            io.sleep(.fromMilliseconds(5), .awake) catch {};
+        } else false;
+        const kept = Store.load(io, shell.data.dir);
+        shell.app.shared.mutex.unlock(io);
+        try posted;
+        // done with before the next is asked for: it is not seen in this one's place
+        try shell.hear(try std.fmt.bufPrint(&line, "on port {d}", .{attempt}));
+        if (!reached) continue;
+        return testing.expectEqual(attempt, (try kept).kept.port);
     }
+    return error.NeverHeld;
 }
 
 test "a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent" {
@@ -446,9 +526,7 @@ test "a code is shown only when asked for; a client pairs by it, reads a file, a
 
     try shell.start();
     defer shell.stop();
-    var line_buffer: [1100]u8 = undefined;
-    try shell.post(try std.fmt.bufPrint(&line_buffer, "share {s}", .{try music.real(io)}));
-    try shell.hear("sharing ");
+    const root = try shell.add(try music.real(io));
     const port = shell.read("this").port;
     try testing.expect(shell.read("pairing").code == null);
 
@@ -473,7 +551,7 @@ test "a code is shown only when asked for; a client pairs by it, reads a file, a
     defer remote.deinit();
     _ = try remote.open(.from(0xA7), "", .{ .code = &code }, freshRandom(io), T.controller_msize);
     var path_buffer: [64]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/track.wav", .{&shell.read("share").library});
+    const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/{s}/track.wav", .{ &shell.read("share").library, root.name.slice() });
     const got = try T.readPath(&remote, path);
     defer testing.allocator.free(got);
     try testing.expectEqualSlices(u8, track, got);
@@ -656,7 +734,7 @@ test "the application pairs with a controller, which then resumes into it while 
     try shell.start();
     defer shell.stop();
     var line_buffer: [1100]u8 = undefined;
-    try shell.post(try std.fmt.bufPrint(&line_buffer, "share {s}", .{try music.real(io)}));
+    const root = try shell.add(try music.real(io));
     try shell.post("announce test0");
     try shell.hear("discovery unavailable (opening: TestDiscoveryUnavailable); again in 1 s");
 
@@ -687,7 +765,7 @@ test "the application pairs with a controller, which then resumes into it while 
     }
     // and its own key resumes, twice, with file access held across discovery's retries
     var path_buffer: [64]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/selected.wav", .{&shell.read("share").library});
+    const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/{s}/selected.wav", .{ &shell.read("share").library, root.name.slice() });
     for (0..2) |round| {
         var remote = try Remote.init(io, testing.allocator, try connect(io, port));
         defer remote.deinit();

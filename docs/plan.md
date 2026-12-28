@@ -4,7 +4,7 @@
 
 One application owner accepts [commands](spec/app.md), maintains device and
 share state and publishes updates to the [macOS and headless shells](spec/shell.md).
-The application serves a single folder, announces it over IPv4 and pairs
+The application serves the [folders a person adds](spec/library.md#roots), announces itself over IPv4 and pairs
 with controllers on the local network. A controller can resume and read
 files while the pairing key is available. A file a deck plays is
 [served converted](spec/net.md#converted-files) to the deck's form, at its
@@ -16,20 +16,17 @@ Loopback tests cover the protocol. Xcode's tests drive the macOS program's
 side of the library. Neither verifies multicast permissions, physical
 playback or reconnect behavior, and none draws the window. See [network checks](spec/net.md) for the tested combinations.
 
-## Next change · roots and cancellable scanning
+## Next change · cancellable scanning
 
 Follow the [library design](spec/library.md). Keep the first files table in
 memory and isolate it from the later database service.
 
-1. Test adding and removing roots, including persistence across restart.
-   Replace the single folder in commands and the store. Preserve traversal
-   checks under `lib/<library>/audio/<root>/`.
-2. Give the scanner one open file at a time. Send a bounded result to the
+1. Give the scanner one open file at a time. Send a bounded result to the
    owner. Test cancellation during a read, malformed tags, duplicate paths
    and a removed root. A stale result cannot repopulate a removed root.
-3. Publish the requested window of sorted rows. Keep the interface responsive
+2. Publish the requested window of sorted rows. Keep the interface responsive
    while scanning. The shell posts a command when a folder is dropped.
-4. Exercise a large generated directory, cancel and restart. Check controller
+3. Exercise a large generated directory, cancel and restart. Check controller
    access during scanning independently of the UI and sorting tests.
 
 ## Dependencies and verification
@@ -53,7 +50,9 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 
 - No test hears the `heard` and `is no longer heard` lines, and the headless `device`
   line's uid is unpinned.
-- The served folder's path limit (`Serve.path_max`) is tested on macOS only, where it is
+- No volume was unplugged under a served root: a test renames the folder. A folder served is
+  held open, so the system may refuse to eject its disk until it is removed.
+- The path limit below a root (`Serve.path_max`) is tested on macOS only, where it is
   1,023 bytes. On Linux it is 4,095 by the same expression, and the limit's test skips
   there, since a client's path (the library's name before it) cannot reach it under Core's
   4,096; no Linux run has served a path near it. The test of a name that is not UTF-8

@@ -1,5 +1,5 @@
 //! What the application keeps between runs, in one text file in the directory its host
-//! gives: this computer's uid, its name, the port, the folder shared, the interface
+//! gives: this computer's uid, its name, the port, the folders served, the interface
 //! announced and the memory converted tracks may take (docs/spec/app.md, What is kept
 //! between runs). The file's form is Core's (`config_file.Lines`): one `key = value` a line,
 //! `#` at a line's start a comment. A pairing key is never kept.
@@ -8,6 +8,7 @@ const Io = std.Io;
 const core = @import("zlktr_core");
 const State = @import("State.zig");
 const value = @import("value.zig");
+const roots = @import("roots.zig");
 
 pub const file_name = "desktop.conf";
 const new_name = file_name ++ ".new";
@@ -19,11 +20,28 @@ pub const default_port: u16 = core.constants.ninep.port;
 /// The most memory converted tracks are held in, in MiB (docs/spec/net.md, Converted files).
 pub const default_converted_mib: u32 = @import("net/Converted.zig").limit_default / (1024 * 1024);
 
+/// A folder a person added.
+pub const Root = struct {
+    /// Drawn when it was added, and its own for good.
+    uid: core.ids.Uid,
+    path: State.Path,
+    /// What it is served as, which no other root is: kept, so a deck finds a track where it
+    /// was, whatever is added or removed beside it.
+    name: State.RootName,
+};
+
 pub const Kept = struct {
     /// Drawn once, at the first run.
     uid: ?core.ids.Uid = null,
+    /// This computer's one library, drawn once: the library's own, which is not the computer's.
+    library: ?core.ids.Uid = null,
     name: State.Name = State.Name.of(default_name).?,
     port: u16 = default_port,
+    /// The first `roots_len`.
+    roots: [State.roots_most]Root = @splat(.{ .uid = .from(0), .path = .{}, .name = .{} }),
+    roots_len: usize = 0,
+    /// The one folder shared, as an earlier version of the application kept it: whoever loads
+    /// it makes it a root.
     share: ?State.Path = null,
     /// Where discovery runs; none when it is off.
     interface: ?State.Interface = null,
@@ -33,6 +51,39 @@ pub const Kept = struct {
     /// The most memory converted tracks are held in, in MiB. Written to the file only when
     /// it is not the default.
     converted_mib: u32 = default_converted_mib,
+
+    pub fn list(self: *const Kept) []const Root {
+        return self.roots[0..self.roots_len];
+    }
+
+    /// A folder as a root of the uid given, called by its folder's name. False when there is
+    /// no room, for one more or for its line: nothing is then changed.
+    pub fn add(self: *Kept, uid: core.ids.Uid, path: State.Path) bool {
+        if (self.roots_len == self.roots.len) return false;
+        self.roots[self.roots_len] = .{ .uid = uid, .path = path, .name = self.nameFor(path.slice()) };
+        self.roots_len += 1;
+        var buffer: [bytes_most]u8 = undefined;
+        if (format(self, &buffer) != null) return true;
+        self.remove(self.roots_len - 1);
+        return false;
+    }
+
+    pub fn remove(self: *Kept, at: usize) void {
+        std.mem.copyForwards(Root, self.roots[at .. self.roots_len - 1], self.roots[at + 1 .. self.roots_len]);
+        self.roots_len -= 1;
+        self.roots[self.roots_len] = (Kept{}).roots[0];
+    }
+
+    fn nameFor(self: *const Kept, path: []const u8) State.RootName {
+        var taken: [State.roots_most]State.RootName = undefined;
+        for (self.list(), taken[0..self.roots_len]) |*root, *into| into.* = root.name;
+        return roots.nameFor(path, taken[0..self.roots_len]);
+    }
+
+    fn find(self: *Kept, uid: core.ids.Uid) ?*Root {
+        for (self.roots[0..self.roots_len]) |*root| if (root.uid == uid) return root;
+        return null;
+    }
 };
 
 pub const LoadError = Io.Dir.ReadFileError || error{
@@ -90,7 +141,7 @@ pub fn load(io: Io, dir: Io.Dir) LoadError!Loaded {
     return if (loaded.kept.uid == null) error.NoUid else loaded;
 }
 
-const Key = enum { uid, name, port, share, interface, converted_mib };
+const Key = enum { uid, library, name, port, share, interface, converted_mib };
 
 fn parse(bytes: []const u8) Loaded {
     var loaded: Loaded = .{};
@@ -109,11 +160,15 @@ fn set(kept: *Kept, given: *std.EnumSet(Key), line: core.config_file.Lines.Line)
         .setting => |s| s,
         .not_a_setting => return .not_a_setting,
     };
+    inline for (.{ "root.", "name." }, .{ setRoot, setRootName }) |kind, take| {
+        if (std.mem.startsWith(u8, setting.key, kind)) return take(kept, core.ids.Uid.parse(setting.key[kind.len..]) orelse return .unknown, setting.value);
+    }
     const key = std.meta.stringToEnum(Key, setting.key) orelse return .unknown;
     if (given.contains(key)) return .given_twice;
     const text = setting.value;
     switch (key) {
         .uid => kept.uid = core.ids.Uid.parse(text) orelse return .wrong_value,
+        .library => kept.library = core.ids.Uid.parse(text) orelse return .wrong_value,
         .name => kept.name = value.name(text) orelse return .wrong_value,
         .port => kept.port = value.port(text) orelse return .wrong_value,
         .share => kept.share = if (text.len == 0) null else value.folder(text) catch return .wrong_value,
@@ -128,14 +183,43 @@ fn set(kept: *Kept, given: *std.EnumSet(Key), line: core.config_file.Lines.Line)
     return null;
 }
 
-fn format(kept: *const Kept, buffer: *[bytes_most]u8) []const u8 {
+/// `root.UID = PATH`: a folder, called as if it were added now until its name's line.
+fn setRoot(kept: *Kept, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
+    if (kept.find(uid) != null) return .given_twice;
+    if (text.len == 0 or kept.roots_len == kept.roots.len) return .wrong_value;
+    const path = value.folder(text) catch return .wrong_value;
+    kept.roots[kept.roots_len] = .{ .uid = uid, .path = path, .name = kept.nameFor(path.slice()) };
+    kept.roots_len += 1;
+    return null;
+}
+
+/// `name.UID = NAME`, after the root's own line: what it is served as. It was given by the rule
+/// of its day (`roots.nameFor`) and stands: only the same bytes as another's are refused.
+fn setRootName(kept: *Kept, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
+    const root = kept.find(uid) orelse return .unknown;
+    if (!roots.isName(text)) return .wrong_value;
+    for (kept.list()) |*other| if (other != root and std.mem.eql(u8, other.name.slice(), text)) return .wrong_value;
+    root.name = State.RootName.of(text).?;
+    return null;
+}
+
+/// Null when it is more than the file may hold, which only the roots can make it.
+fn format(kept: *const Kept, buffer: *[bytes_most]u8) ?[]const u8 {
     var w: Io.Writer = .fixed(buffer);
-    if (kept.uid) |uid| w.print("uid = {s}\n", .{&uid.text()}) catch unreachable;
-    w.print("name = {s}\nport = {d}\n", .{ kept.name.slice(), kept.port }) catch unreachable;
-    if (kept.share) |share| w.print("share = {s}\n", .{share.slice()}) catch unreachable;
-    if (kept.interface_chosen) w.print("interface = {s}\n", .{if (kept.interface) |interface| interface.slice() else ""}) catch unreachable;
-    if (kept.converted_mib != default_converted_mib) w.print("converted_mib = {d}\n", .{kept.converted_mib}) catch unreachable;
+    write(kept, &w) catch return null;
     return w.buffered();
+}
+
+fn write(kept: *const Kept, w: *Io.Writer) Io.Writer.Error!void {
+    if (kept.uid) |uid| try w.print("uid = {s}\n", .{&uid.text()});
+    if (kept.library) |library| try w.print("library = {s}\n", .{&library.text()});
+    try w.print("name = {s}\nport = {d}\n", .{ kept.name.slice(), kept.port });
+    if (kept.interface_chosen) try w.print("interface = {s}\n", .{if (kept.interface) |interface| interface.slice() else ""});
+    if (kept.converted_mib != default_converted_mib) try w.print("converted_mib = {d}\n", .{kept.converted_mib});
+    for (kept.list()) |*root| {
+        const uid = root.uid.text();
+        try w.print("root.{s} = {s}\nname.{s} = {s}\n", .{ &uid, root.path.slice(), &uid, root.name.slice() });
+    }
 }
 
 /// The file written whole beside itself, then put in its place: a reader finds the old
@@ -144,10 +228,11 @@ fn format(kept: *const Kept, buffer: *[bytes_most]u8) []const u8 {
 /// drive's own cache is not asked.
 pub fn save(io: Io, dir: Io.Dir, kept: *const Kept) !void {
     var buffer: [bytes_most]u8 = undefined;
+    const bytes = format(kept, &buffer) orelse return error.TooLong;
     {
         const file = try dir.createFile(io, new_name, .{});
         defer file.close(io);
-        try file.writeStreamingAll(io, format(kept, &buffer));
+        try file.writeStreamingAll(io, bytes);
         try file.sync(io);
     }
     try dir.rename(new_name, dir, file_name, io);
@@ -159,20 +244,23 @@ test "what is saved is what is loaded" {
     defer tmp.cleanup();
     // nothing there: the defaults, and no uid
     const fresh = (try load(t.io, tmp.dir)).kept;
-    try t.expect(fresh.uid == null and fresh.share == null and fresh.interface == null and !fresh.interface_chosen);
+    try t.expect(fresh.uid == null and fresh.roots_len == 0 and fresh.interface == null and !fresh.interface_chosen);
     try t.expectEqualStrings(default_name, fresh.name.slice());
     try t.expectEqual(default_port, fresh.port);
     try t.expectEqual(@as(u32, 2048), fresh.converted_mib);
 
-    const kept: Kept = .{
+    var kept: Kept = .{
         .uid = .from(0x0123_4567_89ab_cdef),
+        .library = .from(0x11B),
         .name = State.Name.of("Studio Mac").?,
         .port = 5700,
-        .share = State.Path.of("/Music/C# = 2026").?,
         .interface = State.Interface.of("en0").?,
         .interface_chosen = true,
         .converted_mib = 512,
     };
+    // two folders of one name; and the first of them removed leaves the second's as it was
+    for ([_][]const u8{ "/Old", "/Music/C# = 2026", "/More/C# = 2026" }, 1..) |path, uid| try t.expect(kept.add(.from(uid), State.Path.of(path).?));
+    kept.remove(0);
     try save(t.io, tmp.dir, &kept);
     const loaded = try load(t.io, tmp.dir);
     try t.expect(loaded.wrong == null);
@@ -181,7 +269,13 @@ test "what is saved is what is loaded" {
     try t.expectEqualStrings("Studio Mac", again.name.slice());
     try t.expectEqual(@as(u16, 5700), again.port);
     // a value may hold a number sign and an equals sign: the first equals sign divides
-    try t.expectEqualStrings("/Music/C# = 2026", again.share.?.slice());
+    try t.expectEqualStrings("/Music/C# = 2026", again.list()[0].path.slice());
+    try t.expectEqualStrings("C# = 2026 2", again.list()[1].name.slice());
+    try t.expectEqualDeep(kept, again);
+    var later = kept;
+    later.remove(0);
+    try save(t.io, tmp.dir, &later);
+    try t.expectEqualDeep(later, (try load(t.io, tmp.dir)).kept);
     try t.expectEqualStrings("en0", again.interface.?.slice());
     try t.expectEqual(@as(u32, 512), again.converted_mib);
 
@@ -237,14 +331,29 @@ test "a wrong line changes nothing, the first is named with why, and the others 
         .{ .line = "share = " ++ @as([State.Path.max + 1]u8, @splat('p')), .why = .wrong_value },
         .{ .line = "converted_mib = lots", .why = .wrong_value },
         .{ .line = "uid = 00000000000000a7", .why = .given_twice },
+        .{ .line = "library = a7", .why = .wrong_value },
+        .{ .line = "root.a7 = /Music", .why = .unknown },
+        .{ .line = "root.00000000000000b1 =", .why = .wrong_value },
+        .{ .line = "root.00000000000000b0 = /Other", .why = .given_twice },
+        .{ .line = "name.00000000000000b1 = One", .why = .unknown },
+        .{ .line = "name.00000000000000b0 = .hidden", .why = .wrong_value },
+        .{ .line = "name.00000000000000b0 = a/b", .why = .wrong_value },
     }) |case| {
         errdefer std.debug.print("line: {s}\n", .{case.line});
         var buffer: [2048]u8 = undefined;
-        const loaded = parse(try std.fmt.bufPrint(&buffer, "uid = 00000000000000A7\n\n{s}\nmore nonsense\nshare = /Music\n", .{case.line}));
+        const loaded = parse(try std.fmt.bufPrint(&buffer, "uid = 00000000000000A7\nroot.00000000000000b0 = /Old\n{s}\nmore nonsense\nshare = /Music\n", .{case.line}));
         try t.expectEqual(Wrong{ .line = if (case.why == null) 4 else 3, .why = case.why orelse .not_a_setting }, loaded.wrong.?);
         // a share after a wrong one is the first that is given
-        try t.expectEqualDeep(Kept{ .uid = .from(0xa7), .share = State.Path.of("/Music").? }, loaded.kept);
+        var as_it_was: Kept = .{ .uid = .from(0xa7), .share = State.Path.of("/Music").? };
+        try t.expect(as_it_was.add(.from(0xb0), State.Path.of("/Old").?));
+        try t.expectEqualDeep(as_it_was, loaded.kept);
     }
+    // a name another root has; one that only reads like it stands, given by an earlier rule
+    const two = "uid = 00000000000000a7\nroot.00000000000000b0 = /Old\nroot.00000000000000b1 = /New\nname.00000000000000b1 = ";
+    try t.expectEqual(Wrong{ .line = 4, .why = .wrong_value }, parse(two ++ "Old\n").wrong.?);
+    const alike = parse(two ++ "old\n");
+    try t.expect(alike.wrong == null);
+    try t.expectEqualStrings("old", alike.kept.list()[1].name.slice());
     // whose the file is, is what its good line says
     const mended = parse("uid = a7\nuid = 00000000000000a7\n");
     try t.expectEqual(Wrong{ .line = 1, .why = .wrong_value }, mended.wrong.?);
@@ -269,9 +378,6 @@ test "a file the application wrote before its settings were read by Core's form 
                 .interface = if (interface.len == 0) null else State.Interface.of(interface).?,
                 .interface_chosen = true,
             }, loaded.kept);
-            // and it is the file this writer makes, byte for byte
-            var again: [bytes_most]u8 = undefined;
-            try t.expectEqualStrings(written, format(&loaded.kept, &again));
         }
     }
     // a path with a line's end in it was cut short by that reader, with nothing said, and is
@@ -287,19 +393,37 @@ test "a file the application wrote before its settings were read by Core's form 
     try t.expectEqualStrings("/Music", parse("share = /Music \n").kept.share.?.slice());
 }
 
-test "the largest settings there are fit the file" {
+test "folders are kept as long as they fit the file, and one that does not is not taken" {
     const t = std.testing;
     var buffer: [bytes_most]u8 = undefined;
-    const largest: Kept = .{
+    var kept: Kept = .{
         .uid = .from(std.math.maxInt(u64)),
+        .library = .from(std.math.maxInt(u64)),
         .name = State.Name.of(&@as([State.Name.max]u8, @splat('n'))).?,
         .port = std.math.maxInt(u16),
-        .share = State.Path.of(&@as([State.Path.max]u8, @splat('p'))).?,
         .interface = State.Interface.of(&@as([State.Interface.max]u8, @splat('i'))).?,
         .interface_chosen = true,
         .converted_mib = std.math.maxInt(u32),
     };
-    const loaded = parse(format(&largest, &buffer));
+    // the longest paths, with a long name each
+    const long = "/" ++ @as([State.Path.max - 257]u8, @splat('p')) ++ "/" ++ @as([255]u8, @splat('n'));
+    var uid: u64 = 1;
+    while (kept.add(.from(uid), State.Path.of(long).?)) uid += 1;
+    try t.expect(kept.roots_len > 10 and kept.roots_len < State.roots_most);
+    // the refused one changed nothing, and a shorter one is taken still
+    try t.expectEqualDeep(kept, parse(format(&kept, &buffer).?).kept);
+    try t.expect(kept.add(.from(99), State.Path.of("/short").?));
+    const loaded = parse(format(&kept, &buffer).?);
     try t.expect(loaded.wrong == null);
-    try t.expectEqualDeep(largest, loaded.kept);
+    try t.expectEqualDeep(kept, loaded.kept);
+
+    // short ones are taken up to the most that are served, and no more are read
+    var many: Kept = .{ .uid = .from(1) };
+    for (0..State.roots_most) |i| try t.expect(many.add(.from(i), State.Path.of("/Music").?));
+    try t.expect(!many.add(.from(99), State.Path.of("/Music").?));
+    const text = format(&many, &buffer).?;
+    try t.expectEqualDeep(many, parse(text).kept);
+    const one_more = "root.00000000000000ff = /More\n";
+    @memcpy(buffer[text.len..][0..one_more.len], one_more);
+    try t.expectEqual(Wrong.Why.wrong_value, parse(buffer[0 .. text.len + one_more.len]).wrong.?.why);
 }

@@ -1,9 +1,13 @@
-//! This computer serving a folder of audio to controllers over 9P, read-only
+//! This computer serving folders of audio to controllers over 9P, read-only
 //! (docs/spec/net.md).
 //!
 //!     /device                         core's Device record: uid, kind, name, program
-//!     /lib/                           one library, while a folder is shared
-//!     /lib/<library>/audio/<path>     the folder's files and folders, read-only
+//!     /lib/<library>/audio/           this computer's one library: a folder a root served
+//!     /lib/<library>/audio/<root>/<path>  the root's files and folders, read-only
+//!
+//! Roots come and go while connections are served (`Shared.add`, `Shared.remove`). Whoever
+//! uses one holds it: what is open of a root removed is read on until it is closed, and
+//! nothing more of it is walked to or opened.
 //!
 //! Every connection is a task of its own (`Server.zig`) over zlktr-core's server link, with
 //! its own fids and nodes. Nothing that touches the disk is done while a request is being
@@ -41,10 +45,10 @@ pub const msize: u32 = 128 * 1024;
 const capacity: server.Capacity = .{ .fids = 32, .pending = 8 };
 /// Nodes one connection may hold: walked or opened files.
 const slots = 64;
-/// The longest path below the folder that is served: what this system opens in one call
-/// (its longest path, less the byte that ends it), and never more than the one cap every
-/// device holds (`core.constants.files`). A name whose path would pass it is neither listed
-/// nor walked, so nothing is listed that cannot be opened.
+/// The longest path below a root that is served: what this system opens in one call (its
+/// longest path, less the byte that ends it), and with all that is before it in the tree never
+/// more than the one cap every device holds (`core.constants.files`). A name whose path would pass
+/// it is neither listed nor walked, so nothing is listed that cannot be opened.
 pub const path_max = @min(core.constants.files.path_bytes, std.fs.max_path_bytes - 1);
 /// Once a folder's read has an entry and has taken this long it answers with what it has. A
 /// deck gives an answer 10 s; one file whose header is slow to come may still pass this, and so
@@ -55,23 +59,55 @@ pub const connections_most = 8;
 /// The `device` record's room: its fixed fields, a name of 32 bytes and the program.
 const device_most = 128;
 
-/// What every connection shares: the folder, this device, and pairing's state under a lock.
+/// The most folders served at once.
+pub const roots_most = 16;
+
+/// A root's name: its folder's under `audio/`.
+pub const RootName = core.text.Text(core.files.op.name_bytes);
+
+/// A folder served, by everyone that holds it: the table while it is served, each node in it
+/// and each task at work there.
+pub const Root = struct {
+    uid: Uid,
+    name: RootName,
+    dir: Io.Dir,
+    /// Under the lock every connection shares.
+    held: u32 = 1,
+    /// No longer served: nothing more of it is walked to or opened.
+    gone: std.atomic.Value(bool) = .init(false),
+
+    fn pathMost(self: *const Root) usize {
+        return belowMost(self.name.len, path_max);
+    }
+
+    /// The most a path below a root of a name so long may be, where the system opens `system`
+    /// bytes: a client holds the whole of `lib/<library>/audio/<root>/<path>` within the cap.
+    fn belowMost(name: usize, system: usize) usize {
+        const before = ninep.tree.names.lib.len + 1 + Uid.text_bytes + 1 + ninep.tree.names.audio.len + 1;
+        return @min(system, core.constants.files.path_bytes - before - name - 1);
+    }
+
+    /// Its own entry under `audio/`: its name alone, never asked of the disk, so a volume that
+    /// does not answer holds up no listing of the others.
+    fn stat(self: *const Root) p.Stat {
+        return core.listing.stat(.{ .name = self.name.slice(), .directory = true, .bytes = 0, .version = 0 }, qidPath(self, ""));
+    }
+};
+
+/// What every connection shares: the roots, this device, and pairing's state under a lock.
 /// Placed once by whoever serves, and not moved while `run` is running.
 pub const Shared = struct {
     io: Io,
     gpa: std.mem.Allocator,
     uid: Uid,
     sink: Report.Sink,
-    /// The folder served, and its library's name in the tree; none while nothing is
-    /// shared. Changed by `share` only, while `run` is not running.
-    root: ?Io.Dir = null,
-    library_text: [Uid.text_bytes]u8 = @splat('0'),
-    /// The folder's audio as a deck's page form, while a folder is shared: which files
-    /// are served converted, and the converted tracks held. Changed by `share` only.
-    converted: ?Converted = null,
-    /// The most bytes of converted tracks held, for the folder shared next and, through
-    /// `setConvertedLimit`, the one shared now.
-    converted_limit: u64 = Converted.limit_default,
+    /// This computer's one library, by its name in the tree: its uid's text.
+    library_text: [Uid.text_bytes]u8,
+    /// The roots served, under `mutex`. A root's place in it is its own while it is served.
+    roots: [roots_most]?*Root = @splat(null),
+    /// The roots' audio as a deck's page form: which files are served converted, and the
+    /// converted tracks held.
+    converted: Converted,
     /// Each accepted connection's socket options: the platform's.
     accepted: ?*const fn (Io.net.Stream) void = null,
     /// Where each message's type is said for a connection accepted while `tracing`.
@@ -90,21 +126,97 @@ pub const Shared = struct {
     /// Connections being served.
     live: u32 = 0,
 
-    /// The folder to serve from the next `run` on, or none. `real` is its real path: the
-    /// library's name is made from it, so a deck pointed at a folder keeps the same path
-    /// across restarts. What was held converted of the folder before is let go.
-    pub fn share(self: *Shared, root: ?Io.Dir, real: []const u8) void {
-        if (self.converted) |*held| held.clear();
-        self.converted = if (root != null) .{ .io = self.io, .gpa = self.gpa, .limit = self.converted_limit } else null;
-        self.root = root;
-        const library: Uid = .from(std.hash.XxHash64.hash(0, real));
-        self.library_text = library.text();
+    pub fn init(io: Io, gpa: std.mem.Allocator, uid: Uid, library: Uid, sink: Report.Sink) Shared {
+        return .{ .io = io, .gpa = gpa, .uid = uid, .sink = sink, .library_text = library.text(), .converted = .{ .io = io, .gpa = gpa } };
     }
 
-    /// The most bytes of converted tracks held, from now on.
-    pub fn setConvertedLimit(self: *Shared, bytes: u64) void {
-        self.converted_limit = bytes;
-        if (self.converted) |*held| held.setLimit(bytes);
+    /// After every connection is over: every root let go, and what was held converted.
+    pub fn deinit(self: *Shared) void {
+        for (self.roots) |slot| if (slot) |root| {
+            self.release(self.remove(root.uid).?);
+        };
+        self.converted.clear();
+    }
+
+    /// A folder served from now on as `audio/<name>`, a name no other root has. `dir` is its
+    /// root's from here; not when this fails.
+    pub fn add(self: *Shared, uid: Uid, name: RootName, dir: Io.Dir) error{ OutOfMemory, Full }!void {
+        const root = try self.gpa.create(Root);
+        root.* = .{ .uid = uid, .name = name, .dir = dir };
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        for (&self.roots) |*slot| if (slot.* == null) {
+            slot.* = root;
+            return;
+        };
+        self.gpa.destroy(root);
+        return error.Full;
+    }
+
+    /// A root served no longer, handed to the caller to `release`: that closes its folder when
+    /// nobody else holds it, which a volume may make slow. Null when it is not served.
+    pub fn remove(self: *Shared, uid: Uid) ?*Root {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        for (&self.roots) |*slot| if (slot.*) |root| if (root.uid == uid) {
+            slot.* = null;
+            root.gone.store(true, .release);
+            return root;
+        };
+        return null;
+    }
+
+    /// The root of a uid, held; null when it is not served.
+    pub fn hold(self: *Shared, uid: Uid) ?*Root {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        for (self.roots) |slot| if (slot) |root| if (root.uid == uid) return held(root);
+        return null;
+    }
+
+    fn named(self: *Shared, name: []const u8) ?*Root {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        for (self.roots) |slot| if (slot) |root| if (std.mem.eql(u8, root.name.slice(), name)) return held(root);
+        return null;
+    }
+
+    /// The first root served at `from` in the table or after it, held, with where the next is
+    /// looked for left in `from`.
+    fn next(self: *Shared, from: *usize) ?*Root {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        while (from.* < self.roots.len) {
+            defer from.* += 1;
+            if (self.roots[from.*]) |root| return held(root);
+        }
+        return null;
+    }
+
+    fn holdAgain(self: *Shared, root: ?*Root) ?*Root {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return held(root orelse return null);
+    }
+
+    /// With the lock held.
+    fn held(root: *Root) *Root {
+        root.held += 1;
+        return root;
+    }
+
+    /// Held no longer by the caller. By the last, its folder is closed and what was converted
+    /// of it goes.
+    pub fn release(self: *Shared, root: *Root) void {
+        {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            root.held -= 1;
+            if (root.held != 0) return;
+        }
+        self.converted.forget(root.uid);
+        root.dir.close(self.io);
+        self.gpa.destroy(root);
     }
 
     /// `name` is one `core.discovery.nameOk` takes.
@@ -213,7 +325,11 @@ pub const Shared = struct {
 /// ended, as 9P reads a directory, so none is held but one the last read had no room for.
 /// Its handle's place is one, so one read at a time has it.
 const Folder = struct {
-    entries: Io.Dir.Iterator,
+    entries: union(enum) {
+        disk: Io.Dir.Iterator,
+        /// `audio/` itself: where in the table of roots the next is looked for.
+        roots: usize,
+    },
     /// Where the next read begins: 0, which begins the folder again, or the last one's end.
     at: u64 = 0,
     /// A read's task has it.
@@ -222,7 +338,10 @@ const Folder = struct {
     left: [p.stat_fixed_bytes + path_max]u8 = undefined,
 
     fn close(self: *Folder, shared: *Shared) void {
-        self.entries.reader.dir.close(shared.io);
+        switch (self.entries) {
+            .disk => |*entries| entries.reader.dir.close(shared.io),
+            .roots => {},
+        }
         shared.gpa.destroy(self);
     }
 };
@@ -232,7 +351,9 @@ const Slot = struct {
     used: bool = false,
     place: Place = .root,
     dir: bool = true,
-    /// Below the folder, for `audio`; empty for the folder itself.
+    /// For `audio`, the root it is in, held; none for `audio/` itself.
+    root: ?*Root = null,
+    /// Below the root; empty for the root's own folder.
     path_len: u16 = 0,
     path: [path_max]u8 = undefined,
     /// An opened file's handle, of a file served as it is.
@@ -266,8 +387,10 @@ pub const Host = struct {
         /// The names asked, and those whose text led somewhere.
         asked: u8,
         names: u8,
+        /// The root each name leads to, held.
+        roots: [p.max_walk_names]?*Root = @splat(null),
         /// Each name's path's length, the path in the job's piece at `i * path_max`; 0 for
-        /// a name of the tree's own, whose qid is known.
+        /// a name the disk is not asked of, a root's among them, whose qid is known.
         lens: [p.max_walk_names]u16,
         qids: [p.max_walk_names]p.Qid,
         /// Where the machine wants them.
@@ -288,7 +411,8 @@ pub const Host = struct {
             walk: Walk,
             /// `length` is a converted file's size, which is not the source's.
             stat: struct { text: []u8, facts: ?Io.File.Stat = null, length: ?u64 = null },
-            open: struct { file: ?Io.File = null, track: ?*Converted.Track = null, folder: ?*Folder = null, facts: ?Io.File.Stat = null, refused: core.Refusal = .read_failed },
+            /// `qid` once it is open.
+            open: struct { file: ?Io.File = null, track: ?*Converted.Track = null, folder: ?*Folder = null, qid: ?p.Qid = null, refused: core.Refusal = .read_failed },
             read: struct { offset: u64, into: []u8, n: ?u32 = null, refused: core.Refusal = .read_failed },
         } = undefined,
     };
@@ -312,6 +436,7 @@ pub const Host = struct {
         self.workers = .init;
         for (&self.table) |*s| {
             s.used = false;
+            s.root = null;
             s.file = null;
             s.track = null;
             s.folder = null;
@@ -340,10 +465,11 @@ pub const Host = struct {
         };
     }
 
+    /// A node for a place, which holds the place's root for itself.
     fn take(self: *Host, from: *const Slot) ?Node {
         for (&self.table, 0..) |*s, i| {
             if (!s.used) {
-                s.* = .{ .used = true, .place = from.place, .dir = from.dir, .path_len = from.path_len };
+                s.* = .{ .used = true, .place = from.place, .dir = from.dir, .root = self.shared.holdAgain(from.root), .path_len = from.path_len };
                 @memcpy(s.path[0..from.path_len], from.rel());
                 return @intCast(i);
             }
@@ -353,16 +479,17 @@ pub const Host = struct {
 
     fn release(self: *Host, s: *Slot) void {
         if (s.file) |f| f.close(self.shared.io);
-        if (s.track) |t| self.shared.converted.?.close(t);
+        if (s.track) |t| self.shared.converted.close(t);
         if (s.folder) |f| f.close(self.shared);
+        if (s.root) |root| self.shared.release(root);
         s.* = .{};
     }
 
     // ---- what is answered at once: the tree's own names
 
-    /// The places served now: `lib/` always, a library in it while a folder is shared.
+    /// Every place, always: with no root served `audio/` is empty.
     fn tree(self: *const Host) ninep.tree.Tree {
-        return .{ .lib = true, .library = if (self.shared.root != null) self.shared.library_text else null };
+        return .{ .lib = true, .library = self.shared.library_text };
     }
 
     /// The `device` record's length now. It takes the lock, so it is asked only where it is
@@ -373,13 +500,19 @@ pub const Host = struct {
     }
 
     /// One name walked from `at`, in place, by its text alone: why not, when it names
-    /// nothing the tree could hold. Whether a name under the folder is there is the disk's
-    /// to say.
+    /// nothing the tree could hold. Whether a name under a root is there is the disk's to say.
+    /// `at` holds its root before and after.
     fn step(self: *Host, at: *Slot, name: []const u8, root: Place) ?core.Refusal {
         if (!at.dir) return .not_a_directory;
-        if (at.path_len != 0 and std.mem.eql(u8, name, "..")) {
-            at.path_len = @intCast(std.mem.lastIndexOfScalar(u8, at.rel(), '/') orelse 0);
-            return null;
+        if (at.root) |in| {
+            if (std.mem.eql(u8, name, "..")) {
+                if (at.path_len == 0) {
+                    at.root = null;
+                    self.shared.release(in);
+                } else at.path_len = @intCast(std.mem.lastIndexOfScalar(u8, at.rel(), '/') orelse 0);
+                return null;
+            }
+            if (in.gone.load(.acquire)) return .no_such_file;
         }
         switch (self.tree().step(at.place, name, root)) {
             .place => |place| {
@@ -387,8 +520,12 @@ pub const Host = struct {
                 at.dir = place != .device;
             },
             .below => {
+                const in = at.root orelse {
+                    at.root = self.shared.named(name) orelse return .no_such_file;
+                    return null;
+                };
                 const sep: usize = if (at.path_len == 0) 0 else 1;
-                if (at.path_len + sep + name.len > path_max) return .no_such_file;
+                if (at.path_len + sep + name.len > in.pathMost()) return .no_such_file;
                 if (sep == 1) at.path[at.path_len] = '/';
                 @memcpy(at.path[at.path_len + sep ..][0..name.len], name);
                 at.path_len += @intCast(sep + name.len);
@@ -403,7 +540,7 @@ pub const Host = struct {
 
     pub fn attach(self: *Host, aname: []const u8, peer: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
         const library = aname.len != 0;
-        if (library and (self.shared.root == null or !std.mem.eql(u8, aname, &self.shared.library_text))) return .{ .refused = .no_such_library };
+        if (library and !std.mem.eql(u8, aname, &self.shared.library_text)) return .{ .refused = .no_such_library };
         self.shared.sink.tell(.{ .attached = .{ .client = peer.client, .proved = peer.proved } });
         if (library) return .{ .done = .{ .node = library_root, .qid = ninep.tree.qid(.library) } };
         return .{ .done = .{ .node = tree_root, .qid = ninep.tree.qid(.root) } };
@@ -412,42 +549,67 @@ pub const Host = struct {
     pub fn walk(self: *Host, root: Node, from: Node, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, token: server.Token) server.Answer(server.Walked(Node)) {
         const root_place = self.slot(root).place;
         const begin = self.slot(from);
-        var at: Slot = .{ .used = true, .place = begin.place, .dir = begin.dir, .path_len = begin.path_len };
-        @memcpy(at.path[0..begin.path_len], begin.rel());
-
         // the names' text first: where each leads, and which the disk must be asked about
         const index = self.freeJob() orelse return .{ .refused = .busy };
+        var at: Slot = .{ .used = true, .place = begin.place, .dir = begin.dir, .root = self.shared.holdAgain(begin.root), .path_len = begin.path_len };
+        @memcpy(at.path[0..begin.path_len], begin.rel());
+        defer if (at.root) |in| self.shared.release(in);
         const paths = self.piece(index);
         var plan: Walk = .{ .asked = @intCast(names.len), .names = 0, .lens = @splat(0), .qids = undefined, .out = qids, .final_place = at.place };
         var asks_disk = false;
         for (names, 0..) |name, i| {
             if (self.step(&at, name, root_place)) |why| {
                 if (asks_disk) break; // the names before it are the disk's to confirm
+                defer self.letWalkGo(&plan);
                 if (i == 0) return .{ .refused = why };
                 @memcpy(qids[0..i], plan.qids[0..i]);
                 return .{ .done = .{ .count = @intCast(i), .node = from } };
             }
-            if (at.place == .audio and at.path_len != 0) {
+            plan.roots[i] = self.shared.holdAgain(at.root);
+            if (at.path_len != 0) {
                 asks_disk = true;
                 plan.lens[i] = at.path_len;
                 @memcpy(paths[i * path_max ..][0..at.path_len], at.rel());
             } else {
-                plan.qids[i] = ninep.tree.qid(at.place);
+                plan.qids[i] = if (at.root) |in| in.stat().qid else ninep.tree.qid(at.place);
             }
             plan.names = @intCast(i + 1);
             plan.final_place = at.place;
         }
         if (!asks_disk) {
+            defer self.letWalkGo(&plan);
             @memcpy(qids[0..names.len], plan.qids[0..names.len]);
             const n = self.take(&at) orelse return .{ .refused = .out_of_memory };
             return .{ .done = .{ .count = @intCast(names.len), .node = n } };
         }
-        return if (self.start(index, token, null, .{ .walk = plan })) .pending else .{ .refused = .busy };
+        if (self.start(index, token, null, .{ .walk = plan })) return .pending;
+        self.letWalkGo(&plan);
+        return .{ .refused = .busy };
+    }
+
+    fn letWalkGo(self: *Host, w: *Walk) void {
+        for (&w.roots) |*to| if (to.*) |root| {
+            to.* = null;
+            self.shared.release(root);
+        };
+    }
+
+    /// Whether a node is in a root that is no longer served.
+    fn isGone(s: *const Slot) bool {
+        return if (s.root) |root| root.gone.load(.acquire) else false;
     }
 
     pub fn stat(self: *Host, node: Node, text: []u8, token: server.Token) server.Answer(p.Stat) {
         const s = self.slot(node);
-        if (s.place != .audio or s.path_len == 0) return .{ .done = self.tree().stat(s.place, if (s.place == .device) self.deviceBytes() else 0, text) orelse return .{ .refused = .read_failed } };
+        if (isGone(s)) return .{ .refused = .no_such_file };
+        if (s.root) |root| if (s.path_len == 0) {
+            var found = root.stat();
+            if (text.len < found.name.len) return .{ .refused = .read_failed };
+            @memcpy(text[0..found.name.len], found.name);
+            found.name = text[0..found.name.len];
+            return .{ .done = found };
+        };
+        if (s.root == null) return .{ .done = self.tree().stat(s.place, if (s.place == .device) self.deviceBytes() else 0, text) orelse return .{ .refused = .read_failed } };
         const index = self.freeJob() orelse return .{ .refused = .busy };
         return if (self.start(index, token, node, .{ .stat = .{ .text = text } })) .pending else .{ .refused = .busy };
     }
@@ -456,6 +618,7 @@ pub const Host = struct {
         // to read, and nothing else: no truncation, no removal at its close
         if (!ninep.tree.opensToRead(mode)) return .{ .refused = .read_only };
         const s = self.slot(node);
+        if (isGone(s)) return .{ .refused = .no_such_file };
         if (s.place != .audio) return .{ .done = .{ .node = node, .qid = ninep.tree.qid(s.place), .iounit = 0 } };
         const index = self.freeJob() orelse return .{ .refused = .busy };
         return if (self.start(index, token, node, .{ .open = .{} })) .pending else .{ .refused = .busy };
@@ -620,6 +783,7 @@ pub const Host = struct {
     fn answer(self: *Host, job: *Job, scratch: []u8) Conn.Link.Done {
         switch (job.what) {
             .walk => |*w| {
+                defer self.letWalkGo(w);
                 @memcpy(w.out[0..w.count], w.qids[0..w.count]);
                 if (w.count != w.asked) return .{ .walked = .{ .count = w.count, .node = 0 } };
                 const last: usize = w.asked - 1;
@@ -627,6 +791,7 @@ pub const Host = struct {
                     .used = true,
                     .place = w.final_place,
                     .dir = if (w.lens[last] != 0) w.final_dir else w.final_place != .device,
+                    .root = w.roots[last],
                     .path_len = w.lens[last],
                 };
                 @memcpy(at.path[0..at.path_len], scratch[last * path_max ..][0..at.path_len]);
@@ -639,11 +804,11 @@ pub const Host = struct {
                 const name = std.fs.path.basenamePosix(s.rel());
                 if (st.text.len < name.len) return .{ .refused = .read_failed };
                 @memcpy(st.text[0..name.len], name);
-                return .{ .stat = statFrom(found, st.text[0..name.len], qidPath(s.rel()), st.length) };
+                return .{ .stat = statFrom(found, st.text[0..name.len], qidPath(s.root.?, s.rel()), st.length) };
             },
             .open => |*o| {
                 const s = &self.table[job.slot.?];
-                const found = o.facts orelse {
+                const qid = o.qid orelse {
                     self.discard(job);
                     return .{ .refused = o.refused };
                 };
@@ -656,7 +821,6 @@ pub const Host = struct {
                 s.file = o.file;
                 s.track = o.track;
                 s.folder = o.folder;
-                const qid = if (s.path_len == 0) ninep.tree.qid(.audio) else statFrom(found, "", qidPath(s.rel()), null).qid;
                 return .{ .opened = .{ .node = job.slot.?, .qid = qid, .iounit = 0 } };
             },
             .read => |r| {
@@ -672,30 +836,30 @@ pub const Host = struct {
         switch (job.what) {
             .open => |*o| {
                 if (o.file) |f| f.close(self.shared.io);
-                if (o.track) |t| self.shared.converted.?.close(t);
+                if (o.track) |t| self.shared.converted.close(t);
                 if (o.folder) |f| f.close(self.shared);
                 o.file = null;
                 o.track = null;
                 o.folder = null;
             },
-            .walk, .stat, .read => {},
+            .walk => |*w| self.letWalkGo(w),
+            .stat, .read => {},
         }
     }
 
-    /// A file or a folder under the root, never through a link; null for anything else.
-    fn statNoFollow(self: *Host, rel: []const u8) ?Io.File.Stat {
-        const st = self.shared.root.?.statFile(self.shared.io, rel, .{ .follow_symlinks = false }) catch return null;
+    /// A file or a folder under a root, never through a link; null for anything else.
+    fn statNoFollow(self: *Host, root: *const Root, rel: []const u8) ?Io.File.Stat {
+        const st = root.dir.statFile(self.shared.io, rel, .{ .follow_symlinks = false }) catch return null;
         if (st.kind != .file and st.kind != .directory) return null;
         return st;
     }
 
-    /// A node's facts now: through its handle when it is open.
+    /// The facts now of a file or a folder below a root: through its handle when it is open.
     fn facts(self: *Host, s: *const Slot) ?Io.File.Stat {
         const io = self.shared.io;
         if (s.file) |f| return f.stat(io) catch null;
         if (s.track) |t| return t.stat();
-        if (s.path_len == 0) return self.shared.root.?.stat(io) catch null;
-        return self.statNoFollow(s.rel());
+        return self.statNoFollow(s.root.?, s.rel());
     }
 
     /// A file's size as it is served: a converted file's, which a stat gives before a
@@ -704,8 +868,12 @@ pub const Host = struct {
         if (found.kind != .file) return null;
         if (s.track) |t| return t.size();
         if (s.file != null) return null;
-        const planned = try self.shared.converted.?.plan(self.shared.root.?, s.rel(), found, null) orelse return null;
+        const planned = try self.shared.converted.plan(placeOf(s.root.?, s.rel()), found, null) orelse return null;
         return planned.size();
+    }
+
+    fn placeOf(root: *const Root, rel: []const u8) Converted.Place {
+        return .{ .root = root.uid, .dir = root.dir, .rel = rel };
     }
 
     /// Each name the plan left to the disk, in order: its qid, until one is not there or a
@@ -714,8 +882,9 @@ pub const Host = struct {
         for (0..w.names) |i| {
             if (w.lens[i] != 0) {
                 const rel = paths[i * path_max ..][0..w.lens[i]];
-                const st = self.statNoFollow(rel) orelse return;
-                w.qids[i] = statFrom(st, "", qidPath(rel), null).qid;
+                const root = w.roots[i].?;
+                const st = self.statNoFollow(root, rel) orelse return;
+                w.qids[i] = statFrom(st, "", qidPath(root, rel), null).qid;
                 w.final_dir = st.kind == .directory;
                 w.count = @intCast(i + 1);
                 if (st.kind != .directory and i + 1 < w.names) return;
@@ -732,15 +901,19 @@ pub const Host = struct {
                 if (e == error.OutOfMemory) o.refused = .out_of_memory;
                 return;
             };
-            o.facts = self.facts(s);
+            o.qid = if (s.root) |root|
+                if (s.path_len == 0) root.stat().qid else if (self.facts(s)) |found| statFrom(found, "", qidPath(root, s.rel()), null).qid else null
+            else
+                ninep.tree.qid(.audio);
             return;
         }
-        const before = self.statNoFollow(s.rel()) orelse {
+        const root = s.root.?;
+        const before = self.statNoFollow(root, s.rel()) orelse {
             o.refused = .no_such_file;
             return;
         };
         if (before.kind != .file) return;
-        const file = self.shared.root.?.openFile(io, s.rel(), .{}) catch return;
+        const file = root.dir.openFile(io, s.rel(), .{}) catch return;
         const after = file.stat(io) catch {
             file.close(io);
             return;
@@ -751,26 +924,27 @@ pub const Host = struct {
         }
         // a file a deck plays is served in its page form, converted from here on; any
         // other as it is
-        const converted = &self.shared.converted.?;
-        const planned = converted.plan(self.shared.root.?, s.rel(), after, file) catch {
+        const converted = &self.shared.converted;
+        const planned = converted.plan(placeOf(root, s.rel()), after, file) catch {
             file.close(io);
             o.refused = .out_of_memory;
             return;
         };
         if (planned) |plan| {
-            o.track = converted.open(s.rel(), after, plan, file) orelse {
+            o.track = converted.open(placeOf(root, s.rel()), after, plan, file) orelse {
                 o.refused = .out_of_memory;
                 return;
             };
         } else o.file = file;
-        o.facts = after;
+        o.qid = statFrom(after, "", qidPath(root, s.rel()), null).qid;
     }
 
     fn openFolder(self: *Host, s: *const Slot) !*Folder {
         const f = try self.shared.gpa.create(Folder);
         errdefer self.shared.gpa.destroy(f);
-        const dir = try self.shared.root.?.openDir(self.shared.io, if (s.path_len == 0) "." else s.rel(), .{ .iterate = true, .follow_symlinks = false });
-        f.* = .{ .entries = dir.iterate() };
+        f.* = .{ .entries = if (s.root) |root| .{
+            .disk = (try root.dir.openDir(self.shared.io, if (s.path_len == 0) "." else s.rel(), .{ .iterate = true, .follow_symlinks = false })).iterate(),
+        } else .{ .roots = 0 } };
         return f;
     }
 
@@ -782,7 +956,10 @@ pub const Host = struct {
         const began = Io.Clock.awake.now(io).nanoseconds;
         f.at = 0;
         if (offset == 0) {
-            f.entries.reader.reset();
+            switch (f.entries) {
+                .disk => |*entries| entries.reader.reset(),
+                .roots => |*next| next.* = 0,
+            }
             f.left_len = 0;
         }
         var n: u32 = 0;
@@ -807,13 +984,22 @@ pub const Host = struct {
 
     /// The folder's next name: its entry made in `f.left` as a directory's read gives it, or
     /// passed over where it is not served. One stat a name.
-    fn nextName(self: *Host, s: *const Slot, f: *Folder) !enum { made, passed_over, end } {
+    fn nextName(self: *Host, s: *const Slot, f: *Folder) !Named {
         const io = self.shared.io;
-        const dir = f.entries.reader.dir;
-        const entry = try f.entries.next(io) orelse return .end;
+        const entries = switch (f.entries) {
+            .disk => |*entries| entries,
+            .roots => |*next| {
+                const root = self.shared.next(next) orelse return .end;
+                defer self.shared.release(root);
+                return keepEntry(f, root.stat());
+            },
+        };
+        const root = s.root.?;
+        const dir = entries.reader.dir;
+        const entry = try entries.next(io) orelse return .end;
         if (entry.name.len == 0 or core.listing.hidden(entry.name)) return .passed_over;
         const above: usize = if (s.path_len == 0) 0 else s.path_len + 1;
-        if (above + entry.name.len > path_max) return .passed_over;
+        if (above + entry.name.len > root.pathMost()) return .passed_over;
         const st = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch |e| switch (e) {
             error.Canceled => return error.Canceled,
             else => return .passed_over,
@@ -822,17 +1008,25 @@ pub const Host = struct {
         var path: [path_max]u8 = undefined;
         const rel = if (s.path_len == 0) entry.name else std.fmt.bufPrint(&path, "{s}/{s}", .{ s.rel(), entry.name }) catch unreachable;
         // a file's size is the served one's: read from the file once, then kept
-        const served: ?u64 = if (st.kind != .file) null else if (try self.shared.converted.?.plan(self.shared.root.?, rel, st, null)) |plan| plan.size() else null;
-        // a name 9P's text cannot carry is not listed
-        const wrote = ninep.codec.encodeStat(&f.left, statFrom(st, entry.name, qidPath(rel), served)) catch return .passed_over;
+        const served: ?u64 = if (st.kind != .file) null else if (try self.shared.converted.plan(placeOf(root, rel), st, null)) |plan| plan.size() else null;
+        return keepEntry(f, statFrom(st, entry.name, qidPath(root, rel), served));
+    }
+
+    /// An entry made as a directory's read gives it. A name 9P's text cannot carry is not
+    /// listed.
+    fn keepEntry(f: *Folder, entry: p.Stat) Named {
+        const wrote = ninep.codec.encodeStat(&f.left, entry) catch return .passed_over;
         f.left_len = @intCast(wrote.len);
         return .made;
     }
+
+    const Named = enum { made, passed_over, end };
 };
 
-/// A path's own number among qids: the same for a name however it is reached.
-fn qidPath(rel: []const u8) u64 {
-    return std.hash.XxHash64.hash(0, rel) | (1 << 63);
+/// A path's own number among qids: the same for a name however it is reached, and another in
+/// another root.
+fn qidPath(root: *const Root, rel: []const u8) u64 {
+    return std.hash.XxHash64.hash(root.uid.value(), rel) | (1 << 63);
 }
 
 /// A file's or a folder's stat as 9P carries it. A change of its time is a new version,
@@ -918,63 +1112,82 @@ pub fn run(shared: *Shared, listener: *Io.net.Server) Io.Cancelable!void {
 
 const testing = std.testing;
 
-/// A host over a folder said to be shared, for what is answered without the disk or a
-/// connection: neither is there.
-fn hostAlone(host: *Host, shared: *Shared) void {
-    shared.* = .{ .io = testing.io, .gpa = testing.allocator, .uid = .from(0xD0), .sink = undefined };
+/// A host over two roots, for what is answered without the disk or a connection: no
+/// connection is there, and nothing is asked of the folders.
+fn hostAlone(host: *Host, shared: *Shared) !void {
+    shared.* = .init(testing.io, testing.allocator, .from(0xD0), .from(0x11B), undefined);
+    errdefer shared.deinit();
     shared.setName("a desktop");
-    shared.share(.{ .handle = undefined }, "/a folder");
+    for ([_][]const u8{ "One", "Two" }, 1..) |name, uid| try shared.add(.from(uid), RootName.of(name).?, try Io.Dir.cwd().openDir(testing.io, ".", .{}));
     host.init(shared, undefined, &.{});
 }
 
 test "a name walked goes down, or up by one and no further than where the client attached; from a file nowhere" {
     var shared: Shared = undefined;
     var host: Host = undefined;
-    hostAlone(&host, &shared);
-    const Was = struct { place: Place, dir: bool = true, rel: []const u8 = "" };
+    try hostAlone(&host, &shared);
+    defer shared.deinit();
+    const Was = struct { place: Place, dir: bool = true, root: ?u64 = null, rel: []const u8 = "" };
     for ([_]struct { from: Was, name: []const u8, root: Place = .root, to: ?Was = null, why: ?core.Refusal = null }{
         .{ .from = .{ .place = .root }, .name = "device", .to = .{ .place = .device, .dir = false } },
         .{ .from = .{ .place = .root }, .name = "lib", .to = .{ .place = .lib } },
-        .{ .from = .{ .place = .audio }, .name = "a", .to = .{ .place = .audio, .rel = "a" } },
-        .{ .from = .{ .place = .audio, .rel = "a" }, .name = "b", .to = .{ .place = .audio, .rel = "a/b" } },
-        .{ .from = .{ .place = .audio, .rel = "a/b" }, .name = "..", .to = .{ .place = .audio, .rel = "a" } },
-        .{ .from = .{ .place = .audio, .rel = "a" }, .name = "..", .to = .{ .place = .audio } },
+        .{ .from = .{ .place = .audio }, .name = "Two", .to = .{ .place = .audio, .root = 2 } },
+        .{ .from = .{ .place = .audio }, .name = "two", .why = .no_such_file },
+        .{ .from = .{ .place = .audio, .root = 1 }, .name = "a", .to = .{ .place = .audio, .root = 1, .rel = "a" } },
+        .{ .from = .{ .place = .audio, .root = 1, .rel = "a" }, .name = "b", .to = .{ .place = .audio, .root = 1, .rel = "a/b" } },
+        .{ .from = .{ .place = .audio, .root = 1, .rel = "a/b" }, .name = "..", .to = .{ .place = .audio, .root = 1, .rel = "a" } },
+        .{ .from = .{ .place = .audio, .root = 1, .rel = "a" }, .name = "..", .to = .{ .place = .audio, .root = 1 } },
+        .{ .from = .{ .place = .audio, .root = 1 }, .name = "..", .to = .{ .place = .audio } },
         .{ .from = .{ .place = .audio }, .name = "..", .to = .{ .place = .library } },
         .{ .from = .{ .place = .library }, .name = "..", .to = .{ .place = .lib } },
         .{ .from = .{ .place = .audio }, .name = "..", .root = .library, .to = .{ .place = .library } },
         .{ .from = .{ .place = .library }, .name = "..", .root = .library, .to = .{ .place = .library } },
-        .{ .from = .{ .place = .audio, .rel = "a" }, .name = ".hidden", .why = .no_such_file },
+        .{ .from = .{ .place = .audio, .root = 1, .rel = "a" }, .name = ".hidden", .why = .no_such_file },
         .{ .from = .{ .place = .root }, .name = "gone", .why = .no_such_file },
         .{ .from = .{ .place = .device, .dir = false }, .name = "..", .why = .not_a_directory },
-        .{ .from = .{ .place = .audio, .dir = false, .rel = "a.wav" }, .name = "..", .why = .not_a_directory },
-        .{ .from = .{ .place = .audio, .dir = false, .rel = "a.wav" }, .name = "x", .why = .not_a_directory },
+        .{ .from = .{ .place = .audio, .dir = false, .root = 1, .rel = "a.wav" }, .name = "..", .why = .not_a_directory },
+        .{ .from = .{ .place = .audio, .dir = false, .root = 1, .rel = "a.wav" }, .name = "x", .why = .not_a_directory },
     }) |case| {
         errdefer std.debug.print("from {t} '{s}': '{s}'\n", .{ case.from.place, case.from.rel, case.name });
-        var at: Slot = .{ .place = case.from.place, .dir = case.from.dir, .path_len = @intCast(case.from.rel.len) };
+        var at: Slot = .{ .place = case.from.place, .dir = case.from.dir, .root = if (case.from.root) |uid| shared.hold(.from(uid)) else null, .path_len = @intCast(case.from.rel.len) };
+        defer if (at.root) |root| shared.release(root);
         @memcpy(at.path[0..case.from.rel.len], case.from.rel);
         try testing.expectEqual(case.why, host.step(&at, case.name, case.root));
         const to = case.to orelse continue;
         try testing.expectEqual(to.place, at.place);
         try testing.expectEqual(to.dir, at.dir);
+        try testing.expectEqual(to.root, if (at.root) |root| root.uid.value() else null);
         try testing.expectEqualStrings(to.rel, at.rel());
     }
 }
 
-test "a path below the folder is walked to its longest and no further" {
+test "a path below a root is walked to its longest and no further" {
     var shared: Shared = undefined;
     var host: Host = undefined;
-    hostAlone(&host, &shared);
-    var at: Slot = .{ .place = .audio, .path_len = path_max - 2 };
+    try hostAlone(&host, &shared);
+    defer shared.deinit();
+    var at: Slot = .{ .place = .audio, .root = shared.hold(.from(1)), .path_len = 0 };
+    defer shared.release(at.root.?);
+    const most = at.root.?.pathMost();
+    at.path_len = @intCast(most - 2);
     @memset(at.path[0..at.path_len], 'a');
     try testing.expectEqual(@as(?core.Refusal, .no_such_file), host.step(&at, "bb", .root));
     try testing.expectEqual(@as(?core.Refusal, null), host.step(&at, "b", .root));
-    try testing.expectEqual(path_max, at.rel().len);
+    try testing.expectEqual(most, at.rel().len);
+    // where the system opens longer ones, a client's whole path is what ends it: a deck takes no
+    // path past the cap
+    const cap = core.constants.files.path_bytes;
+    const audio = "lib/" ++ &@as([Uid.text_bytes]u8, @splat('0')) ++ "/audio/";
+    try testing.expectEqual(cap, audio.len + "Music/".len + Root.belowMost("Music".len, cap - 1));
+    try testing.expectEqual(cap, audio.len + core.files.op.name_bytes + 1 + Root.belowMost(core.files.op.name_bytes, cap - 1));
+    try testing.expectEqual(1023, Root.belowMost("Music".len, 1023));
 }
 
 test "the tree's own: a walk of several names, an open to read alone, device's length as it reads, and a listing read out of step refused" {
     var shared: Shared = undefined;
     var host: Host = undefined;
-    hostAlone(&host, &shared);
+    try hostAlone(&host, &shared);
+    defer shared.deinit();
     // a walk takes its job's piece, though nothing is written to it here
     host.scratch = try testing.allocator.alloc(u8, Host.scratch_bytes);
     defer testing.allocator.free(host.scratch);

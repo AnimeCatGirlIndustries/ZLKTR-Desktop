@@ -10,7 +10,8 @@ import os
 @MainActor @Observable
 final class Engine {
     private(set) var this = This()
-    private(set) var share = Share()
+    private(set) var connections = 0
+    private(set) var roots: [Root] = []
     private(set) var pairing = Pairing()
     private(set) var devices: [Device] = []
     private(set) var networks: [Network] = []
@@ -59,13 +60,16 @@ final class Engine {
         var again = false
         var this = ZlThis()
         if zl_read_this(&this) { self.this = This(this) } else { again = true }
-        var share = ZlShare()
-        if zl_read_share(&share) { self.share = Share(share) } else { again = true }
+        var connections: UInt8 = 0
+        if zl_read_connections(&connections) { self.connections = Int(connections) } else { again = true }
         var pairing = ZlPairing()
         if zl_read_pairing(&pairing) { self.pairing = Pairing(pairing) } else { again = true }
 
+        var roots = [ZlRoot](repeating: ZlRoot(), count: Int(ZL_ROOTS_MOST))
+        var count = zl_read_roots(&roots)
+        if count >= 0 { self.roots = roots.prefix(Int(count)).map(Root.init) } else { again = true }
         var devices = [ZlDevice](repeating: ZlDevice(), count: Int(ZL_DEVICES_MOST))
-        var count = zl_read_devices(&devices)
+        count = zl_read_devices(&devices)
         if count >= 0 { self.devices = devices.prefix(Int(count)).map(Device.init) } else { again = true }
         var networks = [ZlNetwork](repeating: ZlNetwork(), count: Int(ZL_NETWORKS_MOST))
         count = zl_read_networks(&networks)

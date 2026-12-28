@@ -48,7 +48,7 @@ The temporary directory isolates headless state. To keep the device identity,
 choose a persistent application data directory instead. The macOS program reads
 the same variable, so a build being tried can keep its files apart from the
 person's: `ZLKTR_DATA="$(mktemp -d)" zig-out/ZLKTR.app/Contents/MacOS/ZLKTR`. In the headless shell
-use `share` with a folder, `announce` with a local interface, and `pair` with
+use `add` with a folder, `announce` with a local interface, and `pair` with
 the controller address and displayed code. See the
 [command reference](docs/spec/app.md) and [development guide](docs/plan.md).
 

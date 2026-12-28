@@ -6,7 +6,8 @@
 //!     event N TEXT           one thing that happened, numbered from 1
 //!     this ...               this computer: uid, name, port, interface, address, discovery
 //!     unkept TEXT            why nothing set is kept in this run, after `this`, while so
-//!     share ...              the folder served, its library's name, connections
+//!     share ...              the library's name in the tree, connections
+//!     roots N                then a `root` line each: uid, name, standing, where it is
 //!     devices N              then a `device` line each: uid, kind, name, address, heard, paired
 //!     networks N             then a `network` line each: the interface's name and its address
 //!     pairing ...            this computer's code while one is shown; an outward pairing
@@ -35,6 +36,7 @@ seen: Seen = .{},
 const Seen = struct {
     this: u32 = 0,
     share: u32 = 0,
+    roots: u32 = 0,
     devices: u32 = 0,
     networks: u32 = 0,
     pairing: u32 = 0,
@@ -190,9 +192,17 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
         var share: State.Share = undefined;
         if (state.share.read(&share)) |generation| {
             seen.share = generation;
-            if (share.folder.len != 0) {
-                try out.print("share folder=\"{s}\" library={s} connections={d}\n", .{ share.folder.slice(), &share.library, share.connections });
-            } else try out.print("share none connections={d}\n", .{share.connections});
+            try out.print("share library={s} connections={d}\n", .{ &share.library, share.connections });
+        } else self.woken.set(self.io);
+    }
+    if (state.roots.generation() != seen.roots) {
+        var roots: [State.roots_most]State.Root = undefined;
+        if (state.roots.read(&roots)) |read| {
+            seen.roots = read.generation;
+            try out.print("roots {d}\n", .{read.len});
+            for (roots[0..read.len]) |*r| {
+                try out.print("root {s} name=\"{s}\" standing={t} folder=\"{s}\"\n", .{ &State.uidText(r.uid), r.name.slice(), r.standing, r.folder.slice() });
+            }
         } else self.woken.set(self.io);
     }
     if (state.devices.generation() != seen.devices) {
@@ -295,7 +305,7 @@ test "a line posts its command, what is published is written as lines, a line th
     defer if (!stopped) {
         _ = talking.cancel(io) catch {};
     };
-    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nshare /Music/A \nshare /Music/not there\r\nshow_code\n");
+    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nadd /Music/A \nadd /Music/not there\r\nshow_code\n");
 
     // a line longer than any command is refused whole: what follows its first bytes is not
     // read as a command, and the next line is
@@ -315,13 +325,14 @@ test "a line posts its command, what is published is written as lines, a line th
         " fetch refused: that device is not known",
         "event 1 listening on port ",
         " name=\"Booth\" ",
-        "share none connections=0\n",
+        " connections=0\n",
+        "roots 0\n",
         "devices 0\n",
         "refused serve --root x: no such command\n",
         "refused pair nowhere 123456: something given is not what it takes\n",
-        "refused share /Music/A: a folder whose path begins or ends with a space",
+        "refused add /Music/A: a folder whose path begins or ends with a space",
         // a line may end as Windows ends one: its `\r` is none of the folder's path
-        " cannot share: FileNotFound, /Music/not there\n",
+        " cannot add: FileNotFound, /Music/not there\n",
         " shown: a minute, 3 tries\n",
         "pairing code=",
     };

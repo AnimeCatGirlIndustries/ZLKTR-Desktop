@@ -33,14 +33,19 @@ final class EngineTests: XCTestCase {
         let uid = engine.this.uid
         XCTAssertEqual(uid.count, 16)
         XCTAssertEqual(engine.this.discovery, .off)
-        XCTAssertEqual(engine.share.folder, "")
+        XCTAssertTrue(engine.roots.isEmpty)
 
         engine.post("name Booth")
         try await until("the name published") { engine.this.name == "Booth" }
         try await until("the name said") { engine.activity.contains { $0.text == "name is \"Booth\"" && $0.number != nil } }
 
-        engine.post("share \(data.path(percentEncoded: false))")
-        try await until("the folder published") { !engine.share.folder.isEmpty }
+        let music = data.appending(path: "Music", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: music, withIntermediateDirectories: false)
+        engine.post("add \(music.path(percentEncoded: false))")
+        try await until("the folder served") { engine.roots.first?.standing == .served }
+        let root = engine.roots[0]
+        XCTAssertEqual(root.name, "Music")
+        XCTAssertEqual(root.uid.count, 16)
 
         engine.close()
         let again = Engine()
@@ -49,7 +54,9 @@ final class EngineTests: XCTestCase {
         try await until("read again") { !again.this.uid.isEmpty }
         XCTAssertEqual(again.this.uid, uid)
         XCTAssertEqual(again.this.name, "Booth")
-        try await until("the folder shared again") { !again.share.folder.isEmpty }
+        try await until("the folder served again") { again.roots == [root] }
+        again.post("remove \(root.uid)")
+        try await until("the folder removed") { again.roots.isEmpty }
     }
 
     func testAWrongLineOfTheSettingsIsShownForAsLongAsItIsThere() async throws {

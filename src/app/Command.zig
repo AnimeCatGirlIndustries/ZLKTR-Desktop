@@ -14,8 +14,10 @@ const code_digits = core.constants.ninep.pairing.code_digits;
 pub const Command = union(enum) {
     /// `name TEXT`: the name this computer announces and its `device` record gives.
     name: State.Name,
-    /// `share FOLDER`, or `share` alone for none: the folder served.
-    share: ?State.Path,
+    /// `add FOLDER`: a folder served, beside those served already.
+    add: State.Path,
+    /// `remove ROOT`: a folder served no longer, by its uid.
+    remove: Uid,
     /// `port N`: the TCP port served on; 0 for any free one.
     port: u16,
     /// `announce INTERFACE`, or `announce` alone for none: where discovery runs.
@@ -89,12 +91,15 @@ pub const Command = union(enum) {
             if (rest.len == 0) return error.Missing;
             return .{ .name = value.name(rest) orelse return error.Wrong };
         }
-        if (eql(word, "share")) {
+        if (eql(word, "add")) {
+            if (rest.len == 0) return error.Missing;
             // one space or tab after the word, and the rest as it is: a path trimmed would be
             // another folder's
-            const after = line[@intFromPtr(trimmed.ptr) - @intFromPtr(line.ptr) + split ..];
-            if (after.len < 2) return .{ .share = null };
-            return .{ .share = try value.folder(after[1..]) };
+            return .{ .add = try value.folder(line[@intFromPtr(trimmed.ptr) - @intFromPtr(line.ptr) + split + 1 ..]) };
+        }
+        if (eql(word, "remove")) {
+            if (rest.len == 0) return error.Missing;
+            return .{ .remove = Uid.parse(rest) orelse return error.Wrong };
         }
         if (eql(word, "port")) {
             if (rest.len == 0) return error.Missing;
@@ -142,8 +147,8 @@ pub const Command = union(enum) {
 test "each command's line" {
     const t = std.testing;
     try t.expectEqualStrings("Studio Mac", (try Command.parse("name Studio Mac")).name.slice());
-    try t.expectEqualStrings("/Music/Sets of 2026", (try Command.parse("  share /Music/Sets of 2026")).share.?.slice());
-    for ([_][]const u8{ "share", "share ", "  share\t" }) |line| try t.expect((try Command.parse(line)).share == null);
+    try t.expectEqualStrings("/Music/Sets of 2026", (try Command.parse("  add /Music/Sets of 2026")).add.slice());
+    try t.expectEqual(Uid.from(0xa7), (try Command.parse("remove 00000000000000a7")).remove);
     try t.expectEqual(@as(u16, 5641), (try Command.parse("port 5641")).port);
     try t.expectEqualStrings("en0", (try Command.parse("announce en0")).announce.?.slice());
     try t.expect((try Command.parse("announce")).announce == null);
@@ -171,9 +176,9 @@ test "the longest line is a command, and a byte more of path is refused as too l
     const longest = (try Command.parse(line[0..Command.line_most])).fetch;
     try t.expectEqual(core.constants.files.path_bytes, longest.path.slice().len);
     try t.expectError(error.TooLong, Command.parse(&line));
-    const share = "share /" ++ @as([State.Path.max]u8, @splat('p'));
-    try t.expectEqual(State.Path.max, (try Command.parse(share[0 .. share.len - 1])).share.?.slice().len);
-    try t.expectError(error.TooLong, Command.parse(share));
+    const add = "add /" ++ @as([State.Path.max]u8, @splat('p'));
+    try t.expectEqual(State.Path.max, (try Command.parse(add[0 .. add.len - 1])).add.slice().len);
+    try t.expectError(error.TooLong, Command.parse(add));
 }
 
 test "a line that is no command says why" {
@@ -181,6 +186,9 @@ test "a line that is no command says why" {
     try t.expectError(error.Unknown, Command.parse("serve --root x"));
     try t.expectError(error.Unknown, Command.parse(""));
     try t.expectError(error.Missing, Command.parse("name"));
+    try t.expectError(error.Missing, Command.parse("add"));
+    try t.expectError(error.Missing, Command.parse("remove"));
+    try t.expectError(error.Wrong, Command.parse("remove /Music"));
     try t.expectError(error.Wrong, Command.parse("name bad\x01name"));
     try t.expectError(error.Missing, Command.parse("pair 192.0.2.30:564"));
     try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:564 12345"));
@@ -198,6 +206,6 @@ test "a line that is no command says why" {
     // the settings would give it back as two lines
     try t.expectError(error.Wrong, Command.parse("announce en0\nport = 1"));
     // not another folder in its place
-    for ([_][]const u8{ "share  /Music/A", "share \t/Music/A", "share  ", "share /Music/A ", "share /Music/A\r", "share /Music/A\nport = 1" }) |line| try t.expectError(error.NotCarried, Command.parse(line));
+    for ([_][]const u8{ "add  /Music/A", "add \t/Music/A", "add /Music/A ", "add /Music/A\r", "add /Music/A\nport = 1" }) |line| try t.expectError(error.NotCarried, Command.parse(line));
     try t.expectError(error.Wrong, Command.parse("trace maybe"));
 }

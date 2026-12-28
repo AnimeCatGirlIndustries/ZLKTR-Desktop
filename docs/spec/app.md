@@ -31,15 +31,15 @@ moved. Nothing else writes that state.
 |---|---|
 | a `Command` | a shell, by `App.post` |
 | a report: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard | the network's tasks ([net.md](net.md), `Report.zig`) |
-| a pairing that stood; a line to say; a second passed | tasks the owner started |
+| a pairing that stood; a folder opened to be added; a root looked for, and there or not; a line to say; a second passed | tasks the owner started |
 
 | Rule | |
 |---|---|
 | `App.post` copies the command and returns at once | a command holds its text inside itself. False when the mailbox is full: the shell says the command was not taken |
-| The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one | it opens the shared folder and writes its own store itself, and waits on nothing else |
+| The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one, opening a folder, looking whether one is there, closing one | it writes its own store itself, and waits on nothing else |
 | A task's message waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
-| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing is finished first, a save among it. Then the mailbox is closed, what was already in it is carried out (a `pair`, `list` or `fetch` is only begun, and ended with the rest), every task is cancelled and waited for, the listener and the folder are closed |
-| A stop is waited for up to 5 s (`App.end`, `stop_most`) | what does not answer (a shared folder's volume) cannot be interrupted, so the shell says what was waited for, frees nothing the waiting task uses, and ends the process. Commands still behind the one it waits in are not carried out, though they were posted before the stop, and an announcement not yet withdrawn is left to expire. A stop for which no task can be had to wait beside is waited for without a bound |
+| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing is finished first, a save among it. Then the mailbox is closed, what was already in it is carried out (a `pair`, `list` or `fetch` is only begun, and ended with the rest), every task is cancelled and waited for, the listener and the folders are closed |
+| A stop is waited for up to 5 s (`App.end`, `stop_most`) | what does not answer (a served folder's volume) cannot be interrupted, so the shell says what was waited for, frees nothing the waiting task uses, and ends the process. Commands still behind the one it waits in are not carried out, though they were posted before the stop, and an announcement not yet withdrawn is left to expire. A stop for which no task can be had to wait beside is waited for without a bound |
 
 ## Commands
 
@@ -49,7 +49,8 @@ reads, the window the ones it makes from what the person did.
 | Line | Does |
 |---|---|
 | `name TEXT` | the name this computer announces and its `device` record gives: 1 to 32 bytes, no control characters. Discovery is started again under it |
-| `share FOLDER`, or `share` | the folder served at `lib/<library>/audio`; alone, nothing is shared. Every connection is closed first, so the folder changes under none. A folder that cannot be opened is said, and the share stands |
+| `add FOLDER` | one more folder served, a root ([library.md](library.md#roots)): at `lib/<library>/audio/<root>`. Its real path is kept. Refused, by a line: a folder that cannot be opened, one that is a root already, lies in one or holds one, and one more than 16 or than the settings have room for. No connection is closed |
+| `remove ROOT` | a root, by its uid, served and kept no longer. Its files are not touched. What a controller has open of it is read on until it is closed; nothing more of it is found |
 | `port N` | the TCP port served on; 0 for any free one. Serving and discovery are started again on it |
 | `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name or one of its addresses; alone, discovery stops. Either is kept as the person's choice |
 | `pair DEVICE DIGITS` | pairs with a device as its client, by the six digits it shows, and keeps the key for its connection back. One pairing at a time |
@@ -68,7 +69,7 @@ its uid or by the address it was paired at.
 (`core.constants.files.path_bytes`); `FOLDER` is this computer's own, up to 1,024. A longer
 one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is.
 
-One space or tab divides `share` from `FOLDER`, which is taken from there to the line's end as it is. One that begins or ends with a space or a tab,
+One space or tab divides `add` from `FOLDER`, which is taken from there to the line's end as it is. One that begins or ends with a space or a tab,
 ends with a carriage return or holds a line's end is refused by a word: the settings could
 not give it back, and trimmed it would be another folder.
 
@@ -85,7 +86,8 @@ write. Every section is published once at the start.
 | Section | Holds |
 |---|---|
 | `this` | uid, name, the port listened on (0 while not listening), the interface asked for, the address announced, discovery's standing: off, announced, retrying; and why nothing is kept in this run, in words, empty while what is set is kept |
-| `share` | the folder's real path (empty for none), its library's name in the tree, connections being served |
+| `share` | the library's name in the tree; connections being served |
+| `roots` | up to 16 folders added, in the order they were: uid, the name each is served under, its real path, and whether it is being opened, served or away |
 | `networks` | up to 8 networks this computer is on now, which a controller could reach it by: each interface that is up, can multicast and is not the loopback, with its IPv4 address. Looked at again each second |
 | `devices` | up to 16 devices heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held. A device neither heard nor paired is let go |
 | `pairing` | this computer's code while one is shown, with its seconds and tries left; whether a pairing with another device is under way |
@@ -100,9 +102,10 @@ is then missing.
 
 | Said | When |
 |---|---|
+| `serving FOLDER as lib/LIBRARY/audio/ROOT`; `ROOT is not there (WHY), and is looked for until it is: FOLDER` | a root found, at a start, at `add` or when it is back; one that is not there, once until it is |
+| `cannot add: WHY, FOLDER`; `removed ROOT: FOLDER` | `add`, `remove` |
 | `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
-| `sharing as lib/LIBRARY/audio: FOLDER`; `sharing nothing`; `cannot share: WHY, FOLDER` | at the start and at `share` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
 | `attached, sealed: UID by the code shown` or `by its key` | a client attached; every attached connection is sealed |
 | `code DIGITS shown: a minute, 3 tries`; `code spent: UID paired by it`; `code lapsed`; `code ended: its tries were spent`; `code withdrawn` | this computer's code |
@@ -126,7 +129,8 @@ a comment at a line's start only, so a folder's name may hold one.
 | Kept | Not kept |
 |---|---|
 | `uid`, drawn at the first run and written as sixteen hexadecimal digits | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
-| `name`, `port` (5640 until set), `share`, `interface`: where discovery runs, or empty for off | a code |
+| `library`, the uid of this computer's one library, drawn at the first start that finds none: the library's own, so it can go with the library to another computer | |
+| `name`, `port` (5640 until set), each root, `interface`: where discovery runs, or empty for off | a code |
 | `converted_mib`: the most memory converted tracks are held in ([net.md](net.md#converted-files)), in MiB; 2048 until set, and written only when it is not. No command sets it: it is read at a start | a converted track |
 
 No file is a first run: the defaults, and a uid drawn. The application starts with any file:
@@ -145,6 +149,14 @@ A file with no `uid` is mended by writing `uid = ` and this computer's sixteen d
 which each device it was paired with knows it by. Where they are lost, delete the file: the
 next start is a first run, and this computer is a new device to every other.
 
+A root's two lines are `root.UID = FOLDER` and `name.UID = NAME`, the name it is served under.
+The uid is drawn at `add` and the root's for good; a kept name is taken as it stands, whatever
+the rule that gives one says of it later. A root with no name's line is named as if it were
+added at that start. A `share = FOLDER` line, which an earlier version
+wrote for the one folder it served, is read as a root added: it is kept as one at that start,
+and the line is not written again. An earlier version does not know the root lines: it names
+the first as wrong and leaves the file as it is.
+
 Until the file holds an `interface` line nobody has chosen where discovery runs. At a
 start in that state, with exactly one network found, the application runs discovery on it
 and keeps that as the choice, so a computer on one network is found with nothing set.
@@ -157,21 +169,24 @@ application does not choose again.
 
 | Test | Shows |
 |---|---|
-| `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `share`; a refusal in words; the same uid, name and share at a second run |
+| `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `add`, `remove`; a refusal in words, a folder inside a root's among them; the same uid, name, library and roots at a second run |
+| the folder an earlier version shared is served as a root, and kept as one from then on | a `share` line in the file at a start, and the file after it |
+| a folder that goes is away until it is back, with others served beside it, and is the same root then | a folder renamed and renamed back, with the look's interval short; no volume is unplugged |
 | settings with no uid are left as they are, and how to get out of it is said whole | the words, uncut, said and in `this`; the file byte for byte the same |
 | settings with a wrong line are used but for it, and left as they are: the line is named for as long as it is wrong, and no network is chosen | the uid, the name and the port of the other lines; the file byte for byte the same after a name was set; the reason in `this` |
 | settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough |
 | told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
 | commands posted before a stop are carried out, though the stop meets the mailbox while another task has it | a name posted before a stop is in the file |
 | a stop waits so long and no longer for what does not answer, and says what that was | with a listener that is not made standing for what does not answer; no test has a volume that does not, and none runs what a shell does then: the status 1 and its line, and `zl_close` returning with the application left |
-| a new port and a new shared folder are kept before the old one's connections are waited for | the owner held where it counts them: the file has the new one already |
+| a new port is kept before the old one's connections are waited for | the owner held where it counts them: the file has the new one already |
 | a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
 | the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`, both also at a path of 4,096 bytes, whose facts are whole in an event cut in its path; a wrong key refused; serving through discovery's retries |
 | a deck hears the uid and port that the application answers with, also after the port has changed, and that it is gone when discovery is turned off | `announce`, `port`; the announcement decoded as a deck does, against the uid in the handshake at the port listened on |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
 | `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
 | `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
-| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing, the first is named with why, and the others are used; a file the application wrote before its settings were read by Core's form reads the same; the largest settings there are fit the file | the store |
+| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing, the first is named with why, and the others are used; a file the application wrote before its settings were read by Core's form reads the same; folders are kept as long as they fit the file, and one that does not is not taken | the store |
+| `roots.zig`: a root is called by its folder, or as near as a deck's list can show, and no two alike; one folder lies in another by whole names | the names, and what does not nest |
 | `value.zig`: a folder is one that a line of the settings gives back the same; a number is digits alone, within its type | the rules the commands and the store share |
 
 The controller in these is the tests' own (`src/app/net/testing.zig`): core's server

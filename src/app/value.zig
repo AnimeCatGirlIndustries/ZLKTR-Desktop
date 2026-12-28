@@ -35,7 +35,7 @@ pub fn number(comptime T: type, text: []const u8) ?T {
 
 /// Whether a text kept as a line's value is read back the same (core's
 /// docs/spec/config-file.md, "A program whose values are text").
-fn carried(text: []const u8) bool {
+pub fn carried(text: []const u8) bool {
     if (std.mem.indexOfScalar(u8, text, '\n') != null) return false;
     return std.mem.trimEnd(u8, std.mem.trimStart(u8, text, " \t"), " \t\r").len == text.len;
 }
@@ -45,7 +45,7 @@ test "a folder is one that a line of the settings gives back the same" {
     for ([_][]const u8{ "/Music/C# sets", "/Music = 2026", "/a\rb", "relative" }) |text| {
         try t.expectEqualStrings(text, (try folder(text)).slice());
         var buffer: [64]u8 = undefined;
-        var lines: core.config_file.Lines = .init(try std.fmt.bufPrint(&buffer, "share = {s}\n", .{text}));
+        var lines: core.config_file.Lines = .init(try std.fmt.bufPrint(&buffer, "root = {s}\n", .{text}));
         try t.expectEqualStrings(text, lines.next().?.setting.value);
     }
     for ([_][]const u8{ " /a", "\t/a", "/a ", "/a\t", "/a\r", "/a\nport = 1", "/a\n" }) |text|

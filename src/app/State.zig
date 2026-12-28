@@ -11,6 +11,8 @@ const Text = core.text.Text;
 pub const Name = Text(core.discovery.name_most);
 /// A folder of this computer's, as its system names one.
 pub const Path = Text(1024);
+/// A folder's name under `audio/`.
+pub const RootName = @import("net/Serve.zig").RootName;
 /// A path in another device's tree: as long as any device holds one.
 pub const TreePath = Text(core.constants.files.path_bytes);
 pub const Unkept = Text(200);
@@ -42,15 +44,33 @@ pub const This = struct {
     unkept: Unkept = .{},
 };
 
-/// The folder served.
+/// What is served, and to how many.
 pub const Share = struct {
-    /// Empty while nothing is shared.
-    folder: Path = .{},
     /// The library's name in the tree: `lib/<library>/audio`.
     library: [16]u8 = @splat('0'),
     /// Connections being served.
     connections: u8 = 0,
 };
+
+/// A folder a person added.
+pub const Root = struct {
+    uid: u64 = 0,
+    /// Its folder's name under `audio/`.
+    name: RootName = .{},
+    /// Where it is on this computer.
+    folder: Path = .{},
+    standing: Standing = .opening,
+
+    pub const Standing = enum(u8) {
+        /// Asked of the system, which has not answered.
+        opening,
+        served,
+        /// Not there, or not to be opened: a disk unplugged. Looked for again and again.
+        away,
+    };
+};
+
+pub const roots_most = @import("net/Serve.zig").roots_most;
 
 /// A device heard or paired.
 pub const Device = struct {
@@ -131,6 +151,7 @@ pub const Events = rt.Ring(Event, .{ .capacity = 256, .element_bytes = 512 });
 
 this: rt.Published(This) = .{},
 share: rt.Published(Share) = .{},
+roots: rt.PublishedList(Root, roots_most) = .{},
 devices: rt.PublishedList(Device, devices_most) = .{},
 networks: rt.PublishedList(Network, networks_most) = .{},
 pairing: rt.Published(Pairing) = .{},

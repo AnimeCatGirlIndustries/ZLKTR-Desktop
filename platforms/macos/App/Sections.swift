@@ -42,17 +42,24 @@ struct This: Equatable {
     }
 }
 
-/// The folder served.
-struct Share: Equatable {
-    /// Empty while nothing is shared.
-    var folder = ""
-    var connections = 0
+/// A folder added.
+struct Root: Equatable, Identifiable {
+    enum Standing: UInt8 { case opening, served, away }
 
-    init() {}
+    /// As a command names it, sixteen hexadecimal digits.
+    var uid: String
+    /// What a controller lists it as.
+    var name: String
+    var folder: String
+    var standing: Standing
 
-    init(_ c: ZlShare) {
+    var id: String { uid }
+
+    init(_ c: ZlRoot) {
+        uid = text(c.uid, ZL_UID_DIGITS)
+        name = text(c.name, c.name_len)
         folder = text(c.folder, c.folder_len)
-        connections = Int(c.connections)
+        standing = Standing(rawValue: c.standing) ?? .opening
     }
 }
 

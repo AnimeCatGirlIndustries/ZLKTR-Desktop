@@ -130,15 +130,25 @@ export fn zl_read_this(out: [*c]c.ZlThis) bool {
     return true;
 }
 
-export fn zl_read_share(out: [*c]c.ZlShare) bool {
+export fn zl_read_connections(out: [*c]u8) bool {
     var share: State.Share = undefined;
     _ = (application() orelse return false).state.share.read(&share) orelse return false;
-    out.* = .{
-        .folder = text(c.ZL_PATH_MOST, share.folder.slice()),
-        .folder_len = share.folder.len,
-        .connections = share.connections,
-    };
+    out.* = share.connections;
     return true;
+}
+
+export fn zl_read_roots(out: [*c]c.ZlRoot) c_int {
+    var roots: [State.roots_most]State.Root = undefined;
+    const read = (application() orelse return -1).state.roots.read(&roots) orelse return -1;
+    for (roots[0..read.len], 0..) |*root, i| out[i] = .{
+        .uid = State.uidText(root.uid),
+        .name = text(c.ZL_ROOT_NAME_MOST, root.name.slice()),
+        .name_len = root.name.len,
+        .folder = text(c.ZL_PATH_MOST, root.folder.slice()),
+        .folder_len = root.folder.len,
+        .standing = @backingInt(root.standing),
+    };
+    return @intCast(read.len);
 }
 
 export fn zl_read_pairing(out: [*c]c.ZlPairing) bool {
@@ -208,6 +218,8 @@ comptime {
     std.debug.assert(c.ZL_PATH_MOST == State.Path.max);
     std.debug.assert(c.ZL_UNKEPT_MOST == State.Unkept.max);
     std.debug.assert(c.ZL_INTERFACE_MOST == State.Interface.max);
+    std.debug.assert(c.ZL_ROOT_NAME_MOST == State.RootName.max);
+    std.debug.assert(c.ZL_ROOTS_MOST == State.roots_most);
     std.debug.assert(c.ZL_DEVICES_MOST == State.devices_most);
     std.debug.assert(c.ZL_NETWORKS_MOST == State.networks_most);
     std.debug.assert(c.ZL_EVENT_MOST == State.Event.text_most);
@@ -215,7 +227,7 @@ comptime {
     std.debug.assert(c.ZL_UID_DIGITS == @typeInfo(@TypeOf(State.uidText(0))).array.len);
     for (std.meta.tags(@FieldType(State.Device, "kind"))) |kind| std.debug.assert(@tagName(kind).len <= c.ZL_KIND_MOST);
     // Every function exported here has the type the header declares for it.
-    for (.{ "zl_open", "zl_close", "zl_post", "zl_read_this", "zl_read_share", "zl_read_pairing", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
+    for (.{ "zl_open", "zl_close", "zl_post", "zl_read_this", "zl_read_connections", "zl_read_roots", "zl_read_pairing", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
         const here = @TypeOf(@field(Bridge, name));
         const declared = @TypeOf(@field(c, name));
         if (here != declared) @compileError(name ++ " is " ++ @typeName(here) ++ " here and " ++ @typeName(declared) ++ " in zlktr.h");

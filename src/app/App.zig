@@ -12,6 +12,8 @@ const Command = @import("Command.zig").Command;
 const State = @import("State.zig");
 const Host = @import("Host.zig");
 const Store = @import("Store.zig");
+const roots = @import("roots.zig");
+const value = @import("value.zig");
 const Serve = @import("net/Serve.zig");
 const Discovery = @import("net/Discovery.zig");
 const Outward = @import("net/Outward.zig");
@@ -26,6 +28,8 @@ pub const Options = struct {
     loopback: bool = false,
     /// Where each 9P message's type and size is written while tracing is on.
     trace: ?*Log = null,
+    /// How many seconds pass between two looks for each root's folder; a test's own.
+    look_s: u8 = 5,
 };
 
 const Line = core.text.Text(State.Event.text_most);
@@ -40,6 +44,19 @@ const Message = union(enum) {
     pairing_over,
     /// A line a task asks to have said.
     say: Line,
+    /// A folder a person asked to add, open: its real path.
+    adding: struct { path: State.Path, dir: Io.Dir },
+    /// What a look for a root's folder found.
+    looked: struct {
+        uid: Uid,
+        found: union(enum) {
+            /// The one served, still there.
+            same,
+            /// The folder, open; not the one served, if one is.
+            there: Io.Dir,
+            away: anyerror,
+        },
+    },
     /// A second passed.
     tick,
 };
@@ -59,23 +76,21 @@ const Known = struct {
 const Doing = enum(u8) {
     working,
     listening,
-    opening_folder,
     keeping_settings,
     ending_tasks,
     withdrawing,
     closing_connections,
-    closing_folder,
+    closing_folders,
 
     fn words(self: Doing) []const u8 {
         return switch (self) {
             .working => "a command under way",
             .listening => "listening on the port",
-            .opening_folder => "opening the shared folder",
             .keeping_settings => "writing the settings",
-            .ending_tasks => "ending what was asked of other devices",
+            .ending_tasks => "ending what was asked of other devices and of folders",
             .withdrawing => "withdrawing the announcement",
-            .closing_connections => "closing the connections that read the shared folder",
-            .closing_folder => "closing the shared folder",
+            .closing_connections => "closing the connections that read the folders",
+            .closing_folders => "closing the folders",
         };
     }
 };
@@ -116,8 +131,14 @@ known: [State.devices_most]?Known = @splat(null),
 /// The networks this computer is on, as the platform last gave them.
 networks: [State.networks_most]State.Network = undefined,
 networks_len: usize = 0,
-/// The folder shared, as published: its real path.
-folder: State.Path = .{},
+/// How each kept root stands, in the kept roots' order.
+standing: [State.roots_most]struct {
+    is: State.Root.Standing = .opening,
+    /// A task is looking for its folder.
+    looking: bool = false,
+} = @splat(.{}),
+/// Seconds since the roots were last looked for.
+since_look: u8 = 0,
 discovery: @FieldType(State.This, "discovery") = .off,
 address: [4]u8 = @splat(0),
 pairing_outward: bool = false,
@@ -132,6 +153,8 @@ unpublished: bool = true,
 published: struct {
     this: State.This = .{},
     share: State.Share = .{},
+    roots: [State.roots_most]State.Root = undefined,
+    roots_len: usize = 0,
     devices: [State.devices_most]State.Device = undefined,
     devices_len: usize = 0,
     networks: [State.networks_most]State.Network = undefined,
@@ -139,7 +162,7 @@ published: struct {
     pairing: State.Pairing = .{},
 } = .{},
 
-/// In place. Reads what was kept between runs, and draws this computer's uid at the first.
+/// In place. Reads what was kept between runs, and draws this computer's uid and its library's at the first.
 /// Settings that are there and cannot be read are left as they are: this run has a uid of
 /// its own and the defaults, and keeps nothing. Those with a wrong line are used but for that
 /// line, and left as they are too.
@@ -158,26 +181,23 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
         self.kept = loaded.kept;
         if (loaded.wrong) |wrong| self.keepsNothing("line {d} of " ++ Store.file_name ++ " {s}. The other lines are used, and nothing is kept until a start finds no line wrong", .{ wrong.line, wrong.why.words() });
     } else |e| if (e == error.NoUid)
-        self.keepsNothing(Store.file_name ++ " has no uid line, or a wrong one. Give it this computer's: uid = and its 16 digits. Or delete the file, to begin as a new device. Until then nothing is kept", .{})
+        self.keepsNothing(Store.file_name ++ " has no uid line, or a wrong one: this run is another device, and keeps nothing. Write uid = and this computer's 16 digits in it, or delete it to begin as a new device", .{})
     else
         self.keepsNothing(Store.file_name ++ " was not read: {s}. It is left as it is: until a start reads it this computer is another device, and nothing is kept", .{@errorName(e)});
     const fresh = self.kept.uid == null;
-    if (fresh) {
-        var bits: [8]u8 = undefined;
-        io.random(&bits);
-        self.kept.uid = .from(std.mem.readInt(u64, &bits, .little));
-    }
-    self.shared = .{
-        .io = io,
-        .gpa = gpa,
-        .uid = self.kept.uid.?,
-        .sink = .{ .context = self, .call = told },
-        .accepted = host.network.accepted,
-        .trace = options.trace,
-    };
+    if (fresh) self.kept.uid = self.drawn();
+    const no_library = self.kept.library == null;
+    if (no_library) self.kept.library = self.drawn();
+    self.shared = .init(io, gpa, self.kept.uid.?, self.kept.library.?, .{ .context = self, .call = told });
+    self.shared.accepted = host.network.accepted;
+    self.shared.trace = options.trace;
     self.shared.setName(self.kept.name.slice());
-    self.shared.setConvertedLimit(@as(u64, self.kept.converted_mib) * 1024 * 1024);
-    if (fresh and self.unkept.len == 0) self.keep();
+    self.shared.converted.setLimit(@as(u64, self.kept.converted_mib) * 1024 * 1024);
+    // the one folder an earlier version shared is a root from now on
+    const shared = self.kept.share;
+    self.kept.share = null;
+    if (shared) |path| if (!self.kept.add(self.drawn(), path)) self.say("cannot add: there is no room for one more folder, {s}", .{path.slice()});
+    if ((fresh or no_library or shared != null) and self.unkept.len == 0) self.keep();
     self.networks_len = host.network.networks(io, &self.networks);
     self.publish();
 }
@@ -201,9 +221,7 @@ pub fn run(self: *App) Io.Cancelable!void {
     defer _ = io.swapCancelProtection(before);
     defer self.stop();
     self.listen();
-    if (self.kept.share) |folder| {
-        if (self.open(folder.slice())) |opened| self.shareIs(opened);
-    }
+    self.lookForRoots();
     self.serve();
     // Nobody has yet said where discovery runs: with one network to be found on, it is
     // that one, and it is kept as the choice. With several, a person chooses. Settings not
@@ -272,12 +290,10 @@ fn stop(self: *App) void {
     self.announcing.cancel(io);
     _ = self.at(.closing_connections);
     self.serving.cancel(io);
-    _ = self.at(.closing_folder);
+    _ = self.at(.closing_folders);
     if (self.listener) |*listener| listener.deinit(io);
     self.listener = null;
-    if (self.shared.root) |root| root.close(io);
-    // and what was held converted of it is let go
-    self.shared.share(null, "");
+    self.shared.deinit();
 }
 
 // ---- what reaches the owner
@@ -303,6 +319,20 @@ fn send(self: *App, message: Message) void {
     }
 }
 
+/// From a task of `tasks`, which the owner waits for only once it has cancelled it: a message
+/// that holds an open folder, so it is never dropped with nobody told. False when it was not
+/// taken: the folder is the caller's still.
+fn hand(self: *App, message: Message) bool {
+    while (true) {
+        const n = self.mailbox.putUncancelable(self.io, &.{message}, 0) catch return false;
+        if (n == 1) return true;
+        self.io.sleep(.fromMilliseconds(1), .awake) catch {
+            self.io.recancel();
+            return false;
+        };
+    }
+}
+
 fn sendLine(self: *App, comptime format: []const u8, args: anytype) void {
     var line: Line = .{};
     line.len = @intCast(State.words(&line.bytes, format, args).len);
@@ -319,9 +349,15 @@ fn take(self: *App, message: Message) void {
         },
         .pairing_over => self.pairing_outward = false,
         .say => |line| self.say("{s}", .{line.slice()}),
+        .adding => |a| self.addRoot(a.path, a.dir),
+        .looked => |l| self.rootLooked(l.uid, l.found),
         // each second: the networks are looked at again; the code's seconds are counted
         // at every publication
-        .tick => self.networks_len = self.host.network.networks(self.io, &self.networks),
+        .tick => {
+            self.networks_len = self.host.network.networks(self.io, &self.networks);
+            self.since_look +|= 1;
+            if (self.since_look >= self.options.look_s) self.lookForRoots();
+        },
     }
 }
 
@@ -339,25 +375,16 @@ fn obey(self: *App, command: Command) void {
             self.say("name is \"{s}\"", .{name.slice()});
             if (self.kept.interface) |interface| self.announce(interface.slice());
         },
-        .share => |folder| {
-            const opened: ?Opened = if (folder) |f| (self.open(f.slice()) orelse return) else null;
-            // kept before anything of the folder before it is waited for
-            self.kept.share = folder;
+        .add => |path| self.tasks.concurrent(io, openToAdd, .{ self, path }) catch self.say("cannot add: no task could be started, {s}", .{path.slice()}),
+        .remove => |uid| {
+            const i = self.rootAt(uid) orelse return self.say("remove refused: there is no such folder here", .{});
+            const root = self.kept.roots[i];
+            self.kept.remove(i);
+            std.mem.copyForwards(@TypeOf(self.standing[0]), self.standing[i .. self.standing.len - 1], self.standing[i + 1 ..]);
+            self.standing[self.standing.len - 1] = .{};
             self.keep();
-            // every connection is closed: the folder changes under none
-            self.quietServing();
-            {
-                const before = self.at(.closing_folder);
-                defer _ = self.at(before);
-                if (self.shared.root) |old| old.close(io);
-                // and every conversion of its files is ended
-                self.shared.share(null, "");
-            }
-            if (opened) |o| self.shareIs(o) else {
-                self.folder = .{};
-                self.say("sharing nothing", .{});
-            }
-            self.serve();
+            self.unserve(uid);
+            self.say("removed {s}: {s}", .{ root.name.slice(), root.path.slice() });
         },
         .port => |port| {
             // kept before anything of the old one is waited for
@@ -406,30 +433,131 @@ fn obey(self: *App, command: Command) void {
     }
 }
 
-const Opened = struct { root: Io.Dir, real: State.Path };
+// ---- the folders a person added
 
-/// A folder to share, opened; said and null when it cannot be.
-fn open(self: *App, path: []const u8) ?Opened {
-    const io = self.io;
-    const before = self.at(.opening_folder);
-    defer _ = self.at(before);
-    var root = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |e| {
-        self.say("cannot share: {s}, {s}", .{ @errorName(e), path });
-        return null;
-    };
-    var real_buffer: [State.Path.max]u8 = undefined;
-    const real_len = root.realPath(io, &real_buffer) catch |e| {
-        root.close(io);
-        self.say("cannot share: {s}, {s}", .{ @errorName(e), path });
-        return null;
-    };
-    return .{ .root = root, .real = State.Path.of(real_buffer[0..real_len]).? };
+fn rootAt(self: *const App, uid: Uid) ?usize {
+    for (self.kept.list(), 0..) |*root, i| if (root.uid == uid) return i;
+    return null;
 }
 
-fn shareIs(self: *App, opened: Opened) void {
-    self.shared.share(opened.root, opened.real.slice());
-    self.folder = opened.real;
-    self.say("sharing as lib/{s}/audio: {s}", .{ &self.shared.library_text, opened.real.slice() });
+/// A uid that nothing kept here has.
+fn drawn(self: *App) Uid {
+    while (true) {
+        var bits: [8]u8 = undefined;
+        self.io.random(&bits);
+        const uid: Uid = .from(std.mem.readInt(u64, &bits, .little));
+        if (uid != self.kept.uid and uid != self.kept.library and self.rootAt(uid) == null) return uid;
+    }
+}
+
+/// A folder to add, opened by a task: a disk may take as long as it likes to answer.
+fn openToAdd(self: *App, path: State.Path) Io.Cancelable!void {
+    const io = self.io;
+    var dir = Io.Dir.cwd().openDir(io, path.slice(), .{ .iterate = true }) catch |e| {
+        if (e == error.Canceled) return error.Canceled;
+        return self.sendLine("cannot add: {s}, {s}", .{ @errorName(e), path.slice() });
+    };
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const real = if (dir.realPath(io, &buffer)) |len| value.folder(buffer[0..len]) else |e| e;
+    const message: Message = .{ .adding = .{ .path = real catch |e| {
+        dir.close(io);
+        if (e == error.Canceled) return error.Canceled;
+        return self.sendLine("cannot add: {s}, {s}", .{ @errorName(e), path.slice() });
+    }, .dir = dir } };
+    if (!self.hand(message)) dir.close(io);
+}
+
+fn addRoot(self: *App, path: State.Path, dir: Io.Dir) void {
+    for (self.kept.list()) |*root| if (roots.nested(root.path.slice(), path.slice())) {
+        dir.close(self.io);
+        return self.say("cannot add: it is {s}, or one of the two is in the other: {s}", .{ root.name.slice(), path.slice() });
+    };
+    const uid = self.drawn();
+    if (!self.kept.add(uid, path)) {
+        dir.close(self.io);
+        return self.say("cannot add: there is no room for one more folder, {s}", .{path.slice()});
+    }
+    self.keep();
+    self.serveRoot(self.kept.roots_len - 1, dir);
+}
+
+/// A look for each root's folder that none is under way for, each by a task of its own: one
+/// disk that does not answer holds up no other.
+fn lookForRoots(self: *App) void {
+    self.since_look = 0;
+    for (self.kept.list(), self.standing[0..self.kept.roots_len]) |*root, *standing| {
+        if (standing.looking) continue;
+        // with no task to be had the next look is as good
+        self.tasks.concurrent(self.io, look, .{ self, root.uid, root.path }) catch continue;
+        standing.looking = true;
+    }
+}
+
+/// Whether a root's folder is there, by its path: a disk that went and came back has the same
+/// folder, and a handle that is dead.
+fn look(self: *App, uid: Uid, path: State.Path) Io.Cancelable!void {
+    const io = self.io;
+    const dir = Io.Dir.cwd().openDir(io, path.slice(), .{ .iterate = true }) catch |e| {
+        if (e == error.Canceled) return error.Canceled;
+        _ = self.hand(.{ .looked = .{ .uid = uid, .found = .{ .away = e } } });
+        return;
+    };
+    if (self.shared.hold(uid)) |root| {
+        defer self.shared.release(root);
+        if (isSame(io, root.dir, dir)) {
+            dir.close(io);
+            _ = self.hand(.{ .looked = .{ .uid = uid, .found = .same } });
+            return;
+        }
+    }
+    if (!self.hand(.{ .looked = .{ .uid = uid, .found = .{ .there = dir } } })) dir.close(io);
+}
+
+fn isSame(io: Io, served: Io.Dir, found: Io.Dir) bool {
+    const a = served.stat(io) catch return false;
+    const b = found.stat(io) catch return false;
+    return a.inode == b.inode;
+}
+
+fn rootLooked(self: *App, uid: Uid, found: @FieldType(@FieldType(Message, "looked"), "found")) void {
+    const i = self.rootAt(uid) orelse return switch (found) {
+        // removed meanwhile
+        .there => |dir| dir.close(self.io),
+        .same, .away => {},
+    };
+    const root = &self.kept.roots[i];
+    self.standing[i].looking = false;
+    switch (found) {
+        .same => {},
+        .there => |dir| {
+            self.unserve(uid);
+            self.serveRoot(i, dir);
+        },
+        .away => |why| {
+            if (self.standing[i].is == .away) return;
+            self.standing[i].is = .away;
+            self.unserve(uid);
+            self.say("{s} is not there ({s}), and is looked for until it is: {s}", .{ root.name.slice(), @errorName(why), root.path.slice() });
+        },
+    }
+}
+
+fn serveRoot(self: *App, i: usize, dir: Io.Dir) void {
+    const root = &self.kept.roots[i];
+    self.shared.add(root.uid, root.name, dir) catch |e| {
+        dir.close(self.io);
+        self.standing[i].is = .away;
+        return self.say("cannot serve {s}: {s}", .{ root.name.slice(), @errorName(e) });
+    };
+    self.standing[i].is = .served;
+    self.say("serving {s} as lib/{s}/audio/{s}", .{ root.path.slice(), &self.shared.library_text, root.name.slice() });
+}
+
+/// A root served no longer, if it is. Its folder is closed by a task, for a disk that is gone
+/// may take its time over that.
+fn unserve(self: *App, uid: Uid) void {
+    const root = self.shared.remove(uid) orelse return;
+    self.tasks.concurrent(self.io, Serve.Shared.release, .{ &self.shared, root }) catch self.shared.release(root);
 }
 
 fn listen(self: *App) void {
@@ -703,13 +831,27 @@ fn publish(self: *App) void {
     }
 
     const share: State.Share = .{
-        .folder = self.folder,
-        .library = if (self.shared.root != null) self.shared.library_text else @splat('0'),
+        .library = self.shared.library_text,
         .connections = @intCast(self.shared.connections()),
     };
     if (self.unpublished or !std.meta.eql(share, self.published.share)) {
         self.state.share.publish(&share);
         self.published.share = share;
+        self.moved = true;
+    }
+
+    var served: [State.roots_most]State.Root = undefined;
+    for (self.kept.list(), self.standing[0..self.kept.roots_len], served[0..self.kept.roots_len]) |*root, standing, *into| {
+        into.* = .{ .uid = root.uid.value(), .name = root.name, .folder = root.path, .standing = standing.is };
+    }
+    const now = served[0..self.kept.roots_len];
+    const same_roots = now.len == self.published.roots_len and for (now, self.published.roots[0..now.len]) |a, b| {
+        if (!std.meta.eql(a, b)) break false;
+    } else true;
+    if (self.unpublished or !same_roots) {
+        _ = self.state.roots.publish(now);
+        @memcpy(self.published.roots[0..now.len], now);
+        self.published.roots_len = now.len;
         self.moved = true;
     }
 

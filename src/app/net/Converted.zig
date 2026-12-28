@@ -1,4 +1,4 @@
-//! The shared folder's audio as a deck's page form: which files are served converted, how
+//! The shared folders' audio as a deck's page form: which files are served converted, how
 //! large each is before a sample is made, and the converted tracks held in memory
 //! (docs/spec/net.md, "Converted files"; core's docs/spec/audio-form.md).
 //!
@@ -6,7 +6,7 @@
 //! whose header core reads, of a rate a deck takes and a length the form holds. Any other
 //! is served as it is, one in the page form already among them. A converted file's size
 //! is known from its header, its tags and its pictures alone (`plan`), and is kept by its
-//! path and the file's own facts, so a listing reads each file once. A track is converted
+//! place and the file's own facts, so a listing reads each file once. A track is converted
 //! when it is opened: one task a track, front to back, into memory of the file's whole
 //! size; a read waits for the bytes it asks until they are made. What is held is bounded
 //! by `limit`: past it the track least recently opened goes first, never one that is open.
@@ -24,7 +24,7 @@ const Cache = @This();
 
 /// The most held when nothing sets it: about twelve tracks of ten minutes.
 pub const limit_default: u64 = 2 * 1024 * 1024 * 1024;
-/// Sizes kept, by path; past it all are let go and read again when asked.
+/// Sizes kept, by place; past it all are let go and read again when asked.
 const plans_most = 16 * 1024;
 
 io: Io,
@@ -58,6 +58,23 @@ pub const Key = struct {
     }
 };
 
+/// Where a source file is: its root by its uid, which no other folder ever has, and its path
+/// below it.
+pub const Place = struct {
+    root: core.ids.Uid,
+    dir: Io.Dir,
+    rel: []const u8,
+
+    /// What tells one place from another, as one text: the uid's text, then the path.
+    fn name(self: Place, buffer: *[name_most]u8) []const u8 {
+        buffer[0..core.ids.Uid.text_bytes].* = self.root.text();
+        @memcpy(buffer[core.ids.Uid.text_bytes..][0..self.rel.len], self.rel);
+        return buffer[0 .. core.ids.Uid.text_bytes + self.rel.len];
+    }
+
+    const name_most = core.ids.Uid.text_bytes + core.constants.files.path_bytes;
+};
+
 /// A converted file before it is made: its size, and what is written of it.
 pub const Plan = form_file.Plan;
 
@@ -88,21 +105,23 @@ pub fn versionOf(st: Io.File.Stat) u32 {
     return core.files.op.versionOf(@intCast(@divFloor(st.mtime.nanoseconds, std.time.ns_per_s)));
 }
 
-/// The plan of the file at `rel` under `root`, whose facts are `st`; null for a file served
+/// The plan of the file at `place`, whose facts are `st`; null for a file served
 /// as it is. `opened` is the file's handle where the caller has one; with none the file is
 /// opened here when its plan is not kept, and one that is no longer the file `st` was of
 /// is served as it is.
-pub fn plan(self: *Cache, root: Io.Dir, rel: []const u8, st: Io.File.Stat, opened: ?Io.File) error{OutOfMemory}!?Plan {
+pub fn plan(self: *Cache, place: Place, st: Io.File.Stat, opened: ?Io.File) error{OutOfMemory}!?Plan {
     const key: Key = .of(st);
+    var buffer: [Place.name_most]u8 = undefined;
+    const named = place.name(&buffer);
     {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        if (self.plans.get(rel)) |kept| if (kept.key.eql(key)) return kept.plan;
+        if (self.plans.get(named)) |kept| if (kept.key.eql(key)) return kept.plan;
     }
     const made = made: {
         // a read that failed says nothing of the file: nothing is kept, and it is asked again
         if (opened) |file| break :made self.planOf(file, st) catch |e| return if (e == error.ReadFailed) null else error.OutOfMemory;
-        const file = root.openFile(self.io, rel, .{}) catch |e| {
+        const file = place.dir.openFile(self.io, place.rel, .{}) catch |e| {
             keepCancel(self.io, e);
             return null;
         };
@@ -117,8 +136,8 @@ pub fn plan(self: *Cache, root: Io.Dir, rel: []const u8, st: Io.File.Stat, opene
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     if (self.plans.count() >= plans_most) self.forgetPlans();
-    const entry = try self.plans.getOrPut(self.gpa, rel);
-    if (!entry.found_existing) entry.key_ptr.* = self.gpa.dupe(u8, rel) catch |e| {
+    const entry = try self.plans.getOrPut(self.gpa, named);
+    if (!entry.found_existing) entry.key_ptr.* = self.gpa.dupe(u8, named) catch |e| {
         self.plans.removeByPtr(entry.key_ptr);
         return e;
     };
@@ -126,15 +145,36 @@ pub fn plan(self: *Cache, root: Io.Dir, rel: []const u8, st: Io.File.Stat, opene
     return made;
 }
 
-/// With the lock held: the size kept for `rel` is read again when next asked.
-fn forgetPlan(self: *Cache, rel: []const u8) void {
-    if (self.plans.fetchRemove(rel)) |kv| self.gpa.free(kv.key);
+/// With the lock held: the size kept for a place is read again when next asked.
+fn forgetPlan(self: *Cache, named: []const u8) void {
+    if (self.plans.fetchRemove(named)) |kv| self.gpa.free(kv.key);
 }
 
 fn forgetPlans(self: *Cache) void {
     var keys = self.plans.keyIterator();
     while (keys.next()) |k| self.gpa.free(k.*);
     self.plans.clearRetainingCapacity();
+}
+
+/// A root is no longer served and no fid holds a file of it: what was kept and held of its
+/// files goes.
+pub fn forget(self: *Cache, root: core.ids.Uid) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    const text = root.text();
+    var keys = self.plans.keyIterator();
+    while (keys.next()) |key| if (std.mem.startsWith(u8, key.*, &text)) {
+        const freed = key.*;
+        self.plans.removeByPtr(key);
+        self.gpa.free(freed);
+    };
+    var i = self.tracks.items.len;
+    // from the end: one let go is replaced by the last, which was looked at
+    while (i != 0) {
+        i -= 1;
+        const t = self.tracks.items[i];
+        if (t.opens == 0 and std.mem.startsWith(u8, t.name, &text)) self.letGo(t);
+    }
 }
 
 /// A file's plan from its bytes, its header, tags and pictures read once: core's. None for
@@ -152,8 +192,8 @@ fn planOf(self: *Cache, file: Io.File, st: Io.File.Stat) error{ OutOfMemory, Rea
 /// One converted file, whole or being made.
 pub const Track = struct {
     cache: *Cache,
-    /// Its path under the folder, and the source's facts it was made of.
-    path: []u8,
+    /// Its place (`Place.name`), and the source's facts it was made of.
+    name: []u8,
     key: Key,
     facts: Io.File.Stat,
     plan: Plan,
@@ -198,11 +238,13 @@ pub const Track = struct {
     }
 };
 
-/// The track of the file at `rel`, opened: the one held when it is of the same state of
+/// The track of the file at `place`, opened: the one held when it is of the same state of
 /// the source, else one begun now. `file` is the source's handle, the cache's from here.
 /// Null when no memory or no task could be had.
-pub fn open(self: *Cache, rel: []const u8, st: Io.File.Stat, planned: Plan, file: Io.File) ?*Track {
+pub fn open(self: *Cache, place: Place, st: Io.File.Stat, planned: Plan, file: Io.File) ?*Track {
     const key: Key = .of(st);
+    var buffer: [Place.name_most]u8 = undefined;
+    const named = place.name(&buffer);
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     self.tick += 1;
@@ -210,7 +252,7 @@ pub fn open(self: *Cache, rel: []const u8, st: Io.File.Stat, planned: Plan, file
     while (i < self.tracks.items.len) {
         const t = self.tracks.items[i];
         i += 1;
-        if (t.state == .failed or !std.mem.eql(u8, t.path, rel)) continue;
+        if (t.state == .failed or !std.mem.eql(u8, t.name, named)) continue;
         if (t.key.eql(key)) {
             t.opens += 1;
             t.used = self.tick;
@@ -226,16 +268,16 @@ pub fn open(self: *Cache, rel: []const u8, st: Io.File.Stat, planned: Plan, file
     const size: usize = std.math.cast(usize, planned.size()) orelse return self.refused(file);
     self.makeRoom(size);
     const track = self.gpa.create(Track) catch return self.refused(file);
-    const path = self.gpa.dupe(u8, rel) catch {
+    const name = self.gpa.dupe(u8, named) catch {
         self.gpa.destroy(track);
         return self.refused(file);
     };
     const bytes = self.gpa.alloc(u8, size) catch {
-        self.gpa.free(path);
+        self.gpa.free(name);
         self.gpa.destroy(track);
         return self.refused(file);
     };
-    track.* = .{ .cache = self, .path = path, .key = key, .facts = st, .plan = planned, .bytes = bytes, .opens = 1, .used = self.tick, .file = file };
+    track.* = .{ .cache = self, .name = name, .key = key, .facts = st, .plan = planned, .bytes = bytes, .opens = 1, .used = self.tick, .file = file };
     self.tracks.append(self.gpa, track) catch {
         self.free(track);
         return null;
@@ -303,7 +345,7 @@ fn drop(self: *Cache, track: *Track) void {
 fn free(self: *Cache, track: *Track) void {
     if (track.file) |f| f.close(self.io);
     self.gpa.free(track.bytes);
-    self.gpa.free(track.path);
+    self.gpa.free(track.name);
     self.gpa.destroy(track);
 }
 
@@ -354,7 +396,7 @@ fn convert(track: *Track) void {
         track.state = .whole;
     } else {
         track.state = .failed;
-        self.forgetPlan(track.path);
+        self.forgetPlan(track.name);
     }
     self.changed.broadcast(self.io);
     // nobody waited for it to fail: a failed track is kept only while a fid holds it
