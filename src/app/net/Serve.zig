@@ -145,9 +145,7 @@ pub const Shared = struct {
         self.io.random(&random);
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        const t = self.now();
-        self.pairs.settle(t);
-        return self.pairs.forServer(self.uid, client, t, random);
+        return self.pairs.forServer(self.uid, client, self.now(), random);
     }
 
     /// What a connection's response by the code came to, applied to the code itself under

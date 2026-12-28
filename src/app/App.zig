@@ -383,11 +383,7 @@ fn obey(self: *App, command: Command) void {
             io.random(&bits);
             self.shared.showCode(std.mem.readInt(u64, &bits, .little));
             const shown = self.shared.pairingView().view;
-            if (shown.code) |digits| {
-                var text: [State.Pairing.digits]u8 = undefined;
-                for (&text, digits) |*c, d| c.* = '0' + d;
-                self.say("code {s} shown: a minute, {d} tries", .{ &text, shown.tries });
-            }
+            if (shown.text()) |text| self.say("code {s} shown: a minute, {d} tries", .{ &text, shown.tries });
         },
         .hide_code => self.shared.cancelCode(),
         .list => |read| {
@@ -742,9 +738,7 @@ fn publish(self: *App) void {
 
     const seen = self.shared.pairingView();
     var pairing: State.Pairing = .{ .outward = self.pairing_outward };
-    if (seen.view.code) |digits| {
-        var text: [State.Pairing.digits]u8 = undefined;
-        for (&text, digits) |*c, d| c.* = '0' + d;
+    if (seen.view.text()) |text| {
         pairing.code = text;
         pairing.tries_left = seen.view.tries;
         const left = seen.view.until.value() -| seen.now.value();

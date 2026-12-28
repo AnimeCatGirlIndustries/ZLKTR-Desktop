@@ -253,9 +253,7 @@ pub const Host = struct {
         self.io.random(&random);
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        const now_ns = self.now();
-        self.pairs.settle(now_ns);
-        return self.pairs.forServer(self.uid, client, now_ns, random);
+        return self.pairs.forServer(self.uid, client, self.now(), random);
     }
 
     /// What a connection's response by the code came to, applied to the code itself under
