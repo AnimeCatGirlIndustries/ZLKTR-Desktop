@@ -360,6 +360,9 @@ test "a new port and a new shared folder are kept before the old one's connectio
             var name: [8]u8 = undefined;
             const sub = try std.fmt.bufPrint(&name, "{d}", .{attempt});
             try music.tmp.dir.createDirPath(io, sub);
+            // what was said before is no answer to this
+            try shell.drain();
+            shell.said.clearRetainingCapacity();
             shell.app.shared.mutex.lockUncancelable(io);
             const posted = shell.post(switch (kind) {
                 .port => try std.fmt.bufPrint(&line, "port {d}", .{attempt}),

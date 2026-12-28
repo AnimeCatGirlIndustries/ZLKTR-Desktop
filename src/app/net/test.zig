@@ -1041,14 +1041,14 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
         try testing.expect(opening == .pending);
         // told once it has read a few files
         while (true) {
+            conn.lock();
+            const under_way = host.table[audio].busy != 0;
+            conn.unlock();
             cache.mutex.lockUncancelable(io);
             const read = cache.plans.count();
             cache.mutex.unlock(io);
             if (read >= 5) break;
-            conn.lock();
-            const under_way = host.table[audio].busy != 0;
-            conn.unlock();
-            // ended with fewer read: it failed, and would pass for one that was stopped
+            // had ended, and with fewer read: it failed, and would pass for one stopped
             if (!under_way) return error.ListingFailed;
             try io.sleep(.fromMicroseconds(100), .awake);
         }
