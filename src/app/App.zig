@@ -231,9 +231,7 @@ fn send(self: *App, message: Message) void {
 
 fn sendLine(self: *App, comptime format: []const u8, args: anytype) void {
     var line: Line = .{};
-    var w: Io.Writer = .fixed(&line.bytes);
-    w.print(format, args) catch {};
-    line.len = @intCast(w.buffered().len);
+    line.len = @intCast(State.words(&line.bytes, format, args).len);
     self.send(.{ .say = line });
 }
 
@@ -429,26 +427,26 @@ fn pair(self: *App, address: Io.net.IpAddress, code: [State.Pairing.digits]u8) I
     self.send(.pairing_over);
 }
 
-fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.Path) Io.Cancelable!void {
+fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.TreePath) Io.Cancelable!void {
     var why: []const u8 = "";
     const Entries = struct {
         app: *App,
         pub fn entry(entries: @This(), e: core.listing.Entry) void {
-            entries.app.sendLine("  {s}{s}\t{d}", .{ e.name, if (e.directory) "/" else "", e.bytes });
+            if (e.directory) entries.app.sendLine("  dir\t{s}", .{e.name}) else entries.app.sendLine("  {d}\t{s}", .{ e.bytes, e.name });
         }
     };
     if (Outward.list(&self.shared, peer, address, path.slice(), Entries{ .app = self }, &why)) |count| {
-        self.sendLine("listed {s} /{s}: {d} entries", .{ &peer.text(), path.slice(), count });
+        self.sendLine("listed {s}: {d} entries, /{s}", .{ &peer.text(), count, path.slice() });
     } else |e| switch (e) {
         error.Canceled => return error.Canceled,
         error.Failed => self.sendLine("list failed: {s}", .{why}),
     }
 }
 
-fn fetch(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.Path) Io.Cancelable!void {
+fn fetch(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.TreePath) Io.Cancelable!void {
     var why: []const u8 = "";
     if (Outward.fetch(&self.shared, peer, address, path.slice(), &why)) |fetched| {
-        self.sendLine("fetched {s} /{s}: {d} bytes, hash {x:0>16}", .{ &peer.text(), path.slice(), fetched.bytes, fetched.hash });
+        self.sendLine("fetched {s}: {d} bytes, hash {x:0>16}, /{s}", .{ &peer.text(), fetched.bytes, fetched.hash, path.slice() });
     } else |e| switch (e) {
         error.Canceled => return error.Canceled,
         error.Failed => self.sendLine("fetch failed: {s}", .{why}),
@@ -588,9 +586,7 @@ fn who(self: *App, device: Command.Device) ?struct { uid: Uid, address: Io.net.I
 fn say(self: *App, comptime format: []const u8, args: anytype) void {
     self.events_said += 1;
     var event: State.Event = .{ .number = self.events_said };
-    var w: Io.Writer = .fixed(&event.text);
-    w.print(format, args) catch {};
-    event.len = @intCast(w.buffered().len);
+    event.len = @intCast(State.words(&event.text, format, args).len);
     _ = self.state.events.push(&event);
     self.moved = true;
 }

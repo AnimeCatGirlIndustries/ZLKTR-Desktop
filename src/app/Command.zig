@@ -32,7 +32,12 @@ pub const Command = union(enum) {
     /// `trace on` or `trace off`: each 9P message's type and size, to the log.
     trace: bool,
 
-    pub const Read = struct { device: Device, path: State.Path };
+    pub const Read = struct { device: Device, path: State.TreePath };
+
+    /// The longest line a command takes, without its newline: a `fetch` from a device named
+    /// by the longest address there is.
+    pub const line_most = "fetch ".len + device_most + " ".len + State.TreePath.max;
+    const device_most = "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255:65535".len;
 
     /// A device named by its uid (16 hex digits), or by where it is (`ADDRESS:PORT`).
     pub const Device = union(enum) {
@@ -55,6 +60,8 @@ pub const Command = union(enum) {
         Missing,
         /// Something given is not what the command takes.
         Wrong,
+        /// The path given is longer than one may be.
+        TooLong,
     };
 
     /// Why a line was no command, in words a shell shows.
@@ -63,6 +70,7 @@ pub const Command = union(enum) {
             error.Unknown => "no such command",
             error.Missing => "something it needs is missing",
             error.Wrong => "something given is not what it takes",
+            error.TooLong => "the path given is longer than one may be",
         };
     }
 
@@ -80,7 +88,7 @@ pub const Command = union(enum) {
         }
         if (eql(word, "share")) {
             if (rest.len == 0) return .{ .share = null };
-            return .{ .share = State.Path.of(rest) orelse return error.Wrong };
+            return .{ .share = State.Path.of(rest) orelse return error.TooLong };
         }
         if (eql(word, "port")) {
             if (rest.len == 0) return error.Missing;
@@ -101,7 +109,7 @@ pub const Command = union(enum) {
         if (eql(word, "list") or eql(word, "fetch")) {
             if (rest.len == 0) return error.Missing;
             const target, const path = two(rest) orelse .{ rest, "" };
-            const read: Read = .{ .device = Device.parse(target) orelse return error.Wrong, .path = State.Path.of(path) orelse return error.Wrong };
+            const read: Read = .{ .device = Device.parse(target) orelse return error.Wrong, .path = State.TreePath.of(path) orelse return error.TooLong };
             if (eql(word, "list")) return .{ .list = read };
             if (path.len == 0) return error.Missing;
             return .{ .fetch = read };
@@ -148,6 +156,18 @@ test "each command's line" {
     try t.expectEqualStrings("", listed.path.slice());
     const fetched = (try Command.parse("fetch 00000000000000a7 lib/x/audio/a track.wav")).fetch;
     try t.expectEqualStrings("lib/x/audio/a track.wav", fetched.path.slice());
+}
+
+test "the longest line is a command, and a byte more of path is refused as too long" {
+    const t = std.testing;
+    const head = "fetch ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255:65535 ";
+    const line: [Command.line_most + 1]u8 = (head ++ @as([Command.line_most + 1 - head.len]u8, @splat('p'))).*;
+    const longest = (try Command.parse(line[0..Command.line_most])).fetch;
+    try t.expectEqual(core.constants.files.path_bytes, longest.path.slice().len);
+    try t.expectError(error.TooLong, Command.parse(&line));
+    const share = "share /" ++ @as([State.Path.max]u8, @splat('p'));
+    try t.expectEqual(State.Path.max, (try Command.parse(share[0 .. share.len - 1])).share.?.slice().len);
+    try t.expectError(error.TooLong, Command.parse(share));
 }
 
 test "a line that is no command says why" {

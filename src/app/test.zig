@@ -398,7 +398,7 @@ test "the application pairs with a controller, which then resumes into it while 
     var host: T.Host = .{ .io = io, .uid = controller_uid, .device_record = record };
     const code_random: u64 = 0x0123_4567_89AB_CDEF;
     host.pairs.pair(code_random, .from(@intCast(@max(Io.Clock.awake.now(io).nanoseconds, 0))));
-    var serving = try io.concurrent(controller, .{ io, &listener, &host, 3 });
+    var serving = try io.concurrent(controller, .{ io, &listener, &host, 5 });
     defer _ = serving.cancel(io) catch {};
 
     discovery_opens.store(0, .release);
@@ -453,12 +453,42 @@ test "the application pairs with a controller, which then resumes into it while 
 
     // the application's own client: the controller's root listed, its record fetched
     try shell.post("list 00000000000012ab");
-    try shell.hear("listed 00000000000012ab /: 2 entries");
-    try testing.expect(try shell.has("  device\t"));
-    try testing.expect(try shell.has("  lib/\t"));
+    try shell.hear("listed 00000000000012ab: 2 entries, /\n");
+    var entry: [32]u8 = undefined;
+    try testing.expect(try shell.has(try std.fmt.bufPrint(&entry, "  {d}\tdevice\n", .{record.len})));
+    try testing.expect(try shell.has("  dir\tlib\n"));
     try shell.post(try std.fmt.bufPrint(&line_buffer, "fetch 127.0.0.1:{d} device", .{controller_port}));
     var expected: [96]u8 = undefined;
-    try shell.hear(try std.fmt.bufPrint(&expected, "fetched 00000000000012ab /device: {d} bytes, hash {x:0>16}", .{ record.len, std.hash.XxHash64.hash(0, record) }));
+    try shell.hear(try std.fmt.bufPrint(&expected, "fetched 00000000000012ab: {d} bytes, hash {x:0>16}, /device\n", .{ record.len, std.hash.XxHash64.hash(0, record) }));
+
+    // and at a path as long as any device holds: what is said of it comes first, and the
+    // path is cut where the event ends
+    var line: [Command.line_most]u8 = undefined;
+    const head = "list 00000000000012ab ";
+    @memcpy(line[0..head.len], head);
+    const deep = line[head.len..][0..core.constants.files.path_bytes];
+    @memset(deep, 'd');
+    @memcpy(deep[0..4], "deep");
+    var slash: usize = 4;
+    while (slash < deep.len) : (slash += 256) deep[slash] = '/';
+    try shell.post(line[0 .. head.len + deep.len]);
+    try shell.hear("listed 00000000000012ab: 1 entries, /deep/ddd");
+    try testing.expect(try shell.has("  dir\tddd"));
+    // the last name is a file's
+    deep[slash - 256 + 1] = 't';
+    const fetch = "fetch 00000000000012ab ";
+    std.mem.copyBackwards(u8, line[fetch.len..][0..deep.len], deep);
+    @memcpy(line[0..fetch.len], fetch);
+    try shell.post(line[0 .. fetch.len + deep.len]);
+    try shell.hear(try std.fmt.bufPrint(&expected, "fetched 00000000000012ab: {d} bytes, hash {x:0>16}, /deep/ddd", .{ record.len, std.hash.XxHash64.hash(0, record) }));
+    var said = std.mem.splitScalar(u8, shell.said.items, '\n');
+    var cut: usize = 0;
+    while (said.next()) |text| {
+        if (std.mem.indexOf(u8, text, "ddd") == null) continue;
+        try testing.expect(text.len <= State.Event.text_most and std.mem.endsWith(u8, text, "…"));
+        cut += 1;
+    }
+    try testing.expectEqual(@as(usize, 3), cut);
     try serving.await(io);
 
     // a device no key is held for is refused in words

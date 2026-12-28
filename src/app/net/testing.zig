@@ -103,19 +103,32 @@ const Tree = enum(u8) {
     device_open,
     root_open,
     lib_open,
+    /// Not listed in the root: a directory whose every child named `d...` is itself, for
+    /// paths of any length, and whose every child named `t...` holds the `device` file's
+    /// bytes. Its entries are one directory of the longest name there is.
+    deep,
+    track,
+    deep_open,
+    track_open,
+
+    fn isFile(self: Tree) bool {
+        return self.walked() == .device or self.walked() == .track;
+    }
 
     fn walked(self: Tree) Tree {
         return switch (self) {
             .device_open => .device,
             .root_open => .root,
             .lib_open => .lib,
+            .deep_open => .deep,
+            .track_open => .track,
             else => self,
         };
     }
 
     fn qid(self: Tree) p.Qid {
         const n = self.walked();
-        return .{ .type = if (n == .device) p.qid_type.file else p.qid_type.dir, .version = 0, .path = @backingInt(n) };
+        return .{ .type = if (n.isFile()) p.qid_type.file else p.qid_type.dir, .version = 0, .path = @backingInt(n) };
     }
 };
 
@@ -150,10 +163,16 @@ pub const Host = struct {
                 .device
             else if (at == .root and std.mem.eql(u8, name, "lib"))
                 .lib
+            else if (at == .root and std.mem.eql(u8, name, "deep"))
+                .deep
+            else if (at == .deep and name[0] == 'd')
+                .deep
+            else if (at == .deep and name[0] == 't')
+                .track
             else
                 null;
             const n = next orelse {
-                if (i == 0) return .{ .refused = if (at == .device) .not_a_directory else .no_such_file };
+                if (i == 0) return .{ .refused = if (at.isFile()) .not_a_directory else .no_such_file };
                 return .{ .done = .{ .count = @intCast(i), .node = at } };
             };
             at = n;
@@ -172,6 +191,8 @@ pub const Host = struct {
             .device => .device_open,
             .root => .root_open,
             .lib => .lib_open,
+            .deep => .deep_open,
+            .track => .track_open,
             else => unreachable,
         };
         return .{ .done = .{ .node = opened, .qid = opened.qid(), .iounit = 0 } };
@@ -182,9 +203,9 @@ pub const Host = struct {
     }
 
     pub fn read(self: *Host, node: Tree, offset: u64, into: []u8, _: Token) Answer(u32) {
-        var scratch: [512]u8 = undefined;
+        var scratch: [1024]u8 = undefined;
         const run: []const u8 = switch (node) {
-            .device_open => text: {
+            .device_open, .track_open => text: {
                 if (offset >= self.device_record.len) return .{ .done = 0 };
                 const at: usize = @intCast(offset);
                 break :text self.device_record[at..][0..@min(into.len, self.device_record.len - at)];
@@ -192,6 +213,7 @@ pub const Host = struct {
             // a directory's entries are given whole or not at all
             .root_open => ninep.codec.wholeStats(directory(self, &scratch, &.{ .device, .lib }) orelse return .{ .refused = .out_of_memory }, offset, into.len),
             .lib_open => "",
+            .deep_open => ninep.codec.wholeStats(directory(self, &scratch, &.{.deep}) orelse return .{ .refused = .out_of_memory }, offset, into.len),
             else => return .{ .refused = .not_open },
         };
         @memcpy(into[0..run.len], run);
@@ -243,11 +265,15 @@ const Attached = ninep.server.Attached(Tree);
 const Walked = ninep.server.Walked(Tree);
 const Opened = ninep.server.Opened(Tree);
 
+const deep_name: [core.constants.files.name_bytes]u8 = @splat('d');
+
 fn nameOf(node: Tree) []const u8 {
     return switch (node) {
         .root => "/",
         .device => "device",
         .lib => "lib",
+        .deep => &deep_name,
+        .track => "track",
         else => unreachable,
     };
 }
@@ -256,7 +282,7 @@ fn statOf(self: *Host, node: Tree, text: []u8) ?p.Stat {
     const name = nameOf(node);
     if (text.len < name.len) return null;
     @memcpy(text[0..name.len], name);
-    const dir = node != .device;
+    const dir = !node.isFile();
     return .{
         .type = 0,
         .dev = 0,
@@ -276,7 +302,7 @@ fn statOf(self: *Host, node: Tree, text: []u8) ?p.Stat {
 fn directory(self: *Host, out: []u8, children: []const Tree) ?[]const u8 {
     var at: usize = 0;
     for (children) |child| {
-        var text: [core.ids.Uid.text_bytes]u8 = undefined;
+        var text: [core.constants.files.name_bytes]u8 = undefined;
         const st = statOf(self, child, &text) orelse return null;
         at += (ninep.codec.encodeStat(out[at..], st) catch return null).len;
     }

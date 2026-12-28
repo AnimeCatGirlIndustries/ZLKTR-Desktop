@@ -73,13 +73,16 @@ fn wake(context: *anyopaque) void {
     self.woken.set(self.io);
 }
 
+/// The longest line of a command, and the end of a line: `\r` and `\n`.
+const line_bytes = app.Command.line_most + 2;
+
 /// Until a `quit` line or a signal to stop. The process's exit status.
 pub fn run(self: *Shell, application: *app.App) u8 {
     const io = self.io;
     var out_buffer: [4096]u8 = undefined;
     var out_file: Io.File.Writer = .init(.stdout(), io, &out_buffer);
     var out: app.net.Log = .{ .io = io, .writer = &out_file.interface };
-    var in_buffer: [2048]u8 = undefined;
+    var in_buffer: [line_bytes]u8 = undefined;
     var in_file = Io.File.stdin().reader(io, &in_buffer);
 
     const signals = platform_network.Signals.install();
@@ -115,7 +118,7 @@ fn commands(self: *Shell, application: *app.App, input: *Io.Reader, out: *app.ne
     while (true) {
         const line = (input.takeDelimiter('\n') catch |e| switch (e) {
             error.StreamTooLong => {
-                try out.print("refused a line longer than the {d} bytes a command may be\n", .{input.buffer.len});
+                try out.print("refused a line longer than the {d} bytes a command may be\n", .{app.Command.line_most});
                 _ = try input.discardDelimiterInclusive('\n');
                 continue;
             },
@@ -232,7 +235,7 @@ test "a line posts its command, what is published is written as lines, a line th
     defer typing.close(io);
     const typed = try listener.accept(io);
     defer typed.close(io);
-    var typed_buffer: [2048]u8 = undefined;
+    var typed_buffer: [line_bytes]u8 = undefined;
     var input = typed.reader(io, &typed_buffer);
     var bytes: [4096]u8 = undefined;
     var writer: Io.Writer = .fixed(&bytes);
@@ -244,7 +247,22 @@ test "a line posts its command, what is published is written as lines, a line th
     };
     try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nshow_code\n");
 
+    // a line longer than any command is refused whole: what follows its first bytes is not
+    // read as a command, and the next line is
+    const long: [line_bytes + 100]u8 = @splat('x');
+    try typing.socket.send(io, &listener.socket.address, &long);
+    try typing.socket.send(io, &listener.socket.address, " \nport nowhere\n");
+    // and the longest there is reaches the application
+    const fetch = "fetch ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255:65535 ";
+    const longest: [app.Command.line_most]u8 = (fetch ++ @as([app.Command.line_most - fetch.len]u8, @splat('p'))).*;
+    try typing.socket.send(io, &listener.socket.address, &longest);
+    try typing.socket.send(io, &listener.socket.address, "\r\n");
+    const refused_long = std.fmt.comptimePrint("refused a line longer than the {d} bytes a command may be\n", .{app.Command.line_most});
+
     const wanted = [_][]const u8{
+        refused_long,
+        "refused port nowhere: ",
+        " fetch refused: that device is not known",
         "event 1 listening on port ",
         " name=\"Booth\" ",
         "share none connections=0\n",

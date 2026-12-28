@@ -32,7 +32,10 @@ pub fn Text(comptime most: usize) type {
 }
 
 pub const Name = Text(core.discovery.name_most);
+/// A folder of this computer's, as its system names one.
 pub const Path = Text(1024);
+/// A path in another device's tree: as long as any device holds one.
+pub const TreePath = Text(core.constants.files.path_bytes);
 pub const Interface = Text(std.Io.net.Interface.Name.max_len);
 
 /// A uid as text, for a shell's line: the published sections hold a uid as its number, and
@@ -105,7 +108,32 @@ pub const Pairing = struct {
     outward: bool = false,
 };
 
+const cut_mark = "…";
+
+/// Words written into `buffer`. Longer than it, they end in `…`, cut between characters:
+/// what is cut is seen to be. `buffer` has room for the mark.
+pub fn words(buffer: []u8, comptime format: []const u8, args: anytype) []const u8 {
+    var w: std.Io.Writer = .fixed(buffer);
+    if (w.print(format, args)) |_| return w.buffered() else |_| {}
+    var at = @min(w.end, buffer.len - cut_mark.len);
+    // a byte that goes on a character is cut with the character's start
+    while (at != 0 and at < w.end and buffer[at] & 0xC0 == 0x80) at -= 1;
+    @memcpy(buffer[at..][0..cut_mark.len], cut_mark);
+    return buffer[0 .. at + cut_mark.len];
+}
+
+test "words longer than their room end in a mark, cut between characters" {
+    const t = std.testing;
+    var room: [10]u8 = undefined;
+    try t.expectEqualStrings("0123456789", words(&room, "{s}", .{"0123456789"}));
+    try t.expectEqualStrings("0123456…", words(&room, "{s}", .{"0123456789a"}));
+    // a character of two bytes across the cut goes whole
+    try t.expectEqualStrings("012345…", words(&room, "{s}", .{"012345é789a"}));
+    try t.expectEqualStrings("01234é…", words(&room, "{s}{s}", .{ "01234é", "789a" }));
+}
+
 /// One thing that happened, in the application's words: a shell shows the text as it is.
+/// Longer than its room, it ends in `…` (`words`), so what matters is said first.
 pub const Event = struct {
     pub const text_most = 506;
 

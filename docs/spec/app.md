@@ -53,7 +53,7 @@ reads, the window the ones it makes from what the person did.
 | `pair DEVICE DIGITS` | pairs with a device as its client, by the six digits it shows, and keeps the key for its connection back. One pairing at a time |
 | `show_code` | issues this computer's own code, for a device that asks to attach: a minute, three tries |
 | `hide_code` | withdraws it |
-| `list DEVICE [PATH]` | a directory of a paired device's tree: an event an entry, then how many |
+| `list DEVICE [PATH]` | a directory of a paired device's tree: an event an entry (its length, or `dir`, then its name), then how many |
 | `fetch DEVICE PATH` | a file of a paired device's tree read whole, front to back: an event gives its length and core's content hash (XxHash64, seed 0) |
 | `trace on`, `trace off` | each 9P message's type and size, a line each on the process's log, for connections accepted from then on |
 
@@ -61,6 +61,10 @@ reads, the window the ones it makes from what the person did.
 digits in either case, no sign and no separator), or `ADDRESS:PORT`. `pair` takes either: a
 uid is reached where discovery heard it. `list` and `fetch` take a device a key is held for, by
 its uid or by the address it was paired at.
+
+`PATH` is up to 4,096 bytes, as long as any device holds one
+(`core.constants.files.path_bytes`); `FOLDER` is this computer's own, up to 1,024. A longer
+one is refused by those words. `Command.line_most` is the longest line there is.
 
 `list` and `fetch` are the application's client side, which browsing a controller's drive
 is built on later; here they prove a server, this computer's own or a controller's, before
@@ -84,7 +88,8 @@ write. Every section is published once at the start.
 
 What happened, in the application's own words, numbered from 1: a shell shows the text as
 it is and decides nothing from it. Core's `rt.Ring` of 256, 512 bytes each; the owner
-pushes and the one shell pops. An event that finds the ring full is lost, and its number
+pushes and the one shell pops. Text longer than its 506 bytes is cut between characters and ends
+in `…`, so an event that names a path says the rest first. An event that finds the ring full is lost, and its number
 is then missing.
 
 | Said | When |
@@ -98,7 +103,7 @@ is then missing.
 | `paired with UID`; `pairing failed: WHY` | a pairing with another device |
 | `announcing on INTERFACE: the one network this computer is on`; `announced on INTERFACE at ADDRESS`; `discovery unavailable (STAGE: WHY); again in N s; serving is untouched` | discovery |
 | `heard KIND "NAME" UID at ADDRESS:PORT`; `UID is no longer heard` | the devices heard |
-| `listed UID /PATH: N entries`, after a line an entry; `fetched UID /PATH: N bytes, hash H`; `list failed: WHY`; `fetch failed: WHY` | the client side |
+| `listed UID: N entries, /PATH`, after a line an entry; `fetched UID: N bytes, hash H, /PATH`; `list failed: WHY`; `fetch failed: WHY` | the client side |
 | `... refused: WHY` | a command that could not be carried out |
 
 A session's end is said only as far as core's link gives it: as a client, in the failure's
@@ -143,9 +148,10 @@ application does not choose again.
 | settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough |
 | told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
 | a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
-| the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`; a wrong key refused; serving through discovery's retries |
+| the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`, both also at a path of 4,096 bytes, whose facts are whole in an event cut in its path; a wrong key refused; serving through discovery's retries |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
-| `Command.zig`: each command's line; a line that is no command says why | the text form |
+| `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
+| `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
 | `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a line that is not understood changes nothing | the store |
 
 The controller in these is the tests' own (`src/app/net/testing.zig`): core's server
