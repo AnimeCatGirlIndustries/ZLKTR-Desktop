@@ -72,7 +72,7 @@ and says as lines on standard output. It has no flags and decides nothing.
 
 | It is for | |
 |---|---|
-| Checks that need a real process and a real network | `tools/check-discovery.py`; a controller run against this computer with nobody at a window |
+| Checks that need a real process and a real network | a controller run against this computer with nobody at a window |
 | A target with no shell of its own | the application runs there with nothing written for it |
 | Holding the contract honest | whatever a window can ask, a line can |
 
@@ -135,7 +135,7 @@ The window:
 | No test draws the window: the tests stop at the `Engine` |
 | The window has no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
-| The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run against a controller (the window has), and no packet it sent on a network has been checked: [net.md](net.md) says how far `tools/check-discovery.py` ran |
+| The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run against a controller (the window has), and no packet it sent on a network has been seen ([net.md](net.md)) |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |
 | Accessibility labels and keyboard paths for every control; drag and drop onto the window |

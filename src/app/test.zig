@@ -476,6 +476,113 @@ fn failingAdvertisement(_: Io, interface: []const u8) anyerror!Discovery.Options
     return .{ .interface = try .fromSlice(interface), .current = currentTestInterface, .open = failingDiscovery, .receive = unusedReceive };
 }
 
+/// A deck on the air: what the application sends to the mDNS group reaches Core's
+/// machine as a deck runs it, and no network.
+const Air = struct {
+    var mutex: Io.Mutex = .init;
+    var deck: Discovery.Machine = undefined;
+
+    fn quiet() !void {
+        // Its uid and port are not the application's, so that one taken for the other shows.
+        deck = try .init(.{ .uid = controller_uid, .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = 5641 });
+        deck.addressesAre(.{ .v4 = .{ 192, 0, 2, 30 } }, 0);
+    }
+
+    /// The test's `Io`, with a datagram sent heard by the deck instead.
+    fn io() Io {
+        const over = struct {
+            const vtable: Io.VTable = table: {
+                var table = testing.io.vtable.*;
+                table.operate = operate;
+                break :table table;
+            };
+        };
+        return .{ .userdata = testing.io.userdata, .vtable = &over.vtable };
+    }
+
+    fn operate(userdata: ?*anyopaque, operation: Io.Operation) Io.Cancelable!Io.Operation.Result {
+        const send = switch (operation) {
+            .net_send => |send| send,
+            else => return testing.io.vtable.operate(userdata, operation),
+        };
+        mutex.lockUncancelable(testing.io);
+        defer mutex.unlock(testing.io);
+        for (send.messages) |message| {
+            std.debug.assert(message.address.eql(&Discovery.group));
+            deck.heard(message.data_ptr[0..message.data_len], 0);
+        }
+        return .{ .net_send = .{ null, send.messages.len } };
+    }
+
+    /// Waits, up to five seconds, until the deck knows `uid` at `port`.
+    fn hears(uid: core.ids.Uid, port: u16) !void {
+        var last: ?Discovery.Peer = null;
+        for (0..500) |_| {
+            {
+                mutex.lockUncancelable(testing.io);
+                defer mutex.unlock(testing.io);
+                last = deck.peer(uid);
+            }
+            if (last) |peer| if (peer.port == port) return;
+            try testing.io.sleep(.fromMilliseconds(10), .awake);
+        }
+        std.debug.print("the deck never heard {x} at port {d}; last {any}\n", .{ uid.value(), port, if (last) |peer| peer.port else null });
+        return error.NeverHeard;
+    }
+
+    fn open(real: Io, _: Discovery.Interface) !Io.net.Socket {
+        return Io.net.IpAddress.bind(&.{ .ip4 = .loopback(0) }, real, .{ .mode = .dgram });
+    }
+
+    fn receive(real: Io, _: Io.net.Socket, _: []u8, timeout: Io.Timeout) !Discovery.Datagram {
+        try timeout.sleep(real);
+        return error.Timeout;
+    }
+
+    fn current(_: Io, name: Io.net.Interface.Name, _: ?[4]u8) !?Discovery.Interface {
+        return .{ .name = name, .index = 7, .address = .{ 192, 0, 2, 20 } };
+    }
+
+    fn advertisement(_: Io, interface: []const u8) anyerror!Discovery.Options {
+        return .{ .interface = try .fromSlice(interface), .current = current, .open = open, .receive = receive };
+    }
+};
+
+test "a deck hears the uid and port that the application answers with, also after the port has changed" {
+    try Air.quiet();
+    const io = Air.io();
+    var shell = try Shell.make(io, .{ .advertisement = Air.advertisement, .accepted = null, .networks = noNetworks, .listen = null });
+    defer shell.close();
+    try shell.start();
+    try shell.hear("listening on port ");
+    try shell.post("announce test0");
+    for ([_]core.ids.Uid{ .from(0xA7), .from(0xA8) }, 0..) |client, round| {
+        if (round != 0) {
+            const before = shell.read("this").port;
+            // a port known free a moment ago, and not the one held
+            const free = free: {
+                var probe = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
+                defer probe.deinit(io);
+                break :free probe.socket.address.getPort();
+            };
+            try testing.expect(free != before);
+            var line: [32]u8 = undefined;
+            try shell.post(try std.fmt.bufPrint(&line, "port {d}", .{free}));
+            try shell.hear(try std.fmt.bufPrint(&line, "listening on port {d},", .{free}));
+        }
+        try shell.post("show_code");
+        try shell.hear("shown: a minute");
+        const code = shell.read("pairing").code.?;
+        // who answers at the port listened on, as its handshake gives it
+        const port = shell.read("this").port;
+        var remote = try Remote.init(io, testing.allocator, try connect(io, port));
+        defer remote.deinit();
+        const opened = try remote.open(client, "", .{ .code = &code }, freshRandom(io), T.controller_msize);
+        try Air.hears(opened.server, port);
+        shell.said.clearRetainingCapacity();
+    }
+}
+
 /// A controller's server: the pairing the application makes with it, then the
 /// connections the application opens to list and fetch.
 fn controller(io: Io, listener: *Io.net.Server, host: *T.Host, connections: usize) !void {

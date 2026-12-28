@@ -174,13 +174,9 @@ its own.
 Pairing outward, the return by key, and serving through discovery's retries are the
 application's tests ([app.md](app.md)).
 
-`tools/check-discovery.py` checks the packets of a running copy of the application with an
-independent decoder (python-zeroconf): both announcements, an answer, the uid against the
-9P challenge, the goodbye. It starts the headless shell. Run on 2026-12-27 from a
-process that may send no multicast (any program there got "No route to host"), it saw the
-shell start, serve and retry its announcement, and no packet: the packets have not been
-checked since the script started the headless shell. It needs a network interface; the
-application announces on no loopback address.
+No test shows that a packet leaves this computer. Pairing with the unit does: the window
+pairs with a device discovery heard, and the controller reaches this computer by its
+announcement.
 
 Physical check on 2026-12-12 using the application as
 `ZLKTR.app` built from `cc91b0e` (core `171a8c4`), against the controller's flash root

@@ -153,6 +153,7 @@ application does not choose again.
 | a new port and a new shared folder are kept before the old one's connections are waited for | the owner held where it counts them: the file has the new one already |
 | a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
 | the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`, both also at a path of 4,096 bytes, whose facts are whole in an event cut in its path; a wrong key refused; serving through discovery's retries |
+| a deck hears the uid and port that the application answers with, also after the port has changed | `announce`, `port`; the announcement decoded as a deck does, against the uid in the handshake at the port listened on |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
 | `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
 | `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
