@@ -43,7 +43,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | A connection's limits | message size up to 128 KiB (a controller asks 64 KiB); 32 fids; 8 requests answered later at once; 64 nodes |
 | The disk is never waited on while a request is answered | a walk's stats, a stat, an open and a read are each a task; the request is answered when its task ends, in whatever order they end |
 | A file served as it is is read at the offset asked, through the handle its open made | nothing of it is held in memory. A folder's entries are held while it is open. A converted file is held whole ([Converted files](#converted-files)) |
-| What is served | regular files and folders under the shared folder. Names beginning with a dot (Core's `listing.hidden`), links, and anything else are not listed and not walked |
+| What is served | regular files and folders under the shared folder. Names beginning with a dot (Core's `listing.hidden`), links, and anything else are not listed and not walked. A name that is not UTF-8 is 9P's to refuse (Core's `codec.textOk`): it is left out of its folder's listing, the rest listed, and no walk can name it |
 | A path below the folder | each name by Core's rule (`files.op.wellFormed`: at most 765 bytes). The whole path is held to the shorter of Core's cap (`constants.files`, 4,096 bytes) and what this system opens in one call: 1,023 bytes on macOS, where that is the limit. A name whose path would pass it is neither listed nor walked, so nothing is listed that cannot be opened. A test serves a file whose path is exactly the limit and finds one a byte longer, and a folder past it, neither listed nor opened |
 | A file swapped for a link between its walk and its open is refused | the open checks the inode it stat'ed without following |
 | Read-only | create, write, remove and wstat are refused `read_only`; an open for anything but reading is refused |
@@ -126,7 +126,7 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only: 32 in `src/app`, 9 in `platforms/posix`, 1 in
+`zig build test` on the host, loopback only: 33 in `src/app`, 9 in `platforms/posix`, 1 in
 `platforms/headless`.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
@@ -134,6 +134,7 @@ its own.
 | a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
 | a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
 | a file a deck takes is served in a deck's page form: its size in a listing before a sample is made and the same at its open, its bytes core's, read from its end first or in order | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; a 44,100 Hz file's samples arrive unchanged |
+| a name that is not 9P's text is left out of a listing, which a client reads whole | a file of such a name beside a good one, on Linux; macOS makes no such name and the test skips there |
 | an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps places of, are served in a deck's page form: their bytes core's, their tempo read from what was served | a FLAC of constant frames and an MP3 of silence, 100 frames each, made by field: the decoded sources' path through the conversion's own memory. An AIFF of 48,000 Hz 16-bit samples, its audio the same as that of a WAV of the same samples, and its tempo read from its `ID3 ` chunk |
 | a source whose modification time moves between its open and its conversion's end fails the conversion, though every byte of it can be read | on the cache alone: the comparison of the source's facts at a conversion's end, by the time alone. The same file with its time left as it was is converted; with it moved, a read is refused and nothing is held |
 | two opens of one fid outstanding together leave it one: what the later to finish made is let go, of a converted file and of a folder | on the host alone, since core's client sends one open a fid: both are asked before either is answered, and one close lets the track go. |

@@ -62,7 +62,8 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 - The served folder's path limit (`Serve.path_max`) is tested on macOS only, where it is
   1,023 bytes. On Linux it is 4,095 by the same expression, and the limit's test skips
   there, since a client's path (the library's name before it) cannot reach it under Core's
-  4,096; no Linux run has served a path near it. No test serves a name over 765 bytes:
+  4,096; no Linux run has served a path near it. The test of a name that is not UTF-8
+  runs on Linux only, since macOS makes none. No test serves a name over 765 bytes:
   APFS holds none over 255, so the server's use of Core's name rule is by reading. No
   test would fail if the server named its library by another uid's text.
 - Exercise headless discovery on a direct LAN, including late publication,

@@ -222,8 +222,11 @@ test "a name that is not 9P's text is left out of a listing, which a client read
     defer folder.close(io);
     try folder.tmp.dir.createDir(io, "crate", .default_dir);
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/a.txt", .data = "in" });
-    // a system that takes no such name (macOS) has none to list
-    folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/b\xff.txt", .data = "out" }) catch return error.SkipZigTest;
+    folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/b\xff.txt", .data = "out" }) catch |e| return switch (e) {
+        // a system that takes no such name (macOS) has none to list
+        error.BadPathName => error.SkipZigTest,
+        else => e,
+    };
 
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
     defer _ = server.cancel(io) catch {};
