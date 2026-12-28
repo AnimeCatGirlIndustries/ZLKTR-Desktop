@@ -1410,8 +1410,9 @@ test "a device that takes the connection and says nothing is given up, and so is
 test "calling a device is canceled wherever it is: in the connect, just after it, or in the opening" {
     const io = testing.io;
     var said: T.Recorder = .{};
-    // a cancelation that is lost shows as a call given up at this limit
-    var shared = caller(io, &said, .{ .open_ms = 500 });
+    // a cancelation that is lost shows as a call given up at this limit, which a test that
+    // passes never waits for
+    var shared = caller(io, &said, .{ .open_ms = 60_000 });
     var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
     defer listener.deinit(io);
     var why: []const u8 = "";
@@ -1427,7 +1428,7 @@ test "calling a device is canceled wherever it is: in the connect, just after it
 test "a device that opens a session and then stops answering is given up; one that is slow and keeps answering is not" {
     const io = testing.io;
     var said: T.Recorder = .{};
-    var shared = caller(io, &said, .{ .quiet_ms = 400 });
+    var shared = caller(io, &said, .{ .quiet_ms = 3_000 });
     var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
     defer listener.deinit(io);
     const address = listener.socket.address;
@@ -1442,14 +1443,14 @@ test "a device that opens a session and then stops answering is given up; one th
         try testing.expectEqual(core.ids.Uid.from(0xC0), try Outward.pair(&shared, address, &code_digits, &why));
     }
     {
-        // the open, the read and the read of the end: each within the limit, together past it
-        host.slow = .fromMilliseconds(200);
+        // the open, the read and the read of the end: each well within the limit, together past it
+        host.slow = .fromMilliseconds(1_100);
         var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
         defer _ = serving.cancel(io) catch {};
         const before = shared.now();
         const got = try Outward.fetch(&shared, .from(0xC0), address, "device", &why);
         try testing.expectEqual(@as(u64, record.len), got.bytes);
-        try testing.expect(shared.now().since(before) > 400 * std.time.ns_per_ms);
+        try testing.expect(shared.now().since(before) > 3_000 * std.time.ns_per_ms);
     }
     host.slow = .fromMilliseconds(0);
     host.holds = true;

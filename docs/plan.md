@@ -67,6 +67,9 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 - Measure transfer and load time on the sealed link. Verify both decks
   individually, then simultaneous use. Keep physical trials separate from
   the default checks.
+- The limits on calling another device (`Outward.Limits`, [net.md](spec/net.md), Calling a
+  device) are run against devices the tests make on the loopback. No unit has been let go
+  silent under a call, by a cable pulled or by its power.
 - Decide how to revoke a key, expose the listening port and prevent sleep
   during serving. IPv6 remains outside the current serving path.
 - A bounded build (`-Djobs`, [macos.md](spec/macos.md)): a release build for both

@@ -10,6 +10,8 @@ pub const Error = error{
     Closed,
     /// No byte moved within the limit given.
     Late,
+    /// This computer could not wait for the socket: nothing the peer did.
+    Unwaited,
     Canceled,
 };
 
@@ -45,6 +47,6 @@ fn failed(e: Io.OperateTimeoutError) Error {
     return switch (e) {
         error.Canceled => error.Canceled,
         error.Timeout => error.Late,
-        error.ConcurrencyUnavailable => error.Closed,
+        error.ConcurrencyUnavailable => error.Unwaited,
     };
 }

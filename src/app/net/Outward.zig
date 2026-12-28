@@ -197,7 +197,8 @@ fn lapsed(shared: *Serve.Shared, held: *Reach) void {
 }
 
 /// A connection that was never `present` is closed: why, in a person's words. `said` is what
-/// was heard of it, for an end that core's value knows no more of.
+/// was heard of it, for an end that core's value knows no more of. The limit it names is the
+/// program's, `Limits`' default: only a test gives another.
 fn over(shared: *Serve.Shared, held: *Reach, said: []const u8, why: *[]const u8) Error {
     why.* = switch (held.closed(shared.now())) {
         .stopped => return error.Canceled,
@@ -220,6 +221,7 @@ fn words(e: Remote.Error, remote: *const Remote) []const u8 {
         error.Ended => if (remote.ended) |end| ended(end) else "the session ended",
         error.Closed => sessionEnded(.closed),
         error.Late => sessionEnded(.late),
+        error.Unwaited => "this computer could not wait for the connection",
         else => @errorName(e),
     };
 }
