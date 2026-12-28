@@ -82,10 +82,10 @@ fn keepCancel(io: Io, e: anyerror) void {
     if (e == error.Canceled) io.recancel();
 }
 
-/// The source's version as its qid and its mark carry it: its time in seconds.
+/// The source's version as its qid and its mark carry it: Core's rule, given its time in
+/// whole seconds, rounded down.
 pub fn versionOf(st: Io.File.Stat) u32 {
-    const s = @divFloor(st.mtime.nanoseconds, std.time.ns_per_s);
-    return @intCast(std.math.clamp(s, 0, std.math.maxInt(u32)));
+    return core.files.op.versionOf(@intCast(@divFloor(st.mtime.nanoseconds, std.time.ns_per_s)));
 }
 
 /// The plan of the file at `rel` under `root`, whose facts are `st`; null for a file served

@@ -8,7 +8,7 @@ The application serves a single folder, announces it over IPv4 and pairs
 with controllers on the local network. A controller can resume and read
 files while the pairing key is available. A file a deck plays is
 [served converted](spec/net.md#converted-files) to the deck's form, at its
-open; a deck stores such a file without decoding once its byte path is built. The desktop has no durable
+open; a deck stores such a file without decoding. The desktop has no durable
 play-report endpoint yet.
 
 Run [local checks](../README.md) before changing the network path.
