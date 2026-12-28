@@ -47,8 +47,9 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 - No volume was unplugged under a served root: a test renames the folder. A folder served is
   held open, so the system may refuse to eject its disk until it is removed.
 - The longest path is served to Core's client on both systems: 1,023 bytes below the root on
-  macOS, and on Linux the whole 4,096 a controller takes. No check has the deck's own program read
-  a file from this computer: the umbrella's `tools/test desktop-deck` is the other direction.
+  macOS, and on Linux the whole 4,096 a controller takes. The umbrella's `tools/test desktop-deck`
+  reads files from the Linux build by the deck's own file layer, that path among them. No deck
+  has loaded or played one, and the macOS program is not read by it.
   The test of a name that is not UTF-8
   runs on Linux only, since macOS makes none. No test serves a name over 765 bytes:
   APFS holds none over 255, so the server's use of Core's name rule is by reading. No
