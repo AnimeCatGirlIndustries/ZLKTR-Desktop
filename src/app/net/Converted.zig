@@ -2,25 +2,22 @@
 //! large each is before a sample is made, and the converted tracks held in memory
 //! (docs/spec/net.md, "Converted files"; core's docs/spec/audio-form.md).
 //!
-//! A file is served converted when core reads its header, its rate is one a deck takes and
-//! core's conversion takes its length; any other file is served as it is. A converted
-//! file's size is known from its header, its tags and its pictures alone (`plan`), and is
-//! kept by its path and the file's own facts, so a listing reads each file once. A track
-//! is converted when it is opened: one task a track, front to back, into memory of the
-//! file's whole size; a read waits for the bytes it asks until they are made. What is held
-//! is bounded by `limit`: past it the track least recently opened goes first, never one
-//! that is open. A track still being made that nobody has open goes like any other: its
-//! conversion is told to stop.
+//! Which file is converted, and what is written of it, is core's (`audio.form_file`): one
+//! whose header core reads, of a rate a deck takes and a length the form holds. Any other
+//! is served as it is, one in the page form already among them. A converted file's size
+//! is known from its header, its tags and its pictures alone (`plan`), and is kept by its
+//! path and the file's own facts, so a listing reads each file once. A track is converted
+//! when it is opened: one task a track, front to back, into memory of the file's whole
+//! size; a read waits for the bytes it asks until they are made. What is held is bounded
+//! by `limit`: past it the track least recently opened goes first, never one that is open.
+//! A track still being made that nobody has open goes like any other: its conversion is
+//! told to stop.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
 const Mp3 = @import("zlktr_mp3").Decoder;
 
-const audio = core.audio;
-const form = audio.form;
-const form_tags = audio.form_tags;
-const converting = audio.converting;
-const Converting = converting.Converting(Mp3);
+const form_file = core.audio.form_file;
 const Column = core.model.waveform.Column;
 
 const Cache = @This();
@@ -29,9 +26,6 @@ const Cache = @This();
 pub const limit_default: u64 = 2 * 1024 * 1024 * 1024;
 /// Sizes kept, by path; past it all are let go and read again when asked.
 const plans_most = 16 * 1024;
-/// The bytes of a source held while it is converted: far more than a chunk needs of any
-/// file core converts, so a conversion that still waits with this much held has failed.
-const window_bytes = 4 * 1024 * 1024;
 
 io: Io,
 gpa: std.mem.Allocator,
@@ -64,16 +58,8 @@ pub const Key = struct {
     }
 };
 
-/// A converted file before it is made: where its parts lie, and what its mark says of
-/// its source.
-pub const Plan = struct {
-    layout: form.Layout,
-    source: form.Layout.Source,
-
-    pub fn size(self: Plan) u64 {
-        return self.layout.size();
-    }
-};
+/// A converted file before it is made: its size, and what is written of it.
+pub const Plan = form_file.Plan;
 
 const Planned = struct { key: Key, plan: ?Plan };
 
@@ -151,33 +137,15 @@ fn forgetPlans(self: *Cache) void {
     self.plans.clearRetainingCapacity();
 }
 
-/// The fewest bytes a second of MP3 takes: 8 kbit/s, the lowest rate a frame's header names.
-const mp3_second_bytes = 1000;
-
-/// A file's plan from its bytes: its header, its tags and its pictures read once. None for
-/// a file whose header counts more audio than the file can hold: a deck refuses it, and
-/// memory is never taken on a header's word alone.
+/// A file's plan from its bytes, its header, tags and pictures read once: core's. None for
+/// a file served as it is: one in the page form already, or one core does not convert.
 fn planOf(self: *Cache, file: Io.File, st: Io.File.Stat) error{ OutOfMemory, ReadFailed }!?Plan {
+    const room = try self.gpa.create(form_file.Room);
+    defer self.gpa.destroy(room);
     const source: Source = .{ .io = self.io, .file = file };
-    const header = audio.parse(source) catch |e| return if (e == error.ReadFailed) error.ReadFailed else null;
-    if (std.mem.indexOfScalar(u32, &core.constants.audio.file_rates_hz, header.rate()) == null) return null;
-    switch (header) {
-        .pcm => |info| if (info.audio_bytes > st.size -| info.audio_offset) return null,
-        .mp3 => |info| if (info.frames / info.rate > (st.size -| info.audio_offset) / mp3_second_bytes) return null,
-        // a FLAC's frames have no least size to hold its count to
-        .flac => {},
-    }
-    const frames = converting.framesOf(header) orelse return null;
-    const room = try self.gpa.alloc(u8, form_tags.texts_bytes + form_tags.bytes_most);
-    defer self.gpa.free(room);
-    const tag = try form_tags.write(source, st.size, room[0..form_tags.texts_bytes], room[form_tags.texts_bytes..]);
-    var pictures: form_tags.Pictures = .{};
-    while (try pictures.next(source, st.size)) |_| {}
-    const layout: form.Layout = .{ .frames = frames, .tags = @intCast(tag.len), .pictures = pictures.chunkBytes() };
-    if (!layout.fits()) return null;
-    return .{
-        .layout = layout,
-        .source = .{ .converter = core.constants.audio_form.converter_version, .version = versionOf(st), .rate = header.rate(), .frames = header.frames() },
+    return switch (try form_file.planOf(source, st.size, versionOf(st), room)) {
+        .convert => |made| made,
+        .in_form, .as_it_is => null,
     };
 }
 
@@ -371,16 +339,6 @@ pub fn clear(self: *Cache) void {
     self.plans.clearAndFree(self.gpa);
 }
 
-/// What a conversion works in, too large for a stack.
-const Work = struct {
-    converting: Converting = .{},
-    window: [window_bytes]u8 = undefined,
-    chunk: [converting.chunk_bytes]u8 = undefined,
-    rows: [converting.chunk_rows]Column = undefined,
-    texts: [form_tags.texts_bytes]u8 = undefined,
-    tag: [form_tags.bytes_most]u8 = undefined,
-};
-
 /// A track's task: the file made front to back, each part where the plan's layout says.
 fn convert(track: *Track) void {
     const self = track.cache;
@@ -413,105 +371,32 @@ fn publish(self: *Cache, track: *Track, made: u64) bool {
     return going;
 }
 
-/// False when the source is no longer the file the plan was of (by its header, its tags,
-/// its pictures, or its size and time at the end), its bytes fail, or the conversion is
-/// canceled or told to stop.
+/// The file written into the track's bytes, a piece at a time. False when the source is no
+/// longer the file the plan was of (by its header, its tags, its pictures, or its size and
+/// time at the end), its bytes fail, or the conversion is canceled or told to stop.
 fn make(self: *Cache, track: *Track) bool {
     const io = self.io;
     const file = track.file.?;
-    const layout = track.plan.layout;
-    const bytes = track.bytes;
     const source: Source = .{ .io = io, .file = file };
-    const file_bytes = track.facts.size;
-    const work = self.gpa.create(Work) catch return false;
-    defer self.gpa.destroy(work);
-
-    // the file's head, its tags and `data`'s head: all before the first sample
-    const header = audio.parse(source) catch return false;
-    if (converting.framesOf(header) != layout.frames) return false;
-    const audio_at: usize = @intCast(layout.audioOffset());
-    @memset(bytes[0..audio_at], 0);
-    bytes[0..form.head_bytes].* = layout.head(track.plan.source);
-    if (layout.tags != 0) {
-        const tag = form_tags.write(source, file_bytes, &work.texts, &work.tag) catch return false;
-        if (tag.len != layout.tags) return false;
-        const at: usize = @intCast(layout.tagsAt());
-        bytes[at..][0..8].* = layout.tagsHead();
-        @memcpy(bytes[at + 8 ..][0..tag.len], tag);
-    }
-    bytes[audio_at - 8 ..][0..8].* = layout.dataHead();
-    if (!self.publish(track, audio_at)) return false;
-
-    // the audio, a chunk a step, and the waveform's rows as they are finished
-    const waveform_at: usize = @intCast(layout.waveformAt());
-    const rows_at = waveform_at + form.Wave.lead_bytes + form.Wave.overview_bytes;
-    var at = audio_at;
-    var row: usize = 0;
-    var base: u64 = 0;
-    var held: usize = 0;
-    var read_end = false;
-    work.converting.begin(header);
+    // too large for a stack
+    const writing = self.gpa.create(form_file.Writing(Mp3)) catch return false;
+    defer self.gpa.destroy(writing);
+    const rows = self.gpa.alloc(Column, track.plan.rows()) catch return false;
+    defer self.gpa.free(rows);
+    writing.begin(track.plan, rows);
+    // what is after the audio is read once the source is known to be the one opened: a
+    // read of the file's end never answers for a conversion that fails
+    const audio_end = track.plan.layout.waveformAt();
     while (true) {
         io.checkCancel() catch return false;
-        const window: audio.decoding.Window = .{ .bytes = work.window[0..held], .base = base, .file_bytes = file_bytes, .read_end = read_end };
-        switch (work.converting.step(window, &work.chunk, &work.rows)) {
-            .made => |made| {
-                const n = made.frames * form.frame_bytes;
-                @memcpy(bytes[at..][0..n], work.chunk[0..n]);
-                at += n;
-                @memcpy(bytes[rows_at + row * @sizeOf(Column) ..][0 .. made.rows * @sizeOf(Column)], std.mem.sliceAsBytes(work.rows[0..made.rows]));
-                row += made.rows;
-                if (!self.publish(track, at)) return false;
+        switch (writing.step(source)) {
+            .piece => |piece| {
+                @memcpy(track.bytes[@intCast(piece.at)..][0..piece.bytes.len], piece.bytes);
+                if (!self.publish(track, @min(piece.at + piece.bytes.len, audio_end))) return false;
             },
-            .wait => {
-                // what the chunks still to make do not want is let go, and more is read
-                const keep = work.converting.keepFrom();
-                if (keep >= base + held) {
-                    base = @max(base, keep);
-                    held = 0;
-                } else if (keep > base) {
-                    const gone: usize = @intCast(keep - base);
-                    std.mem.copyForwards(u8, work.window[0 .. held - gone], work.window[gone..held]);
-                    base = keep;
-                    held -= gone;
-                }
-                if (held == work.window.len) return false;
-                const got = file.readPositionalAll(io, work.window[held..], base + held) catch return false;
-                read_end = got < work.window.len - held;
-                held += got;
-            },
-            .lost => return false,
             .done => break,
+            .failed => return false,
         }
-    }
-    if (at != waveform_at or row != form.Wave.rows(layout.frames)) return false;
-
-    // after the audio: the waveform's head and overview, then the pictures
-    bytes[waveform_at..][0..form.Wave.lead_bytes].* = layout.waveformHead();
-    @memcpy(bytes[waveform_at + form.Wave.lead_bytes ..][0..form.Wave.overview_bytes], std.mem.sliceAsBytes(&work.converting.overview.columns));
-    if (layout.pictures != 0) {
-        var to: usize = @intCast(layout.picturesAt());
-        const end = to + 8 + @as(usize, @intCast(layout.pictures));
-        bytes[to..][0..8].* = layout.picturesHead();
-        to += 8;
-        var walk: form_tags.Pictures = .{};
-        var head: [form_tags.Picture.head_most]u8 = undefined;
-        // the tag's head says the frames' length, known when they are walked: left room for
-        const tag_head = to;
-        to += 10;
-        while (walk.next(source, file_bytes) catch return false) |picture| {
-            const lead = picture.head(&head);
-            const span = picture.bytes();
-            if (lead.len + span.len > end - to) return false;
-            @memcpy(bytes[to..][0..lead.len], lead);
-            to += lead.len;
-            const n: usize = @intCast(span.len);
-            if ((file.readPositionalAll(io, bytes[to..][0..n], span.offset) catch return false) != n) return false;
-            to += n;
-        }
-        if (to != end) return false;
-        bytes[tag_head..][0..10].* = walk.tagHead();
-        if (to < bytes.len) bytes[to] = 0;
     }
     // a source written in place while it was read is part one file, part another
     const after = file.stat(io) catch return false;

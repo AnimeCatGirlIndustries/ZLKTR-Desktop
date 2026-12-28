@@ -424,9 +424,11 @@ fn wavOf(list: *std.ArrayList(u8), rate: u32, frames: u32, tagged: bool) !void {
 
 /// A FLAC of `count` frames of 4,096 samples, 48,000 Hz, 16 bits, stereo: frame `i` holds
 /// `i + 1` on the left and twice its negative on the right. A tempo and a title in its
-/// comments.
+/// comments, and a cover.
 fn flacOf(list: *std.ArrayList(u8), count: u7) !void {
     const a = testing.allocator;
+    // the front cover: its kind, its type, no description, no size said, nine bytes
+    const picture = "\x00\x00\x00\x03" ++ "\x00\x00\x00\x0aimage/jpeg" ++ "\x00\x00\x00\x00" ++ @as([16]u8, @splat(0)) ++ "\x00\x00\x00\x09\xff\xd8cover\xff\xd9";
     const comments = "\x00\x00\x00\x00" ++ "\x02\x00\x00\x00" ++ "\x07\x00\x00\x00BPM=126" ++ "\x0c\x00\x00\x00TITLE=A song";
     try list.appendSlice(a, "fLaC\x00\x00\x00\x22");
     // the block's least and most samples, a frame's bytes not said; the rate in 20 bits,
@@ -436,8 +438,10 @@ fn flacOf(list: *std.ArrayList(u8), count: u7) !void {
     std.mem.writeInt(u64, &word, @as(u64, 48_000) << 44 | 1 << 41 | 15 << 36 | @as(u64, count) * 4096, .big);
     try list.appendSlice(a, &word);
     try list.appendNTimes(a, 0, 16);
-    try list.appendSlice(a, "\x84\x00\x00" ++ .{comments.len});
+    try list.appendSlice(a, "\x04\x00\x00" ++ .{comments.len});
     try list.appendSlice(a, comments);
+    try list.appendSlice(a, "\x86\x00\x00" ++ .{picture.len});
+    try list.appendSlice(a, picture);
     for (0..count) |i| {
         // fixed blocks, their size in 16 bits at the header's end; two channels, 16 bits;
         // the frame's number, its samples less one, the header's check; each channel a
@@ -452,13 +456,16 @@ fn flacOf(list: *std.ArrayList(u8), count: u7) !void {
     }
 }
 
+/// An ID3v2.3 tag of a tempo and a cover, of odd length.
+const tempo_and_cover = "ID3\x03\x00\x00\x00\x00\x00\x2f" ++ "TBPM\x00\x00\x00\x04\x00\x00\x00126" ++
+    "APIC\x00\x00\x00\x17\x00\x00\x00image/jpeg\x00\x03\x00\xff\xd8cover\xff\xd9";
+
 /// An AIFF at 48,000 Hz of `frames` frames, 16 bits, stereo, the first byte of a sample the
-/// high one: a sawtooth left and half its negative right. A tag holding a tempo after them.
+/// high one: a sawtooth left and half its negative right. `tempo_and_cover` after them.
 fn aiffOf(list: *std.ArrayList(u8), frames: u32) !void {
     const a = testing.allocator;
     var word: [4]u8 = undefined;
-    const tag = "ID3\x03\x00\x00\x00\x00\x00\x0eTBPM\x00\x00\x00\x04\x00\x00\x00126";
-    std.mem.writeInt(u32, &word, @intCast(4 + 26 + 16 + frames * 4 + 8 + tag.len), .big);
+    std.mem.writeInt(u32, &word, @intCast(4 + 26 + 16 + frames * 4 + 8 + tempo_and_cover.len + 1), .big);
     try list.appendSlice(a, "FORM");
     try list.appendSlice(a, &word);
     // two channels, the frames, 16 bits, the rate as an 80-bit float: 48,000 is 0xBB80
@@ -476,17 +483,17 @@ fn aiffOf(list: *std.ArrayList(u8), frames: u32) !void {
         std.mem.writeInt(i16, word[2..4], -@divTrunc(left, 2), .big);
         try list.appendSlice(a, &word);
     }
-    std.mem.writeInt(u32, &word, tag.len, .big);
+    std.mem.writeInt(u32, &word, tempo_and_cover.len, .big);
     try list.appendSlice(a, "ID3 ");
     try list.appendSlice(a, &word);
-    try list.appendSlice(a, tag);
+    try list.appendSlice(a, tempo_and_cover ++ "\x00");
 }
 
-/// An MP3 of `count` frames of silence, MPEG-1 at 128 kbit/s, 44,100 Hz, stereo, after a
-/// tag holding a tempo and the encoder's frame, which counts them.
+/// An MP3 of `count` frames of silence, MPEG-1 at 128 kbit/s, 44,100 Hz, stereo, after
+/// `tempo_and_cover` and the encoder's frame, which counts them.
 fn mp3Of(list: *std.ArrayList(u8), count: u32) !void {
     const a = testing.allocator;
-    try list.appendSlice(a, "ID3\x03\x00\x00\x00\x00\x00\x0eTBPM\x00\x00\x00\x04\x00\x00\x00126");
+    try list.appendSlice(a, tempo_and_cover);
     var frame: [417]u8 = .{ 0xFF, 0xFB, 0x90, 0x00 } ++ @as([413]u8, @splat(0));
     frame[36..44].* = "Xing\x00\x00\x00\x01".*;
     std.mem.writeInt(u32, frame[44..48], count, .big);
@@ -535,7 +542,7 @@ fn pageForm(source: []const u8, version: u32, out: *std.ArrayList(u8)) !void {
     try out.appendSlice(a, rows.items);
     if (count.chunkBytes() != 0) {
         try out.appendSlice(a, &layout.picturesHead());
-        try out.appendSlice(a, &count.tagHead());
+        try out.appendSlice(a, &form_tags.picturesTagHead(count.chunkBytes()));
         var walk: form_tags.Pictures = .{};
         var head: [form_tags.Picture.head_most]u8 = undefined;
         while (try walk.next(from, source.len)) |picture| {
@@ -623,6 +630,16 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     try testing.expectEqualSlices(u8, expected.items, again);
     try testing.expectEqual(@as(u64, expected.items.len), folder.shared.converted.?.heldBytes());
 
+    // a file in the page form already is served as it is, and nothing is made of it
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "made.wav", .data = expected.items });
+    const held = folder.shared.converted.?.heldBytes();
+    try testing.expectEqual(@as(u64, expected.items.len), (try entryOf(&remote, audio, "made.wav")).bytes);
+    var made_path: [96]u8 = undefined;
+    const made_got = try T.readPath(&remote, try std.fmt.bufPrint(&made_path, "{s}/made.wav", .{audio}));
+    defer testing.allocator.free(made_got);
+    try testing.expectEqualSlices(u8, expected.items, made_got);
+    try testing.expectEqual(held, folder.shared.converted.?.heldBytes());
+
     // a file already at a deck's rate, with no tags: its own samples, a zero byte under
     // each, and no chunk of tags or pictures
     var plain_path: [96]u8 = undefined;
@@ -635,7 +652,7 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     }
 }
 
-test "an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps places of, are served in a deck's page form: their bytes core's, their tempo read from what was served" {
+test "an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps places of, are served in a deck's page form: their bytes core's, their tempo and cover read from what was served" {
     const io = testing.io;
     var folder: Folder = undefined;
     try folder.make(io);
@@ -680,6 +697,9 @@ test "an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps plac
         try testing.expectEqual(@as(u64, expected.items.len), listed.bytes);
         try testing.expectEqualSlices(u8, expected.items, got);
         try testing.expectEqual(@as(?u32, 126_000_000), try core.tags.tempo(core.tags.Bytes{ .bytes = got }));
+        var cover: [16]u8 = undefined;
+        var find: core.audio.picture.Find = .of(try core.audio.parse(core.tags.Bytes{ .bytes = got }));
+        try testing.expectEqual(core.audio.picture.Result{ .jpeg = 9 }, find.step(core.tags.Bytes{ .bytes = got }, got.len, &cover));
         const at: usize = @intCast((try core.audio.parse(core.tags.Bytes{ .bytes = got })).audioOffset());
         if (std.mem.endsWith(u8, source.name, "aiff")) {
             const audio_bytes = 55_125 * form.frame_bytes;
