@@ -949,6 +949,57 @@ test "a source appended to or written in place between its open and its conversi
     }
 }
 
+test "a source changed part of the way through its conversion is treated as one changed before it: an append and a write in place fail it, one replaced is converted whole" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(gpa);
+    // a conversion of hundreds of chunks: there is a middle to find
+    try wavOf(&source, 48_000, 2_000_000, false);
+    for ([_]enum { appended, written_in_place, replaced }{ .appended, .written_in_place, .replaced }) |change| {
+        errdefer std.debug.print("the source {s}\n", .{@tagName(change)});
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var cache: Converted = .{ .io = io, .gpa = gpa, .limit = 0 };
+        defer cache.clear();
+        try tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = source.items });
+        const file = try tmp.dir.openFile(io, "song.wav", .{});
+        // written long enough ago that a write now is at another time
+        const written = (try file.stat(io)).mtime.nanoseconds - 10 * std.time.ns_per_s;
+        try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = written } } });
+        const st = try file.stat(io);
+        const track = cache.open("song.wav", st, (try cache.plan(tmp.dir, "song.wav", st, file)).?, file).?;
+
+        // the conversion says each chunk under the cache's lock: with a tenth of it made
+        // and the lock held here, it goes no further than the chunk it is at
+        const tenth = track.size() / 10;
+        var first: [1]u8 = undefined;
+        const begun = track.read(tenth, &first);
+        cache.mutex.lockUncancelable(io);
+        const made = track.made;
+        const making = track.state == .making;
+        const changed: anyerror!void = switch (change) {
+            .appended, .written_in_place => write: {
+                const writer = tmp.dir.openFile(io, "song.wav", .{ .mode = .read_write }) catch |e| break :write e;
+                defer writer.close(io);
+                break :write writer.writePositionalAll(io, "more", if (change == .appended) source.items.len else source.items.len - 4);
+            },
+            .replaced => replace: {
+                tmp.dir.writeFile(io, .{ .sub_path = "new.wav", .data = source.items[0..1000] }) catch |e| break :replace e;
+                break :replace tmp.dir.rename("new.wav", tmp.dir, "song.wav", io);
+            },
+        };
+        cache.mutex.unlock(io);
+        var last: [1]u8 = undefined;
+        const n = track.read(track.size() - 1, &last);
+        cache.close(track);
+        try changed;
+        try testing.expectEqual(@as(?usize, 1), begun);
+        try testing.expect(making and made > tenth and made < @as(u64, 2_000_000) * 147 / 160 * form.frame_bytes);
+        try testing.expectEqual(if (change == .replaced) @as(?usize, 1) else null, n);
+    }
+}
+
 test "two opens of one fid outstanding together leave it one: what the later to finish made is let go, of a converted file and of a folder" {
     const io = testing.io;
     const gpa = testing.allocator;
