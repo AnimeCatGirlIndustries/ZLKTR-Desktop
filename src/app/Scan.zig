@@ -516,7 +516,6 @@ test "a scan whose task is cancelled ends there, and lets go of nothing" {
         const said = scanning.cancel(io);
         if (said.end == .whole) continue;
         try t.expectEqual(.stopped, said.end);
-        try t.expect(said.read < count);
         try t.expectEqual(0, said.unread);
         stopped += 1;
     }

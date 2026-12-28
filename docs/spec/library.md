@@ -92,7 +92,7 @@ file with no title goes by its name, and a text is kept to the 128 bytes that ar
 | Rule | |
 |---|---|
 | Ordered by the column chosen, up or down | a text by core's sort key with its English articles, a number by its size; a file without the value is after all that have it. Files alike are in the order of their roots' uids and then of their paths, so the order is the same at every scan |
-| At most 200,000 files | what is past it is not opened, and is said. A file takes about 370 bytes in all, by the process's memory before and after 50,000 of them |
+| At most 200,000 files | what is past it is not opened, and is said. Files whose folder has another name are let go only at the scan's end, so with near as many held as may be, the next scan takes those that had no room. A file takes about 370 bytes in all, by the process's memory before and after 50,000 of them |
 | A root removed takes its files; one that is away keeps them | |
 
 Nothing is stored, and no row of any table is made: the tables are unsettled in core, and nothing
