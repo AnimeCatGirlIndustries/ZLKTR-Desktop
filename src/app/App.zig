@@ -355,12 +355,13 @@ fn obey(self: *App, command: Command) void {
             self.serve();
         },
         .port => |port| {
+            // kept before anything of the old one is waited for
+            self.kept.port = port;
+            self.keep();
             self.quiet(&self.announcing);
             self.quietServing();
             if (self.listener) |*listener| listener.deinit(io);
             self.listener = null;
-            self.kept.port = port;
-            self.keep();
             self.listen();
             self.serve();
             if (self.kept.interface) |interface| self.announce(interface.slice());

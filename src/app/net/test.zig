@@ -956,7 +956,7 @@ test "a source changed part of the way through its conversion is treated as one 
     defer source.deinit(gpa);
     // a conversion of hundreds of chunks: there is a middle to find
     try wavOf(&source, 48_000, 2_000_000, false);
-    // a conversion that ended before the lock was had says nothing: it is made again
+    // a conversion whose audio was all made before the lock was had says nothing: it is made again
     changes: for ([_]enum { appended, written_in_place, replaced }{ .appended, .written_in_place, .replaced }) |change| for (0..20) |_| {
         errdefer std.debug.print("the source {s}\n", .{@tagName(change)});
         var tmp = testing.tmpDir(.{});
@@ -979,7 +979,7 @@ test "a source changed part of the way through its conversion is treated as one 
         cache.mutex.lockUncancelable(io);
         const made = track.made;
         const making = track.state == .making;
-        const track_bytes = track.size();
+        const audio_end = track.plan.layout.waveformAt();
         const changed: anyerror!void = switch (change) {
             .appended, .written_in_place => write: {
                 const writer = tmp.dir.openFile(io, "song.wav", .{ .mode = .read_write }) catch |e| break :write e;
@@ -997,8 +997,8 @@ test "a source changed part of the way through its conversion is treated as one 
         cache.close(track);
         try changed;
         try testing.expectEqual(@as(?usize, 1), begun);
-        if (!making) continue;
-        try testing.expect(made > tenth and made < track_bytes);
+        if (!making or made >= audio_end) continue;
+        try testing.expect(made > tenth);
         try testing.expectEqual(if (change == .replaced) @as(?usize, 1) else null, n);
         continue :changes;
     } else return error.NeverCaughtPartWay;
@@ -1045,6 +1045,11 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
             const read = cache.plans.count();
             cache.mutex.unlock(io);
             if (read >= 5) break;
+            conn.lock();
+            const under_way = host.table[audio].busy != 0;
+            conn.unlock();
+            // ended with fewer read: it failed, and would pass for one that was stopped
+            if (!under_way) return error.ListingFailed;
             try io.sleep(.fromMicroseconds(100), .awake);
         }
         host.workers.cancel(io);

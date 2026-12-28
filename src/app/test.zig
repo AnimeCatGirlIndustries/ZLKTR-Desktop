@@ -341,6 +341,56 @@ test "a stop waits so long and no longer for what does not answer, and says what
     try testing.expect(none == null);
 }
 
+test "a new port and a new shared folder are kept before the old one's connections are waited for" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    const folder = try music.real(io);
+    try shell.start();
+    try shell.hear("listening on port");
+    var line: [1100]u8 = undefined;
+    kinds: for ([_]enum { port, share }{ .port, .share }) |kind| {
+        errdefer std.debug.print("the new {s}\n", .{@tagName(kind)});
+        // the owner held where it counts the connections it is about to close. A tick
+        // that came first holds it before the command instead: that says nothing, and
+        // another value is asked for
+        for (1..20) |attempt| {
+            var name: [8]u8 = undefined;
+            const sub = try std.fmt.bufPrint(&name, "{d}", .{attempt});
+            try music.tmp.dir.createDirPath(io, sub);
+            shell.app.shared.mutex.lockUncancelable(io);
+            const posted = shell.post(switch (kind) {
+                .port => try std.fmt.bufPrint(&line, "port {d}", .{attempt}),
+                .share => try std.fmt.bufPrint(&line, "share {s}/{d}", .{ folder, attempt }),
+            });
+            const reached = for (0..200) |_| {
+                if (shell.app.doing.load(.acquire) == .closing_connections) break true;
+                io.sleep(.fromMilliseconds(5), .awake) catch {};
+            } else false;
+            const kept = Store.load(io, shell.data.dir);
+            shell.app.shared.mutex.unlock(io);
+            try posted;
+            // done with before the next is asked for: it is not seen in this one's place
+            try shell.hear(switch (kind) {
+                .port => try std.fmt.bufPrint(&line, "on port {d}", .{attempt}),
+                .share => try std.fmt.bufPrint(&line, "audio: {s}/{d}", .{ folder, attempt }),
+            });
+            if (!reached) continue;
+            switch (kind) {
+                .port => try testing.expectEqual(attempt, (try kept).port),
+                .share => {
+                    const share = (try kept).share orelse return error.NotKept;
+                    try testing.expect(std.mem.eql(u8, std.fs.path.basenamePosix(share.slice()), sub));
+                },
+            }
+            continue :kinds;
+        }
+        return error.NeverHeld;
+    }
+}
+
 test "a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);
