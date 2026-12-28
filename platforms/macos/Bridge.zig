@@ -30,10 +30,12 @@ const Running = struct {
     application: app.App,
     owner: Io.Future(Io.Cancelable!void),
     wake: *const fn () callconv(.c) void,
+    /// `zl_close` was called: an application it gave up waiting for wakes nobody.
+    closed: std.atomic.Value(bool) = .init(false),
 
     fn woke(context: *anyopaque) void {
         const self: *Running = @ptrCast(@alignCast(context));
-        self.wake();
+        if (!self.closed.load(.acquire)) self.wake();
     }
 };
 
@@ -53,6 +55,7 @@ export fn zl_open(data: [*c]const u8, len: usize, loopback: bool, wake: c.ZlWake
     self.log_file = .init(.stderr(), io, &self.log_buffer);
     self.log = .{ .io = io, .writer = &self.log_file.interface };
     self.wake = wake.?;
+    self.closed = .init(false);
     self.application.init(io, gpa, .{
         .context = self,
         .wake = Running.woke,
@@ -74,7 +77,12 @@ export fn zl_close() void {
     running = null;
     const io = self.threaded.io();
     // The owner stops what it started and waits for it before its task ends.
-    self.owner.cancel(io) catch {};
+    if (self.application.end(&self.owner, app.App.stop_most)) |what| {
+        self.closed.store(true, .release);
+        self.log.print("zlktr: ended without waiting longer for {s}\n", .{what}) catch {};
+        // the task that waits still uses all of this, so it stays until the process ends
+        return;
+    }
     self.data.close(io);
     self.threaded.deinit();
     gpa.destroy(self);

@@ -37,7 +37,8 @@ moved. Nothing else writes that state.
 | `App.post` copies the command and returns at once | a command holds its text inside itself. False when the mailbox is full: the shell says the command was not taken |
 | The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one | it opens the shared folder and writes its own store itself, and waits on nothing else |
 | A task's message waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
-| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing and, but for a rare meeting with a task that is posting, what is already in its mailbox are finished first, a save among it. A shared folder on a volume that does not answer holds it until the volume does. Then the mailbox is closed, every task cancelled and waited for, the listener and the folder closed |
+| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing is finished first, a save among it. Then the mailbox is closed, what was already in it is carried out, every task is cancelled and waited for, the listener and the folder are closed |
+| A stop is waited for up to 5 s (`App.end`, `stop_most`) | what does not answer (a shared folder's volume) cannot be interrupted, so the shell says what was waited for, frees nothing the waiting task uses, and ends the process. What was asked after it is not done |
 
 ## Commands
 
@@ -147,6 +148,8 @@ application does not choose again.
 | `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `share`; a refusal in words; the same uid, name and share at a second run |
 | settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough |
 | told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
+| commands posted before a stop are carried out, though the stop meets the mailbox while another task has it | a name posted before a stop is in the file |
+| a stop waits so long and no longer for what does not answer, and says what that was | with a listener that is not made standing for what does not answer; no test has a volume that does not |
 | a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
 | the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`, both also at a path of 4,096 bytes, whose facts are whole in an event cut in its path; a wrong key refused; serving through discovery's retries |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |

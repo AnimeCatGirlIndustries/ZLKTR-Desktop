@@ -66,7 +66,7 @@ and says as lines on standard output. It has no flags and decides nothing.
 | Behaviour | |
 |---|---|
 | Its files | the directory the environment's `ZLKTR_DATA` names, made if it is not there. With none named the process says so and exits 2 |
-| Ending | a `quit` line, or SIGINT or SIGTERM, whether or not its input is still open: what was said before it is written, what is said while the application stops may not be, and the status is 0. The end of the input does not end it: a script may say what it wants and leave the application serving |
+| Ending | a `quit` line, or SIGINT or SIGTERM, whether or not its input is still open: what was said before it is written, what is said while the application stops may not be, and the status is 0. An application that has not stopped after 5 s is not waited for longer: standard error says what it was at, and the status is 1. The end of the input does not end it: a script may say what it wants and leave the application serving |
 | What it serves and announces at the start | what `desktop.conf` in that directory holds, so a check writes that file and starts the process |
 | The log | the process's standard error: the trace's lines |
 
@@ -101,7 +101,7 @@ the settings and signing are in [macos.md](macos.md).
 | Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes |
 | A field being typed in | is not overwritten by what is published until the person is done with it. Return posts what was typed when it differs from what is published, each time it is pressed. Leaving the field posts it too, unless that text was posted already, and the field then shows what is published |
 | Controls | every command's control is always offered, and the application says when it cannot be done. `Pair…` alone waits for a row that has an address and for no pairing under way, which are the command's own arguments |
-| Quitting | the program's end stops the application first, in order |
+| Quitting | the program's end stops the application first, in order, and waits for it up to 5 s; then standard error says what was still waited for, and the program ends |
 | Its files | `~/Library/Application Support/ZLKTR`, or the directory the environment's `ZLKTR_DATA` names, as for the headless shell |
 | The log | the process's standard error: the trace's lines |
 

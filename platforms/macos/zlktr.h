@@ -92,7 +92,9 @@ typedef void (*ZlWake)(void);
 const char *zl_open(const char *data, size_t len, bool loopback, ZlWake wake);
 
 /* Stops it in order: the announcement withdrawn, connections closed, every task ended.
- * `wake` is not called after this returns. Nothing happens when none is open. */
+ * `wake` is not called after this returns. Nothing happens when none is open. It waits up
+ * to five seconds; an application that has not stopped by then, for a volume that does not
+ * answer, is left as it is, which is said on standard error, and the process is to end. */
 void zl_close(void);
 
 /* ---- commands, published state and events */

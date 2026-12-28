@@ -290,6 +290,57 @@ test "told to stop while it is busy, the application first keeps what it was kee
     try testing.expectEqualStrings("test0", kept.interface.?.slice());
 }
 
+test "commands posted before a stop are carried out, though the stop meets the mailbox while another task has it" {
+    const io = testing.io;
+    listen_reached = .unset;
+    listen_go = .unset;
+    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = heldListener });
+    defer shell.close();
+    try shell.start();
+    listen_reached.waitUncancelable(io);
+    try shell.post("name Late");
+    // held as a task that posts holds it: the owner then waits for the mailbox itself, and
+    // is told to stop there
+    const mailbox = &shell.app.mailbox.type_erased.mutex;
+    mailbox.lockUncancelable(io);
+    var stopped: Io.Event = .unset;
+    var stopping = try io.concurrent(stopOwner, .{ &shell, &stopped });
+    // time for the owner to come to it: too little of it passes, and does not fail
+    try io.sleep(.fromMilliseconds(50), .awake);
+    listen_go.set(io);
+    try io.sleep(.fromMilliseconds(50), .awake);
+    mailbox.unlock(io);
+    stopping.await(io);
+    shell.active = false;
+    testing.allocator.destroy(shell.app);
+    try testing.expectEqualStrings("Late", (try Store.load(io, shell.data.dir)).name.slice());
+}
+
+test "a stop waits so long and no longer for what does not answer, and says what that was" {
+    const io = testing.io;
+    listen_reached = .unset;
+    listen_go = .unset;
+    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = heldListener });
+    defer shell.close();
+    try shell.start();
+    listen_reached.waitUncancelable(io);
+    // held until this test lets it go, so no bound is too short for a slow host
+    const abandoned = shell.app.end(&shell.owner, .fromMilliseconds(20));
+    listen_go.set(io);
+    shell.app.ending.await(io);
+    shell.active = false;
+    testing.allocator.destroy(shell.app);
+    try testing.expectEqualStrings("listening on the port", abandoned.?);
+
+    // one that nothing holds is waited for to its end
+    listen_reached = .unset;
+    try shell.start();
+    const none = shell.app.end(&shell.owner, .fromSeconds(60));
+    shell.active = false;
+    testing.allocator.destroy(shell.app);
+    try testing.expect(none == null);
+}
+
 test "a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);

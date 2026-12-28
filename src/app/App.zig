@@ -54,10 +54,44 @@ const Known = struct {
     heard: bool = false,
 };
 
+/// What the owner is at that may take as long as something outside takes: said when a stop
+/// has waited for it long enough.
+const Doing = enum(u8) {
+    working,
+    listening,
+    opening_folder,
+    keeping_settings,
+    ending_tasks,
+    withdrawing,
+    closing_connections,
+    closing_folder,
+
+    fn words(self: Doing) []const u8 {
+        return switch (self) {
+            .working => "a command under way",
+            .listening => "listening on the port",
+            .opening_folder => "opening the shared folder",
+            .keeping_settings => "writing the settings",
+            .ending_tasks => "ending what was asked of other devices",
+            .withdrawing => "withdrawing the announcement",
+            .closing_connections => "closing the connections that read the shared folder",
+            .closing_folder => "closing the shared folder",
+        };
+    }
+};
+
+/// The longest a shell waits for the application to stop. A stop that waits for nothing
+/// outside takes well under a second.
+pub const stop_most: Io.Duration = .fromSeconds(5);
+
 io: Io,
 gpa: std.mem.Allocator,
 host: Host,
 options: Options,
+doing: std.atomic.Value(Doing) = .init(.working),
+/// The owner's task has ended; and the task that waits for that.
+ended: Io.Event = .unset,
+ending: Io.Future(void) = .{ .any_future = null, .result = {} },
 /// What a shell reads.
 state: State = .{},
 
@@ -192,13 +226,49 @@ pub fn run(self: *App) Io.Cancelable!void {
     }
 }
 
+/// Tells the owner, whose task is `owner`, to stop, and waits for it up to `most`. Null
+/// when it has stopped. Otherwise the words for what it still waits for, a volume that does
+/// not answer for one: no task can be taken out of a system call that does not return. The
+/// application, its `io` and its files' directory are then still in use, so the caller
+/// leaves all of them as they are and ends the process.
+pub fn end(self: *App, owner: *Io.Future(Io.Cancelable!void), most: Io.Duration) ?[]const u8 {
+    const io = self.io;
+    self.ending = io.concurrent(cancelOwner, .{ self, owner }) catch {
+        // no task to wait beside: the wait has no bound
+        owner.cancel(io) catch {};
+        return null;
+    };
+    self.ended.waitTimeout(io, .{ .duration = .{ .raw = most, .clock = .awake } }) catch |e| switch (e) {
+        error.Timeout => return self.doing.load(.acquire).words(),
+        error.Canceled => io.recancel(),
+    };
+    self.ending.await(io);
+    return null;
+}
+
+fn cancelOwner(self: *App, owner: *Io.Future(Io.Cancelable!void)) void {
+    owner.cancel(self.io) catch {};
+    self.ended.set(self.io);
+}
+
+/// The owner is at `what` until the value given back is put back.
+fn at(self: *App, what: Doing) Doing {
+    return self.doing.swap(what, .acq_rel);
+}
+
 fn stop(self: *App) void {
     const io = self.io;
+    // nothing more is taken, and what was taken before is carried out
     self.mailbox.close(io);
+    while (self.mailbox.getOneUncancelable(io)) |message| self.take(message) else |_| {}
     self.gathering.store(true, .release);
+    _ = self.at(.ending_tasks);
     self.tasks.cancel(io);
+    _ = self.at(.withdrawing);
     self.announcing.cancel(io);
+    _ = self.at(.closing_connections);
     self.serving.cancel(io);
+    _ = self.at(.closing_folder);
     if (self.listener) |*listener| listener.deinit(io);
     self.listener = null;
     if (self.shared.root) |root| root.close(io);
@@ -334,6 +404,8 @@ const Opened = struct { root: Io.Dir, real: State.Path };
 /// A folder to share, opened; said and null when it cannot be.
 fn open(self: *App, path: []const u8) ?Opened {
     const io = self.io;
+    const before = self.at(.opening_folder);
+    defer _ = self.at(before);
     var root = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |e| {
         self.say("cannot share: {s}, {s}", .{ @errorName(e), path });
         return null;
@@ -354,6 +426,8 @@ fn shareIs(self: *App, opened: Opened) void {
 }
 
 fn listen(self: *App) void {
+    const before = self.at(.listening);
+    defer _ = self.at(before);
     const port = self.kept.port;
     const address: Io.net.IpAddress = if (self.options.loopback) .{ .ip4 = .loopback(port) } else .{ .ip4 = .unspecified(port) };
     // never with `std.Io`'s `reuse_address`: it lets a second server share the port
@@ -404,6 +478,8 @@ fn quiet(self: *App, group: *Io.Group) void {
 }
 
 fn quietServing(self: *App) void {
+    const before = self.at(.closing_connections);
+    defer _ = self.at(before);
     const were = self.shared.connections();
     self.quiet(&self.serving);
     if (were != 0) self.say("{d} connections closed", .{were});
@@ -411,6 +487,8 @@ fn quietServing(self: *App) void {
 
 fn keep(self: *App) void {
     if (self.unread) |e| return self.say("settings not kept: those there were not read ({s})", .{@errorName(e)});
+    const before = self.at(.keeping_settings);
+    defer _ = self.at(before);
     Store.save(self.io, self.host.data, &self.kept) catch |e| self.say("settings not kept: {s}", .{@errorName(e)});
 }
 

@@ -26,6 +26,11 @@ pub fn main(process: std.process.Init) !u8 {
 
     var owner = try io.concurrent(app.App.run, .{application});
     const status = shell.run(application);
-    owner.cancel(io) catch {};
+    if (application.end(&owner, app.App.stop_most)) |what| {
+        log.print("zlktr: ended without waiting longer for {s}\n", .{what}) catch {};
+        // the task that waits still uses all of this: nothing is let go but by the
+        // process's end
+        std.process.exit(1);
+    }
     return status;
 }
