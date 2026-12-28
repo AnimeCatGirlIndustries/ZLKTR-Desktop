@@ -985,6 +985,10 @@ test "the tree's own: a walk of several names, an open to read alone, device's l
     try testing.expectEqual(1, host.walk(Host.tree_root, Host.tree_root, &.{ "device", ".." }, &qids, undefined).done.count);
     try testing.expectEqual(core.Refusal.not_a_directory, host.walk(Host.tree_root, device.node, &.{".."}, &qids, undefined).refused);
 
+    // a client attached to a library stays in it
+    try testing.expectEqual(2, host.walk(Host.library_root, Host.library_root, &.{ "..", ".." }, &qids, undefined).done.count);
+    for (qids[0..2]) |qid| try testing.expectEqual(ninep.tree.qid(.library), qid);
+
     for ([_]u8{ p.open_mode.read, p.open_mode.exec }) |mode|
         try testing.expectEqual(ninep.tree.qid(.device), host.open(device.node, mode, undefined).done.qid);
     for ([_]u8{ p.open_mode.write, p.open_mode.rdwr, p.open_mode.trunc, p.open_mode.rclose }) |mode|
