@@ -107,7 +107,8 @@ the settings and signing are in [macos.md](macos.md).
 | Its files | `~/Library/Application Support/ZLKTR`, or the directory the environment's `ZLKTR_DATA` names, as for the headless shell |
 | The log | the process's standard error: the trace's lines |
 
-The window:
+The window has three panes one above another, each with a divider to move: this computer, which
+scrolls since the folders are as many as a person adds, the devices, and the activity.
 
 | Part | Shows | Posts |
 |---|---|---|

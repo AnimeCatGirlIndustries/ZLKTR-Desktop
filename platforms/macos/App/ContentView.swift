@@ -3,21 +3,21 @@ import SwiftUI
 /// The window (docs/spec/shell.md, The window): this computer, the devices, the activity.
 struct ContentView: View {
     var body: some View {
-        VStack(spacing: 0) {
+        VSplitView {
+            // Scrolls: the folders are as many as the person adds.
             ThisComputerView()
-            Divider()
-            VSplitView {
-                DevicesView()
-                    .frame(minHeight: 140)
-                ActivityView()
-                    .frame(minHeight: 120)
-            }
+                .frame(minHeight: 200, idealHeight: 400)
+                .layoutPriority(1)
+            DevicesView()
+                .frame(minHeight: 140)
+            ActivityView()
+                .frame(minHeight: 120)
         }
         .frame(minWidth: 640, minHeight: 520)
     }
 }
 
-/// This computer: its name, what it shares, where it is announced, its pairing code.
+/// This computer: its name, the folders it serves, where it is announced, its pairing code.
 struct ThisComputerView: View {
     @Environment(Engine.self) private var engine
     @State private var name = ""
@@ -105,8 +105,6 @@ struct ThisComputerView: View {
             }
         }
         .formStyle(.grouped)
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// A folder's path as the system names it: the panel's ends with a slash.
