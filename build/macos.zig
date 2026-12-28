@@ -77,7 +77,7 @@ pub const Xcode = struct {
         \\"$@" >"$log" 2>&1
         \\status=$?
         \\if [ $status != 0 ]; then
-        \\    grep -E "error:|Test Case .* failed|^\s*Executed [0-9]+ tests" "$log" | grep -v "DVT\|CoreDevice\|CoreSimulator" | sort -u
+        \\    grep -E "error:|Test Case .* failed|^\s*Executed [0-9]+ tests" "$log" | grep -v "DVT\|CoreDevice\|CoreSimulator\|NSCocoaErrorDomain" | sort -u
         \\    echo "xcodebuild test failed: see $log" >&2
         \\    exit $status
         \\fi
@@ -168,6 +168,11 @@ pub const Xcode = struct {
         const tests = b.addSystemCommand(&.{ "/bin/sh", "-c", run_tests, "test" });
         tests.addDirectoryArg(cached(derived));
         x.xcodebuild(tests, "test", "Debug");
+        // Without the linker's map to the object files. At a failure XCTest, inside the
+        // program, looks up the call stack's names and opens the files such a map names.
+        // On an external drive macOS asks a person first, and the run waits on that
+        // answer with nothing said. A failure's own file and line come from the test.
+        tests.addArg("OTHER_LDFLAGS=$(inherited) -Wl,-S");
         tests.step.dependOn(built);
         return &tests.step;
     }
