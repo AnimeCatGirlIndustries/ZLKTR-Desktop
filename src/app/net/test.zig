@@ -1014,12 +1014,17 @@ test "a source changed part of the way through its conversion is treated as one 
         cache.mutex.unlock(io);
         var last: [1]u8 = undefined;
         const n = track.read(track.size() - 1, &last);
+        cache.mutex.lockUncancelable(io);
+        const readable = track.made;
+        cache.mutex.unlock(io);
         cache.close(track);
         try changed;
         try testing.expectEqual(@as(?usize, 1), begun);
         if (!making or made >= audio_end) continue;
         try testing.expect(made > tenth);
         try testing.expectEqual(if (change == .replaced) @as(?usize, 1) else null, n);
+        // nothing after the audio was ever to be read of one that failed
+        if (change != .replaced) try testing.expectEqual(audio_end, readable);
         continue :changes;
     } else return error.NeverCaughtPartWay;
 }

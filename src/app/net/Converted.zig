@@ -286,7 +286,7 @@ fn makeRoom(self: *Cache, more: u64) void {
 }
 
 /// With the lock held: a track no fid holds, out of the cache now when it is whole. One
-/// still being made is marked failed, which its task sees when it next makes audio, or
+/// still being made is marked failed, which its task sees at the next piece it makes, or
 /// at its end: the task then takes it out.
 fn letGo(self: *Cache, track: *Track) void {
     if (track.state == .making) track.state = .failed else self.drop(track);

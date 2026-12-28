@@ -21,7 +21,7 @@ around them and what it asks core to hold.
 | The database as ops handed over and results taken later | core, the service | planned |
 | Migration, compaction, what is worked out from plays, a drive checked | core `library_admin` | planned |
 | Decoding; a file converted to the engine's rate; the overview and detail waveforms | core `audio.pcm`, `audio.flac`, the module `zlktr_mp3`; `audio.convert`; `audio.waveform` | built |
-| A file served in a deck's page form | core `audio.form`, `audio.converting`, `audio.form_tags`; the serving and the tracks held are the desktop's ([net.md](net.md#converted-files)) | built |
+| A file served in a deck's page form | core `audio.form_file`, over `audio.form`, `audio.converting` and `audio.form_tags`; the serving and the tracks held are the desktop's ([net.md](net.md#converted-files)) | built |
 | A directory's names, in order and bounded, its pages read from them | core `listing.Window` | built |
 | The tracks as columns | core, the track store | proposed |
 | Walking a root; reading a file's bytes; which thread turns a service; jobs and their progress; drives arriving and leaving; folder access | the desktop | this document |
