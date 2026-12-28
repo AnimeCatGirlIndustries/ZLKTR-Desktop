@@ -75,7 +75,7 @@ walk a folder ─► for each regular file with a name core reads as audio (`imp
 | A file or a folder that cannot be read is said | how many, and the first. What was known of a file stays, with core's word `read_failed`, and it is read at the next scan whatever its time; what lies below a folder not read stays as it was |
 | A file is gone only when a whole walk did not meet it | not after a scan that was stopped, and not for a root that is away: at the end of a walk the root's path is asked whether the folder there is the one walked, since one deleted lists as empty. A file or folder gone between its folder's read and its own is passed over |
 | A file core refuses is in the table | with core's word, so the person sees why a controller will not load it. A tag that does not hold together refuses nothing: the audio stands without its text |
-| A volume mounted at a folder below a root is walked as any folder, as it is served | the root's path alone is asked about at the end, so with that volume gone its files are gone from the table at the next scan, and back at the one after its return. Before files have rows in a store, a walk has to tell such a volume from its root's |
+| A volume mounted at a folder below a root is walked as any folder, as it is served | the root's path alone is asked about at the end, so with that volume unmounted its files are gone from the table at the next scan, and back at the one after its return. Before files have rows in a store, a walk has to tell such a volume from its root's |
 | A scan never runs on the main thread or the owner | what is served is not waited for by it, nor it by what is served |
 
 What import takes later is core's own (`import.trackRow`, `import.fileRow`): the scan reads a file
