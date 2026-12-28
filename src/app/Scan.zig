@@ -355,8 +355,6 @@ test "a scan reads each audio file of the root's folders once, and again only wh
 }
 
 test "a file and a folder that cannot be read are said, and what was known of them stays" {
-    // the first user reads whatever its mode says
-    if (std.c.geteuid() == 0) return error.SkipZigTest;
     const io = t.io;
     var bench = try Bench.make();
     defer bench.close();
@@ -370,6 +368,11 @@ test "a file and a folder that cannot be read are said, and what was known of th
     try dir.setFilePermissions(io, "a.wav", .fromMode(0), .{});
     try dir.setFilePermissions(io, "shut", .fromMode(0), .{});
     defer dir.setFilePermissions(io, "shut", .fromMode(0o755), .{}) catch {};
+    // the first user reads whatever a mode says
+    if (dir.openFile(io, "a.wav", .{})) |open| {
+        open.close(io);
+        return error.SkipZigTest;
+    } else |_| {}
     var said = bench.scan(false);
     try t.expectEqual(.whole, said.end);
     try t.expectEqual(2, said.unread);

@@ -632,14 +632,13 @@ test "a name that is not 9P's text is left out of a listing, which a client read
     try testing.expectEqualStrings("a.txt", found[0]);
 }
 
-test "a path is served as far as this system opens one: a name at the limit is listed and opens, one a byte past it is neither listed nor walked" {
+test "a path is served as far as this system opens one and a controller can ask for it: a name at the limit is listed and opens, one a byte past it is neither listed nor walked" {
     const io = testing.io;
-    const limit = Serve.path_max;
-    // the client's own path holds the library's and the root's 33 bytes before it and is held
-    // to Core's cap
-    if (limit + 33 > core.constants.files.path_bytes) return error.SkipZigTest;
-    // the limit is the system's own: its longest path, less the byte that ends it
-    try testing.expectEqual(std.fs.max_path_bytes - 1, limit);
+    // a client's path has `lib/`, the library, `audio/` and the root's name before the file's, 33
+    // bytes here, and all of it is held to Core's cap; the system's own limit is its longest
+    // path, less the byte that ends it. macOS has the shorter of the two, Linux has not
+    const most = core.constants.files.path_bytes;
+    const limit = @min(std.fs.max_path_bytes - 1, most - 33);
     var folder: Folder = undefined;
     try folder.make(io);
     defer folder.close(io);
@@ -688,13 +687,16 @@ test "a path is served as far as this system opens one: a name at the limit is l
     try testing.expectEqual(@as(usize, 1), try names(listing, &found));
     try testing.expectEqualStrings(&at_limit, found[0]);
 
-    const got = try T.readPath(&remote, try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &at_limit }));
+    const longest = try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &at_limit });
+    try testing.expectEqual(33 + limit, longest.len);
+    const got = try T.readPath(&remote, longest);
     defer testing.allocator.free(got);
     try testing.expectEqualStrings("in", got);
-    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &past_limit })));
-    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
-    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], &folder_past })));
-    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
+    // where a client's own path has room for them, they are asked for
+    if (33 + limit + 7 <= most) for ([_][]const u8{ &past_limit, &folder_past }) |past| {
+        try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], past })));
+        try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
+    };
 
     try testing.expectError(error.Canceled, server.cancel(io));
 }
