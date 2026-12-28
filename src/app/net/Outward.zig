@@ -148,7 +148,7 @@ fn reach(shared: *Serve.Shared, peer: ?Uid, address: Io.net.IpAddress, proof: ni
 }
 
 /// The connect, given up at `by`. Null when it is over: `held` has why, and `said` what the
-/// system said. The system's own limit is over a minute, and `std.Io`'s is not built in Zig
+/// system said. The system's own limit is far longer, and `std.Io`'s is not built in Zig
 /// 0.17.1: the connect is a task, waited for by an event and then canceled. (`Io.Select`
 /// over the connect and a sleep loses this task's own cancelation there: about one in
 /// twenty-six was never seen, and the timed read after it ran to its limit.)
