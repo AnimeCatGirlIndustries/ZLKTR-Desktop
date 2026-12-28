@@ -28,6 +28,10 @@ struct ThisComputerView: View {
 
     var body: some View {
         Form {
+            if !engine.this.unkept.isEmpty {
+                Label("Settings: \(engine.this.unkept)", systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             TextField("Name", text: $name)
                 .focused($typingName)
                 .onSubmit { postName(asked: true) }

@@ -17,6 +17,7 @@ test {
     _ = @import("Command.zig");
     _ = State;
     _ = @import("Store.zig");
+    _ = @import("value.zig");
     _ = net.Discovery;
     _ = @import("net/Serve.zig");
     _ = @import("net/test.zig");

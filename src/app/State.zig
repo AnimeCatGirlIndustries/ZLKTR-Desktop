@@ -13,6 +13,7 @@ pub const Name = Text(core.discovery.name_most);
 pub const Path = Text(1024);
 /// A path in another device's tree: as long as any device holds one.
 pub const TreePath = Text(core.constants.files.path_bytes);
+pub const Unkept = Text(200);
 pub const Interface = Text(std.Io.net.Interface.Name.max_len);
 
 /// A uid as text, for a shell's line: the published sections hold a uid as its number, and
@@ -37,6 +38,8 @@ pub const This = struct {
     /// The address announced, while announced.
     address: [4]u8 = @splat(0),
     discovery: enum(u8) { off, announced, retrying } = .off,
+    /// Why nothing is kept in this run, in words; empty while what is set is kept.
+    unkept: Unkept = .{},
 };
 
 /// The folder served.

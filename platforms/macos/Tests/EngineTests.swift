@@ -10,7 +10,7 @@ final class EngineTests: XCTestCase {
     override func setUp() async throws {
         data = FileManager.default.temporaryDirectory.appending(path: "zlktr-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
-        try "port = 0\ninterface =\n".write(to: data.appending(path: "desktop.conf"), atomically: true, encoding: .utf8)
+        try "uid = 00000000000000d0\nport = 0\ninterface =\n".write(to: data.appending(path: "desktop.conf"), atomically: true, encoding: .utf8)
     }
 
     override func tearDown() async throws {
@@ -50,6 +50,14 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(again.this.uid, uid)
         XCTAssertEqual(again.this.name, "Booth")
         try await until("the folder shared again") { !again.share.folder.isEmpty }
+    }
+
+    func testAWrongLineOfTheSettingsIsShownForAsLongAsItIsThere() async throws {
+        try "uid = 00000000000000d0\nport = 0\ninterface =\nnonsense\n".write(to: data.appending(path: "desktop.conf"), atomically: true, encoding: .utf8)
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        defer { engine.close() }
+        try await until("the line named") { engine.this.unkept.hasPrefix("line 4 of desktop.conf is no setting") }
     }
 
     func testALineThatIsNoCommandIsShownWithWhy() {

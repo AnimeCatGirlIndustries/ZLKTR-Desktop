@@ -26,6 +26,8 @@ struct This: Equatable {
     var interface = ""
     var address = ""
     var discovery = Discovery.off
+    /// Why nothing set is kept in this run; empty while it is.
+    var unkept = ""
 
     init() {}
 
@@ -36,6 +38,7 @@ struct This: Equatable {
         interface = text(c.ifname, c.ifname_len)
         address = ZLKTR.address(c.address)
         discovery = Discovery(rawValue: c.discovery) ?? .off
+        unkept = text(c.unkept, c.unkept_len)
     }
 }
 

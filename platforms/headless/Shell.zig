@@ -5,6 +5,7 @@
 //!
 //!     event N TEXT           one thing that happened, numbered from 1
 //!     this ...               this computer: uid, name, port, interface, address, discovery
+//!     unkept TEXT            why nothing set is kept in this run, after `this`, while so
 //!     share ...              the folder served, its library's name, connections
 //!     devices N              then a `device` line each: uid, kind, name, address, heard, paired
 //!     networks N             then a `network` line each: the interface's name and its address
@@ -129,7 +130,8 @@ fn commands(application: *app.App, input: *Io.Reader, out: *app.net.Log) anyerro
         const text = std.mem.trim(u8, line, " \t\r");
         if (text.len == 0) continue;
         if (std.mem.eql(u8, text, "quit")) return true;
-        const command = app.Command.parse(text) catch |e| {
+        // the line as it came, without its end, `\n` or `\r\n`: a folder's path runs to there
+        const command = app.Command.parse(if (line[line.len - 1] == '\r') line[0 .. line.len - 1] else line) catch |e| {
             try out.print("refused {s}: {s}\n", .{ text, app.Command.explain(e) });
             continue;
         };
@@ -181,6 +183,7 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
                 if (this.interface.len != 0) this.interface.slice() else "none", this.address[0],   this.address[1],
                 this.address[2],                                                 this.address[3],   @tagName(this.discovery),
             });
+            if (this.unkept.len != 0) try out.print("unkept {s}\n", .{this.unkept.slice()});
         } else self.woken.set(self.io);
     }
     if (state.share.generation() != seen.share) {
@@ -228,6 +231,33 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
     }
 }
 
+test "why nothing is kept is written after this computer's line, and nothing of it while what is set is kept" {
+    const t = std.testing;
+    const io = t.io;
+    for ([_]struct { []const u8, ?[]const u8 }{
+        .{ "", null },
+        .{ "nonsense\n", "unkept line 3 of desktop.conf is no setting." },
+    }) |case| {
+        var data = t.tmpDir(.{});
+        defer data.cleanup();
+        var buffer: [64]u8 = undefined;
+        try data.dir.writeFile(io, .{ .sub_path = "desktop.conf", .data = try std.fmt.bufPrint(&buffer, "uid = 00000000000000d0\nport = 0\n{s}", .{case[0]}) });
+        var shell: Shell = .{ .io = io, .data = data.dir };
+        const application = try t.allocator.create(app.App);
+        defer t.allocator.destroy(application);
+        // what it publishes before it runs is enough
+        application.init(io, t.allocator, shell.host(), .{ .loopback = true });
+        var bytes: [4096]u8 = undefined;
+        var writer: Io.Writer = .fixed(&bytes);
+        var out: app.net.Log = .{ .io = io, .writer = &writer };
+        try shell.write(application, &out);
+        const written = writer.buffered();
+        const this = std.mem.indexOf(u8, written, "this uid=00000000000000d0 ").?;
+        const after = written[std.mem.indexOfScalarPos(u8, written, this, '\n').? + 1 ..];
+        if (case[1]) |line| try t.expect(std.mem.startsWith(u8, after, line)) else try t.expect(std.mem.indexOf(u8, written, "unkept") == null);
+    }
+}
+
 fn yes(is: bool) []const u8 {
     return if (is) "yes" else "no";
 }
@@ -238,7 +268,7 @@ test "a line posts its command, what is published is written as lines, a line th
     var data = t.tmpDir(.{});
     defer data.cleanup();
     // any free port, on loopback: the test listens on no network
-    try data.dir.writeFile(io, .{ .sub_path = "desktop.conf", .data = "port = 0\n" });
+    try data.dir.writeFile(io, .{ .sub_path = "desktop.conf", .data = "uid = 00000000000000d0\nport = 0\n" });
     var shell: Shell = .{ .io = io, .data = data.dir };
     const application = try t.allocator.create(app.App);
     defer t.allocator.destroy(application);
@@ -265,7 +295,7 @@ test "a line posts its command, what is published is written as lines, a line th
     defer if (!stopped) {
         _ = talking.cancel(io) catch {};
     };
-    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nshow_code\n");
+    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nshare /Music/A \nshare /Music/not there\r\nshow_code\n");
 
     // a line longer than any command is refused whole: what follows its first bytes is not
     // read as a command, and the next line is
@@ -289,6 +319,9 @@ test "a line posts its command, what is published is written as lines, a line th
         "devices 0\n",
         "refused serve --root x: no such command\n",
         "refused pair nowhere 123456: something given is not what it takes\n",
+        "refused share /Music/A: a folder whose path begins or ends with a space",
+        // a line may end as Windows ends one: its `\r` is none of the folder's path
+        " cannot share: FileNotFound, /Music/not there\n",
         " shown: a minute, 3 tries\n",
         "pairing code=",
     };

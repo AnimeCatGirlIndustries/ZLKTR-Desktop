@@ -124,6 +124,8 @@ export fn zl_read_this(out: [*c]c.ZlThis) bool {
         .ifname_len = this.interface.len,
         .address = this.address,
         .discovery = @backingInt(this.discovery),
+        .unkept = text(c.ZL_UNKEPT_MOST, this.unkept.slice()),
+        .unkept_len = this.unkept.len,
     };
     return true;
 }
@@ -204,6 +206,7 @@ comptime {
     // The header's sizes are the application's.
     std.debug.assert(c.ZL_NAME_MOST == State.Name.max);
     std.debug.assert(c.ZL_PATH_MOST == State.Path.max);
+    std.debug.assert(c.ZL_UNKEPT_MOST == State.Unkept.max);
     std.debug.assert(c.ZL_INTERFACE_MOST == State.Interface.max);
     std.debug.assert(c.ZL_DEVICES_MOST == State.devices_most);
     std.debug.assert(c.ZL_NETWORKS_MOST == State.networks_most);
@@ -235,7 +238,7 @@ test "the application is opened, asked, read and closed, and opened again with w
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     // any free port and no discovery: the test listens on loopback and announces nowhere
-    try tmp.dir.writeFile(io, .{ .sub_path = "desktop.conf", .data = "port = 0\ninterface =\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "desktop.conf", .data = "uid = 00000000000000d0\nport = 0\ninterface =\n" });
     var path_buffer: [State.Path.max]u8 = undefined;
     const path = path_buffer[0..try tmp.dir.realPath(io, &path_buffer)];
 

@@ -17,6 +17,7 @@ Source: `src/main.zig`, `src/app/`.
 | `State.zig` | the sections and events a shell may read |
 | `Host.zig` | what the application asks of its platform ([shell.md](shell.md)) |
 | `Store.zig` | the application's own small file |
+| `value.zig` | what each value a person sets may be: one rule a value, for its command and for its line in that file |
 | `net/` | the network ([net.md](net.md)) |
 
 ## The owner
@@ -67,6 +68,10 @@ its uid or by the address it was paired at.
 (`core.constants.files.path_bytes`); `FOLDER` is this computer's own, up to 1,024. A longer
 one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is.
 
+One space or tab divides `share` from `FOLDER`, which is taken from there to the line's end as it is. One that begins or ends with a space or a tab,
+ends with a carriage return or holds a line's end is refused by a word: the settings could
+not give it back, and trimmed it would be another folder.
+
 `list` and `fetch` are the application's client side, which browsing a controller's drive
 is built on later; here they prove a server, this computer's own or a controller's, before
 another device meets it.
@@ -79,7 +84,7 @@ write. Every section is published once at the start.
 
 | Section | Holds |
 |---|---|
-| `this` | uid, name, the port listened on (0 while not listening), the interface asked for, the address announced, and discovery's standing: off, announced, retrying |
+| `this` | uid, name, the port listened on (0 while not listening), the interface asked for, the address announced, discovery's standing: off, announced, retrying; and why nothing is kept in this run, in words, empty while what is set is kept |
 | `share` | the folder's real path (empty for none), its library's name in the tree, connections being served |
 | `networks` | up to 8 networks this computer is on now, which a controller could reach it by: each interface that is up, can multicast and is not the loopback, with its IPv4 address. Looked at again each second |
 | `devices` | up to 16 devices heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held. A device neither heard nor paired is let go |
@@ -95,7 +100,7 @@ is then missing.
 
 | Said | When |
 |---|---|
-| `settings not read: desktop.conf, WHY. The file is left as it is...`; `settings not kept: WHY` | at a start that could not read them; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
+| `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
 | `sharing as lib/LIBRARY/audio: FOLDER`; `sharing nothing`; `cannot share: WHY, FOLDER` | at the start and at `share` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
@@ -114,24 +119,31 @@ stopped answering); as a server, that the connection closed.
 ## What is kept between runs
 
 `Store.zig` reads and writes `desktop.conf` in the directory `Host.data` gives: a
-`key = value` line each, written whole beside itself and then put in place.
+`key = value` line each, written whole beside itself and then put in place. Its form and its
+most, 16 KiB, are Core's (`docs/spec/config-file.md` there, `config_file.Lines`): a `#` begins
+a comment at a line's start only, so a folder's name may hold one.
 
 | Kept | Not kept |
 |---|---|
-| `uid`, drawn at the first run and written as sixteen hexadecimal digits; a line that is not sixteen hexadecimal digits is read as none, and a new uid is then drawn and kept: this computer is another device to those it was paired with | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
+| `uid`, drawn at the first run and written as sixteen hexadecimal digits | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
 | `name`, `port` (5640 until set), `share`, `interface`: where discovery runs, or empty for off | a code |
 | `converted_mib`: the most memory converted tracks are held in ([net.md](net.md#converted-files)), in MiB; 2048 until set, and written only when it is not. No command sets it: it is read at a start | a converted track |
 
-A file that is not there, or a line that is not understood, leaves its default: the
-application starts either way.
+No file is a first run: the defaults, and a uid drawn. The application starts with any file:
 
-A file that is there and cannot be read whole is not a first run: the system refuses the
-read, it is 4,096 bytes or longer, or it is a link whose target is not there now. It is
-left as it is, and an event says so. That run has the defaults and a uid of its own, so it
-is another device to those it was paired with; it keeps nothing, says so at each command
-that would have been kept, and chooses no network by itself. The next start that reads the
-file, its `uid` line among the rest, is the same device as before. A file that is read and
-has no `uid` is given a new one, with nothing said.
+| The file | This run |
+|---|---|
+| is there and was not read: the system refuses the read, it is longer than 16 KiB, it is a link whose target is not there now, or it has no `uid` line or none that is right, as an empty file has | the defaults and a uid of its own, so it is another device to those it was paired with |
+| has a wrong line: no setting, a setting this program does not have, a value its setting does not take, or a setting given a second time | what the other lines set. The first wrong line is named by its number and why |
+
+Either way the file is left as it is, since a save would lose what it says. The run keeps
+nothing, says so at each command that would have been kept, chooses no network by itself,
+and has the reason in `this` for as long as it lasts, which the window shows. The next start
+that reads the file whole and finds no line wrong keeps again, as the same device.
+
+A file with no `uid` is mended by writing `uid = ` and this computer's sixteen digits into it,
+which each device it was paired with knows it by. Where they are lost, delete the file: the
+next start is a first run, and this computer is a new device to every other.
 
 Until the file holds an `interface` line nobody has chosen where discovery runs. At a
 start in that state, with exactly one network found, the application runs discovery on it
@@ -146,6 +158,8 @@ application does not choose again.
 | Test | Shows |
 |---|---|
 | `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `share`; a refusal in words; the same uid, name and share at a second run |
+| settings with no uid are left as they are, and how to get out of it is said whole | the words, uncut, said and in `this`; the file byte for byte the same |
+| settings with a wrong line are used but for it, and left as they are: the line is named for as long as it is wrong, and no network is chosen | the uid, the name and the port of the other lines; the file byte for byte the same after a name was set; the reason in `this` |
 | settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough |
 | told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
 | commands posted before a stop are carried out, though the stop meets the mailbox while another task has it | a name posted before a stop is in the file |
@@ -157,7 +171,8 @@ application does not choose again.
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
 | `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
 | `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
-| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a line that is not understood changes nothing | the store |
+| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing, the first is named with why, and the others are used; a file the application wrote before its settings were read by Core's form reads the same; the largest settings there are fit the file | the store |
+| `value.zig`: a folder is one that a line of the settings gives back the same; a number is digits alone, within its type | the rules the commands and the store share |
 
 The controller in these is the tests' own (`src/app/net/testing.zig`): core's server
 machine over loopback, imported by tests alone.

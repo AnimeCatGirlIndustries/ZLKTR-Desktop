@@ -17,6 +17,7 @@
 #define ZL_UID_DIGITS 16
 #define ZL_NAME_MOST 32
 #define ZL_PATH_MOST 1024
+#define ZL_UNKEPT_MOST 200
 #define ZL_INTERFACE_MOST 15
 #define ZL_KIND_MOST 8
 #define ZL_DEVICES_MOST 16
@@ -35,6 +36,8 @@ typedef struct {
     uint16_t ifname_len; /* 0 for none */
     uint8_t address[4];
     uint8_t discovery; /* 0 off, 1 announced, 2 retrying */
+    char unkept[ZL_UNKEPT_MOST]; /* why nothing set is kept in this run, in words */
+    uint16_t unkept_len;         /* 0 while what is set is kept */
 } ZlThis;
 
 /* The folder served. */

@@ -101,9 +101,10 @@ mailbox_buffer: [256]Message = undefined,
 gathering: std.atomic.Value(bool) = .init(false),
 
 kept: Store.Kept,
-/// Why the settings that are there could not be read, for this run: nothing is kept over
-/// them, and the uid is this run's alone.
-unread: ?Store.LoadError = null,
+/// Why nothing is kept in this run, in words, as published: the settings that are there were
+/// not read, or have a wrong line, and a save would lose what they say. Empty while what is
+/// set is kept.
+unkept: State.Unkept = .{},
 shared: Serve.Shared,
 listener: ?Io.net.Server = null,
 /// The accept loop and its connections; discovery; everything else the owner started.
@@ -140,7 +141,8 @@ published: struct {
 
 /// In place. Reads what was kept between runs, and draws this computer's uid at the first.
 /// Settings that are there and cannot be read are left as they are: this run has a uid of
-/// its own and the defaults, and keeps nothing.
+/// its own and the defaults, and keeps nothing. Those with a wrong line are used but for that
+/// line, and left as they are too.
 pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Options) void {
     self.* = .{
         .io = io,
@@ -152,10 +154,13 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
         .shared = undefined,
     };
     self.mailbox = .init(&self.mailbox_buffer);
-    if (Store.load(io, host.data)) |kept| self.kept = kept else |e| {
-        self.unread = e;
-        self.say("settings not read: " ++ Store.file_name ++ ", {s}. The file is left as it is: until a start reads it this computer is another device, and nothing is kept", .{@errorName(e)});
-    }
+    if (Store.load(io, host.data)) |loaded| {
+        self.kept = loaded.kept;
+        if (loaded.wrong) |wrong| self.keepsNothing("line {d} of " ++ Store.file_name ++ " {s}. The other lines are used, and nothing is kept until a start finds no line wrong", .{ wrong.line, wrong.why.words() });
+    } else |e| if (e == error.NoUid)
+        self.keepsNothing(Store.file_name ++ " has no uid line, or a wrong one. Give it this computer's: uid = and its 16 digits. Or delete the file, to begin as a new device. Until then nothing is kept", .{})
+    else
+        self.keepsNothing(Store.file_name ++ " was not read: {s}. It is left as it is: until a start reads it this computer is another device, and nothing is kept", .{@errorName(e)});
     const fresh = self.kept.uid == null;
     if (fresh) {
         var bits: [8]u8 = undefined;
@@ -172,7 +177,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     };
     self.shared.setName(self.kept.name.slice());
     self.shared.setConvertedLimit(@as(u64, self.kept.converted_mib) * 1024 * 1024);
-    if (fresh and self.unread == null) self.keep();
+    if (fresh and self.unkept.len == 0) self.keep();
     self.networks_len = host.network.networks(io, &self.networks);
     self.publish();
 }
@@ -202,8 +207,8 @@ pub fn run(self: *App) Io.Cancelable!void {
     self.serve();
     // Nobody has yet said where discovery runs: with one network to be found on, it is
     // that one, and it is kept as the choice. With several, a person chooses. Settings not
-    // read may hold a choice, off among them, so nothing is chosen over them.
-    if (self.unread == null and !self.kept.interface_chosen and self.networks_len == 1) {
+    // read, or a wrong line, may hold a choice, off among them, so nothing is chosen over them.
+    if (self.unkept.len == 0 and !self.kept.interface_chosen and self.networks_len == 1) {
         self.kept.interface = self.networks[0].name;
         self.kept.interface_chosen = true;
         self.keep();
@@ -489,8 +494,14 @@ fn quietServing(self: *App) void {
     if (were != 0) self.say("{d} connections closed", .{were});
 }
 
+/// The settings that are there are not to be saved over in this run: why, said and published.
+fn keepsNothing(self: *App, comptime format: []const u8, args: anytype) void {
+    self.unkept.len = @intCast(State.words(&self.unkept.bytes, format, args).len);
+    self.say("settings: {s}", .{self.unkept.slice()});
+}
+
 fn keep(self: *App) void {
-    if (self.unread) |e| return self.say("settings not kept: those there were not read ({s})", .{@errorName(e)});
+    if (self.unkept.len != 0) return self.say("settings not kept: {s}", .{self.unkept.slice()});
     const before = self.at(.keeping_settings);
     defer _ = self.at(before);
     Store.save(self.io, self.host.data, &self.kept) catch |e| self.say("settings not kept: {s}", .{@errorName(e)});
@@ -683,6 +694,7 @@ fn publish(self: *App) void {
         .interface = self.kept.interface orelse .{},
         .address = self.address,
         .discovery = self.discovery,
+        .unkept = self.unkept,
     };
     if (self.unpublished or !std.meta.eql(this, self.published.this)) {
         self.state.this.publish(&this);

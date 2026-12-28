@@ -32,7 +32,7 @@ const Shell = struct {
     /// A data directory of its own, asking for any free port.
     fn make(io: Io, network: Host.Network) !Shell {
         var shell: Shell = .{ .io = io, .data = testing.tmpDir(.{}), .network = network };
-        try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = "port = 0\n" });
+        try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = "uid = 00000000000000d0\nport = 0\n" });
         return shell;
     }
 
@@ -223,18 +223,19 @@ test "settings that are there and cannot be read are left as they are: a run wit
     const settings = "uid = 0123456789abcdef\nname = Studio Mac\nport = 0\ninterface =\n";
     // more than the store reads: a refusal that needs no permission taken away, which a
     // test run by root would not see
-    const long = @as([5000]u8, @splat('#')) ++ "\n" ++ settings;
+    const long = @as([core.config_file.max_bytes]u8, @splat('#')) ++ "\n" ++ settings;
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = long });
 
     try shell.start();
-    try shell.hear("settings not read: desktop.conf, TooLong");
+    try shell.hear("settings: desktop.conf was not read: TooLong");
+    try testing.expect(std.mem.startsWith(u8, shell.read("this").unkept.slice(), "desktop.conf was not read: TooLong"));
     try testing.expect(shell.read("this").uid != 0x0123_4567_89ab_cdef);
     try shell.post("name Another");
     try shell.hear("settings not kept");
     try shell.hear("name is \"Another\"");
     try testing.expect(!try shell.has("the one network"));
     shell.stop();
-    var buffer: [8192]u8 = undefined;
+    var buffer: [long.len + 1]u8 = undefined;
     try testing.expectEqualStrings(long, try shell.data.dir.readFile(io, Store.file_name, &buffer));
 
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
@@ -244,6 +245,44 @@ test "settings that are there and cannot be read are left as they are: a run wit
     try shell.hear("cannot listen on port 0");
     try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), shell.read("this").uid);
     try testing.expectEqualStrings("Studio Mac", shell.read("this").name.slice());
+    try testing.expectEqual(0, shell.read("this").unkept.len);
+}
+
+test "settings with no uid are left as they are, and how to get out of it is said whole" {
+    const io = testing.io;
+    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = noListener });
+    defer shell.close();
+    const settings = "name = Studio Mac\nport = 0\n";
+    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
+    try shell.start();
+    const why = "desktop.conf has no uid line, or a wrong one. Give it this computer's: uid = and its 16 digits. Or delete the file, to begin as a new device. Until then nothing is kept";
+    try shell.hear("settings: " ++ why);
+    try testing.expectEqualStrings(why, shell.read("this").unkept.slice());
+    shell.stop();
+    var buffer: [settings.len + 1]u8 = undefined;
+    try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
+}
+
+test "settings with a wrong line are used but for it, and left as they are: the line is named for as long as it is wrong, and no network is chosen" {
+    const io = testing.io;
+    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = oneNetwork, .listen = null });
+    defer shell.close();
+    // the wrong line may be the choice of a network, off among them
+    const settings = "uid = 0123456789abcdef\nname = Studio Mac\nport = 0\ninterfce =\n";
+    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
+    try shell.start();
+    try shell.hear("settings: line 4 of desktop.conf names a setting this program does not have");
+    try shell.hear("listening on port");
+    try shell.post("name Another");
+    try shell.hear("settings not kept: line 4 of desktop.conf");
+    try shell.hear("name is \"Another\"");
+    const this = shell.read("this");
+    try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), this.uid);
+    try testing.expect(std.mem.startsWith(u8, this.unkept.slice(), "line 4 of desktop.conf"));
+    try testing.expect(!try shell.has("the one network"));
+    shell.stop();
+    var buffer: [256]u8 = undefined;
+    try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
 }
 
 var listen_reached: Io.Event = .unset;
@@ -286,7 +325,7 @@ test "told to stop while it is busy, the application first keeps what it was kee
     shell.active = false;
     testing.allocator.destroy(shell.app);
     try testing.expect(ended);
-    const kept = try Store.load(io, shell.data.dir);
+    const kept = (try Store.load(io, shell.data.dir)).kept;
     try testing.expectEqualStrings("test0", kept.interface.?.slice());
 }
 
@@ -313,7 +352,7 @@ test "commands posted before a stop are carried out, though the stop meets the m
     stopping.await(io);
     shell.active = false;
     testing.allocator.destroy(shell.app);
-    try testing.expectEqualStrings("Late", (try Store.load(io, shell.data.dir)).name.slice());
+    try testing.expectEqualStrings("Late", (try Store.load(io, shell.data.dir)).kept.name.slice());
 }
 
 test "a stop waits so long and no longer for what does not answer, and says what that was" {
@@ -382,9 +421,9 @@ test "a new port and a new shared folder are kept before the old one's connectio
             });
             if (!reached) continue;
             switch (kind) {
-                .port => try testing.expectEqual(attempt, (try kept).port),
+                .port => try testing.expectEqual(attempt, (try kept).kept.port),
                 .share => {
-                    const share = (try kept).share orelse return error.NotKept;
+                    const share = (try kept).kept.share orelse return error.NotKept;
                     try testing.expect(std.mem.eql(u8, std.fs.path.basenamePosix(share.slice()), sub));
                 },
             }

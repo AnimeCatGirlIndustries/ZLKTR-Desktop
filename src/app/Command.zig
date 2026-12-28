@@ -6,6 +6,7 @@
 const std = @import("std");
 const core = @import("zlktr_core");
 const State = @import("State.zig");
+const value = @import("value.zig");
 
 const Uid = core.ids.Uid;
 const code_digits = core.constants.ninep.pairing.code_digits;
@@ -62,6 +63,8 @@ pub const Command = union(enum) {
         Wrong,
         /// The path given is longer than one may be.
         TooLong,
+        /// The settings could not give the folder's path back as it is.
+        NotCarried,
     };
 
     /// Why a line was no command, in words a shell shows.
@@ -71,6 +74,7 @@ pub const Command = union(enum) {
             error.Missing => "something it needs is missing",
             error.Wrong => "something given is not what it takes",
             error.TooLong => "the path given is longer than one may be",
+            error.NotCarried => "a folder whose path begins or ends with a space or a tab, or has a line's end in it, cannot be kept: name it otherwise",
         };
     }
 
@@ -83,20 +87,22 @@ pub const Command = union(enum) {
 
         if (eql(word, "name")) {
             if (rest.len == 0) return error.Missing;
-            if (!core.discovery.nameOk(rest)) return error.Wrong;
-            return .{ .name = State.Name.of(rest).? };
+            return .{ .name = value.name(rest) orelse return error.Wrong };
         }
         if (eql(word, "share")) {
-            if (rest.len == 0) return .{ .share = null };
-            return .{ .share = State.Path.of(rest) orelse return error.TooLong };
+            // one space or tab after the word, and the rest as it is: a path trimmed would be
+            // another folder's
+            const after = line[@intFromPtr(trimmed.ptr) - @intFromPtr(line.ptr) + split ..];
+            if (after.len < 2) return .{ .share = null };
+            return .{ .share = try value.folder(after[1..]) };
         }
         if (eql(word, "port")) {
             if (rest.len == 0) return error.Missing;
-            return .{ .port = std.fmt.parseInt(u16, rest, 10) catch return error.Wrong };
+            return .{ .port = value.port(rest) orelse return error.Wrong };
         }
         if (eql(word, "announce")) {
             if (rest.len == 0) return .{ .announce = null };
-            return .{ .announce = State.Interface.of(rest) orelse return error.Wrong };
+            return .{ .announce = value.interface(rest) orelse return error.Wrong };
         }
         if (eql(word, "pair")) {
             const target, const digits = two(rest) orelse return error.Missing;
@@ -136,8 +142,8 @@ pub const Command = union(enum) {
 test "each command's line" {
     const t = std.testing;
     try t.expectEqualStrings("Studio Mac", (try Command.parse("name Studio Mac")).name.slice());
-    try t.expectEqualStrings("/Music/Sets of 2026", (try Command.parse("  share /Music/Sets of 2026 \r")).share.?.slice());
-    try t.expect((try Command.parse("share")).share == null);
+    try t.expectEqualStrings("/Music/Sets of 2026", (try Command.parse("  share /Music/Sets of 2026")).share.?.slice());
+    for ([_][]const u8{ "share", "share ", "  share\t" }) |line| try t.expect((try Command.parse(line)).share == null);
     try t.expectEqual(@as(u16, 5641), (try Command.parse("port 5641")).port);
     try t.expectEqualStrings("en0", (try Command.parse("announce en0")).announce.?.slice());
     try t.expect((try Command.parse("announce")).announce == null);
@@ -189,5 +195,9 @@ test "a line that is no command says why" {
     try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:0 123456"));
     try t.expectError(error.Missing, Command.parse("fetch 00000000000000a7"));
     try t.expectError(error.Wrong, Command.parse("port many"));
+    // the settings would give it back as two lines
+    try t.expectError(error.Wrong, Command.parse("announce en0\nport = 1"));
+    // not another folder in its place
+    for ([_][]const u8{ "share  /Music/A", "share \t/Music/A", "share  ", "share /Music/A ", "share /Music/A\r", "share /Music/A\nport = 1" }) |line| try t.expectError(error.NotCarried, Command.parse(line));
     try t.expectError(error.Wrong, Command.parse("trace maybe"));
 }

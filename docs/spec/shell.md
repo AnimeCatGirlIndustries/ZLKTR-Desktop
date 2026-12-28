@@ -50,13 +50,14 @@ on macOS alone: Xcode makes it.
 ## The headless shell
 
 `platforms/headless/Shell.zig`, Zig only. It reads commands as lines on standard input, in
-the words of [app.md](app.md)'s command table, and writes what the application publishes
+the words of [app.md](app.md)'s command table, each ended by `\n` or `\r\n`, and writes what the application publishes
 and says as lines on standard output. It has no flags and decides nothing.
 
 | Line written | |
 |---|---|
 | `event N TEXT` | each event, in order |
 | `this uid=… name="…" port=… interface=… address=… discovery=…` | when the section moves |
+| `unkept TEXT` | after `this`, while nothing set is kept in this run: why |
 | `share folder="…" library=… connections=…`, or `share none connections=…` | |
 | `devices N`, then `device UID kind=… name="…" address=…:… heard=yes\|no paired=yes\|no` each | |
 | `networks N`, then `network NAME address=…` each | |
@@ -67,7 +68,7 @@ and says as lines on standard output. It has no flags and decides nothing.
 |---|---|
 | Its files | the directory the environment's `ZLKTR_DATA` names, made if it is not there. With none named the process says so and exits 2 |
 | Ending | a `quit` line, or SIGINT or SIGTERM, whether or not its input is still open: what was said before it is written, what is said while the application stops may not be, and the status is 0. An application that has not stopped after 5 s is not waited for longer: standard error says what it was at, and the status is 1. The end of the input does not end it: a script may say what it wants and leave the application serving |
-| What it serves and announces at the start | what `desktop.conf` in that directory holds, so a check writes that file and starts the process |
+| What it serves and announces at the start | what `desktop.conf` in that directory holds, so a check writes that file and starts the process. The file needs a `uid` line, sixteen hexadecimal digits: one without it is not read ([app.md](app.md#what-is-kept-between-runs)) |
 | The log | the process's standard error: the trace's lines |
 
 | It is for | |
@@ -109,6 +110,7 @@ The window:
 
 | Part | Shows | Posts |
 |---|---|---|
+| Settings | nothing, or why what is set is not kept in this run ([app.md](app.md#what-is-kept-between-runs)) | |
 | Name | this computer's name | `name` |
 | Sharing | the folder shared, or nothing | `share`, through the system's folder panel; `share` alone |
 | Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, and connections | `announce`, with the name chosen or alone |
@@ -121,6 +123,7 @@ The window:
 | Check | Shows |
 |---|---|
 | `platforms/headless/Shell.zig`: a line posts its command, what is published is written as lines, a line that is no command is refused, and the shell stops while its input is open | the headless shell's text in and out over an application on loopback, its input a stream that stays open as a terminal's does |
+| `platforms/headless/Shell.zig`: why nothing is kept is written after this computer's line, and nothing of it while what is set is kept | the `unkept` line, with a wrong line in the settings and with none |
 | `platforms/headless/Shell.zig`: a last line that is too long and has no end is refused, and is the end of the input | the input's end inside a line that is too long is read as its end, and not as a failure |
 | `zig build test` compiles the headless program for the host | `src/main.zig` and the shell fit the application |
 | `platforms/macos/Bridge.zig`, on macOS | the library opened, asked, read and closed, and opened again with what it kept; a device's uid crosses as Core's text of it; the header's types match |
