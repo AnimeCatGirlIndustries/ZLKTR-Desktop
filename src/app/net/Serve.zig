@@ -364,10 +364,9 @@ pub const Host = struct {
         return .{ .lib = true, .library = if (self.shared.root != null) self.shared.library_text else null };
     }
 
-    /// The `device` record's length now, for the places whose stat or read says it; 0 for
-    /// the others, as it takes the lock.
-    fn deviceBytes(self: *Host, place: Place) u32 {
-        if (place != .device and place != .root) return 0;
+    /// The `device` record's length now. It takes the lock, so it is asked only where it is
+    /// said: `device`'s own stat, and the root's listing.
+    fn deviceBytes(self: *Host) u32 {
         var record: [device_most]u8 = undefined;
         return @intCast(self.shared.device(&record).len);
     }
@@ -447,7 +446,7 @@ pub const Host = struct {
 
     pub fn stat(self: *Host, node: Node, text: []u8, token: server.Token) server.Answer(p.Stat) {
         const s = self.slot(node);
-        if (s.place != .audio or s.path_len == 0) return .{ .done = self.tree().stat(s.place, self.deviceBytes(s.place), text) orelse return .{ .refused = .read_failed } };
+        if (s.place != .audio or s.path_len == 0) return .{ .done = self.tree().stat(s.place, if (s.place == .device) self.deviceBytes() else 0, text) orelse return .{ .refused = .read_failed } };
         const index = self.freeJob() orelse return .{ .refused = .busy };
         return if (self.start(index, token, node, .{ .stat = .{ .text = text } })) .pending else .{ .refused = .busy };
     }
@@ -478,7 +477,7 @@ pub const Host = struct {
                 return .{ .done = @intCast(n) };
             },
             .root, .lib, .library => {
-                const n = self.tree().read(s.place, self.deviceBytes(s.place), offset, into) catch return .{ .refused = .malformed };
+                const n = self.tree().read(s.place, if (s.place == .root) self.deviceBytes() else 0, offset, into) catch return .{ .refused = .malformed };
                 return .{ .done = @intCast(n) };
             },
             .audio => {
@@ -914,4 +913,95 @@ pub fn run(shared: *Shared, listener: *Io.net.Server) Io.Cancelable!void {
         shared.mutex.unlock(io);
         stream.close(io);
     }
+}
+
+const testing = std.testing;
+
+/// A host over a folder said to be shared, for what is answered without the disk or a
+/// connection: neither is there.
+fn hostAlone(host: *Host, shared: *Shared) void {
+    shared.* = .{ .io = testing.io, .gpa = testing.allocator, .uid = .from(0xD0), .sink = undefined };
+    shared.setName("a desktop");
+    shared.share(.{ .handle = undefined }, "/a folder");
+    host.init(shared, undefined, &.{});
+}
+
+test "a name walked goes down, or up by one and no further than where the client attached; from a file nowhere" {
+    var shared: Shared = undefined;
+    var host: Host = undefined;
+    hostAlone(&host, &shared);
+    const Was = struct { place: Place, dir: bool = true, rel: []const u8 = "" };
+    for ([_]struct { from: Was, name: []const u8, root: Place = .root, to: ?Was = null, why: ?core.Refusal = null }{
+        .{ .from = .{ .place = .root }, .name = "device", .to = .{ .place = .device, .dir = false } },
+        .{ .from = .{ .place = .root }, .name = "lib", .to = .{ .place = .lib } },
+        .{ .from = .{ .place = .audio }, .name = "a", .to = .{ .place = .audio, .rel = "a" } },
+        .{ .from = .{ .place = .audio, .rel = "a" }, .name = "b", .to = .{ .place = .audio, .rel = "a/b" } },
+        .{ .from = .{ .place = .audio, .rel = "a/b" }, .name = "..", .to = .{ .place = .audio, .rel = "a" } },
+        .{ .from = .{ .place = .audio, .rel = "a" }, .name = "..", .to = .{ .place = .audio } },
+        .{ .from = .{ .place = .audio }, .name = "..", .to = .{ .place = .library } },
+        .{ .from = .{ .place = .library }, .name = "..", .to = .{ .place = .lib } },
+        .{ .from = .{ .place = .audio }, .name = "..", .root = .library, .to = .{ .place = .library } },
+        .{ .from = .{ .place = .library }, .name = "..", .root = .library, .to = .{ .place = .library } },
+        .{ .from = .{ .place = .audio, .rel = "a" }, .name = ".hidden", .why = .no_such_file },
+        .{ .from = .{ .place = .root }, .name = "gone", .why = .no_such_file },
+        .{ .from = .{ .place = .device, .dir = false }, .name = "..", .why = .not_a_directory },
+        .{ .from = .{ .place = .audio, .dir = false, .rel = "a.wav" }, .name = "..", .why = .not_a_directory },
+        .{ .from = .{ .place = .audio, .dir = false, .rel = "a.wav" }, .name = "x", .why = .not_a_directory },
+    }) |case| {
+        errdefer std.debug.print("from {t} '{s}': '{s}'\n", .{ case.from.place, case.from.rel, case.name });
+        var at: Slot = .{ .place = case.from.place, .dir = case.from.dir, .path_len = @intCast(case.from.rel.len) };
+        @memcpy(at.path[0..case.from.rel.len], case.from.rel);
+        try testing.expectEqual(case.why, host.step(&at, case.name, case.root));
+        const to = case.to orelse continue;
+        try testing.expectEqual(to.place, at.place);
+        try testing.expectEqual(to.dir, at.dir);
+        try testing.expectEqualStrings(to.rel, at.rel());
+    }
+}
+
+test "a path below the folder is walked to its longest and no further" {
+    var shared: Shared = undefined;
+    var host: Host = undefined;
+    hostAlone(&host, &shared);
+    var at: Slot = .{ .place = .audio, .path_len = path_max - 2 };
+    @memset(at.path[0..at.path_len], 'a');
+    try testing.expectEqual(@as(?core.Refusal, .no_such_file), host.step(&at, "bb", .root));
+    try testing.expectEqual(@as(?core.Refusal, null), host.step(&at, "b", .root));
+    try testing.expectEqual(path_max, at.rel().len);
+}
+
+test "the tree's own: a walk of several names, an open to read alone, device's length as it reads, and a listing read out of step refused" {
+    var shared: Shared = undefined;
+    var host: Host = undefined;
+    hostAlone(&host, &shared);
+    // a walk takes its job's piece, though nothing is written to it here
+    host.scratch = try testing.allocator.alloc(u8, Host.scratch_bytes);
+    defer testing.allocator.free(host.scratch);
+    var qids: [p.max_walk_names]p.Qid = undefined;
+    const device = host.walk(Host.tree_root, Host.tree_root, &.{ "lib", "..", "device" }, &qids, undefined).done;
+    try testing.expectEqual(3, device.count);
+    for ([_]Place{ .lib, .root, .device }, qids[0..3]) |place, qid| try testing.expectEqual(ninep.tree.qid(place), qid);
+    // a walk that goes past a file ends short of it
+    try testing.expectEqual(1, host.walk(Host.tree_root, Host.tree_root, &.{ "device", ".." }, &qids, undefined).done.count);
+    try testing.expectEqual(core.Refusal.not_a_directory, host.walk(Host.tree_root, device.node, &.{".."}, &qids, undefined).refused);
+
+    for ([_]u8{ p.open_mode.read, p.open_mode.exec }) |mode|
+        try testing.expectEqual(ninep.tree.qid(.device), host.open(device.node, mode, undefined).done.qid);
+    for ([_]u8{ p.open_mode.write, p.open_mode.rdwr, p.open_mode.trunc, p.open_mode.rclose }) |mode|
+        try testing.expectEqual(core.Refusal.read_only, host.open(device.node, mode, undefined).refused);
+
+    var into: [512]u8 = undefined;
+    var text: [64]u8 = undefined;
+    const bytes = host.read(device.node, 0, &into, undefined).done;
+    try testing.expect(bytes != 0);
+    try testing.expectEqual(@as(u64, bytes), host.stat(device.node, &text, undefined).done.length);
+    const end = host.read(Host.tree_root, 0, &into, undefined).done;
+    var at: usize = 0;
+    const first = (try core.listing.next(into[0..end], &at)).?;
+    try testing.expectEqualStrings("device", first.name);
+    try testing.expectEqual(@as(u64, bytes), first.bytes);
+
+    try testing.expectEqual(0, host.read(Host.tree_root, end, &into, undefined).done);
+    for ([_]u64{ 1, at + 1, end - 1, end + 1 }) |offset|
+        try testing.expectEqual(core.Refusal.malformed, host.read(Host.tree_root, offset, &into, undefined).refused);
 }
