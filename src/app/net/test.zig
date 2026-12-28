@@ -481,6 +481,10 @@ test "roots come and go while a controller is connected: each is a folder of aud
     try folder.serve(io, more, "More", "more");
     try Listed.expect(&remote, audio, &.{ "More", "Music" });
     var path: [128]u8 = undefined;
+    // one converted of the root that stays, closed and held
+    testing.allocator.free(try T.readPath(&remote, try std.fmt.bufPrint(&path, "{s}/Music/more/long.wav", .{audio})));
+    const stays = folder.shared.converted.heldBytes();
+    try testing.expect(stays != 0);
     for ([_][]const u8{ "Music", "More" }, [_][]const u8{ "first", "other" }) |root, wanted| {
         const got = try T.readPath(&remote, try std.fmt.bufPrint(&path, "{s}/{s}/song.wav", .{ audio, root }));
         defer testing.allocator.free(got);
@@ -508,22 +512,60 @@ test "roots come and go while a controller is connected: each is a folder of aud
     const whole = try remote.readAll(long.file, testing.allocator);
     defer testing.allocator.free(whole);
     try testing.expectEqual(long.bytes, whole.len);
-    try testing.expect(folder.shared.converted.heldBytes() != 0);
+    try testing.expectEqual(2 * stays, folder.shared.converted.heldBytes());
     try T.close(&remote, plain.file);
     try T.close(&remote, long.file);
-    // and with the last of it closed, what was converted of it goes
+    // and with the last of it closed, what was converted of it goes, the other root's not
+    for (0..500) |_| {
+        if (folder.shared.converted.heldBytes() == stays) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    }
+    try testing.expectEqual(stays, folder.shared.converted.heldBytes());
+
+    // the last root gone, the library is there and empty
+    const old = try remote.openPath(try std.fmt.bufPrint(&path, "{s}/Music/song.wav", .{audio}));
+    folder.unserve(Folder.root_uid);
+    try Listed.expect(&remote, audio, &.{});
+    // and one that comes back under its uid and name is found; the last file closed of the
+    // folder as it was takes nothing converted of the one served now
+    try folder.serve(io, Folder.root_uid, "Music", ".");
+    try Listed.expect(&remote, audio, &.{"Music"});
+    try T.close(&remote, old.file);
+    try Listed.expect(&remote, audio, &.{"Music"});
+    try testing.expectEqual(stays, folder.shared.converted.heldBytes());
+}
+
+test "a root removed whose last file is closed while its conversion is being stopped lets the track go once" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    try folder.tmp.dir.createDirPath(io, "more");
+    var wav: std.ArrayList(u8) = .empty;
+    defer wav.deinit(testing.allocator);
+    // hundreds of chunks: the conversion is still at work when it is stopped
+    try wavOf(&wav, 48_000, 48_000 * 30, false);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "more/long.wav", .data = wav.items });
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x1213));
+    defer remote.deinit();
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+    var path: [128]u8 = undefined;
+    // nothing is held past its last close, so a close stops the conversion
+    folder.shared.converted.setLimit(0);
+    for (0..10) |i| {
+        try folder.serve(io, .from(0x100 + i), "More", "more");
+        const long = try remote.openPath(try std.fmt.bufPrint(&path, "{s}/More/long.wav", .{audio[0 .. audio.len - "/Music".len]}));
+        folder.unserve(.from(0x100 + i));
+        try T.close(&remote, long.file);
+    }
     for (0..500) |_| {
         if (folder.shared.converted.heldBytes() == 0) break;
         try io.sleep(.fromMilliseconds(10), .awake);
     }
     try testing.expectEqual(0, folder.shared.converted.heldBytes());
-
-    // the last root gone, the library is there and empty
-    folder.unserve(Folder.root_uid);
-    try Listed.expect(&remote, audio, &.{});
-    // and one that comes back under its name is found
-    try folder.serve(io, Folder.root_uid, "Music", ".");
-    try Listed.expect(&remote, audio, &.{"Music"});
 }
 
 test "no more roots are served than there is room for, and a node on one removed is refused" {
@@ -602,7 +644,7 @@ test "a path is served as far as this system opens one: a name at the limit is l
     try folder.make(io);
     defer folder.close(io);
 
-    // a folder whose path below the shared one is 24 bytes short of the limit, made a name
+    // a folder whose path below the root is 24 bytes short of the limit, made a name
     // at a time since no call takes the whole path from outside
     const target = limit - 24;
     const whole = (target - 1) / 100;

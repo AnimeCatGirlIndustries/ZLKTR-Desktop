@@ -3,7 +3,7 @@
 ## Current behavior
 
 One application owner accepts [commands](spec/app.md), maintains device and
-share state and publishes updates to the [macOS and headless shells](spec/shell.md).
+folder state and publishes updates to the [macOS and headless shells](spec/shell.md).
 The application serves the [folders a person adds](spec/library.md#roots), announces itself over IPv4 and pairs
 with controllers on the local network. A controller can resume and read
 files while the pairing key is available. A file a deck plays is

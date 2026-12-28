@@ -1,6 +1,6 @@
 # Desktop documentation
 
-The application serves audio from a folder over the local network.
+The application serves audio from the folders a person adds over the local network.
 [Development](plan.md) separates available behavior from the planned
 library, drive sync and playback features.
 

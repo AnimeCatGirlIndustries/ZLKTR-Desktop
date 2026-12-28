@@ -62,8 +62,17 @@ pub const Kept = struct {
         if (self.roots_len == self.roots.len) return false;
         self.roots[self.roots_len] = .{ .uid = uid, .path = path, .name = self.nameFor(path.slice()) };
         self.roots_len += 1;
+        // with every other setting at its longest, so that none set later is one too many
+        var fullest = self.*;
+        fullest.uid = uid;
+        fullest.library = uid;
+        fullest.name = .{ .len = State.Name.max, .bytes = @splat('n') };
+        fullest.port = std.math.maxInt(u16);
+        fullest.interface = .{ .len = State.Interface.max, .bytes = @splat('i') };
+        fullest.interface_chosen = true;
+        fullest.converted_mib = std.math.maxInt(u32);
         var buffer: [bytes_most]u8 = undefined;
-        if (format(self, &buffer) != null) return true;
+        if (format(&fullest, &buffer) != null) return true;
         self.remove(self.roots_len - 1);
         return false;
     }
@@ -143,9 +152,16 @@ pub fn load(io: Io, dir: Io.Dir) LoadError!Loaded {
 
 const Key = enum { uid, library, name, port, share, interface, converted_mib };
 
+/// The settings a file has given so far.
+const Given = struct {
+    keys: std.EnumSet(Key) = .empty,
+    /// The roots whose name a line gave, in the kept roots' order.
+    names: [State.roots_most]bool = @splat(false),
+};
+
 fn parse(bytes: []const u8) Loaded {
     var loaded: Loaded = .{};
-    var given: std.EnumSet(Key) = .empty;
+    var given: Given = .{};
     var lines: core.config_file.Lines = .init(bytes);
     while (lines.next()) |line| {
         const why = set(&loaded.kept, &given, line) orelse continue;
@@ -155,16 +171,16 @@ fn parse(bytes: []const u8) Loaded {
 }
 
 /// One line's value into `kept`, or why the line is wrong: it then changes nothing.
-fn set(kept: *Kept, given: *std.EnumSet(Key), line: core.config_file.Lines.Line) ?Wrong.Why {
+fn set(kept: *Kept, given: *Given, line: core.config_file.Lines.Line) ?Wrong.Why {
     const setting = switch (line) {
         .setting => |s| s,
         .not_a_setting => return .not_a_setting,
     };
     inline for (.{ "root.", "name." }, .{ setRoot, setRootName }) |kind, take| {
-        if (std.mem.startsWith(u8, setting.key, kind)) return take(kept, core.ids.Uid.parse(setting.key[kind.len..]) orelse return .unknown, setting.value);
+        if (std.mem.startsWith(u8, setting.key, kind)) return take(kept, given, core.ids.Uid.parse(setting.key[kind.len..]) orelse return .unknown, setting.value);
     }
     const key = std.meta.stringToEnum(Key, setting.key) orelse return .unknown;
-    if (given.contains(key)) return .given_twice;
+    if (given.keys.contains(key)) return .given_twice;
     const text = setting.value;
     switch (key) {
         .uid => kept.uid = core.ids.Uid.parse(text) orelse return .wrong_value,
@@ -179,15 +195,17 @@ fn set(kept: *Kept, given: *std.EnumSet(Key), line: core.config_file.Lines.Line)
         },
         .converted_mib => kept.converted_mib = value.number(u32, text) orelse return .wrong_value,
     }
-    given.insert(key);
+    given.keys.insert(key);
     return null;
 }
 
-/// `root.UID = PATH`: a folder, called as if it were added now until its name's line.
-fn setRoot(kept: *Kept, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
+/// `root.UID = PATH`: a folder, called as if it were added now until its name's line. Roots do
+/// not nest here either.
+fn setRoot(kept: *Kept, _: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
     if (kept.find(uid) != null) return .given_twice;
     if (text.len == 0 or kept.roots_len == kept.roots.len) return .wrong_value;
     const path = value.folder(text) catch return .wrong_value;
+    for (kept.list()) |*root| if (roots.nested(root.path.slice(), path.slice())) return .wrong_value;
     kept.roots[kept.roots_len] = .{ .uid = uid, .path = path, .name = kept.nameFor(path.slice()) };
     kept.roots_len += 1;
     return null;
@@ -195,11 +213,14 @@ fn setRoot(kept: *Kept, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
 
 /// `name.UID = NAME`, after the root's own line: what it is served as. It was given by the rule
 /// of its day (`roots.nameFor`) and stands: only the same bytes as another's are refused.
-fn setRootName(kept: *Kept, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
+fn setRootName(kept: *Kept, given: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
     const root = kept.find(uid) orelse return .unknown;
+    const named = &given.names[root - &kept.roots[0]];
+    if (named.*) return .given_twice;
     if (!roots.isName(text)) return .wrong_value;
     for (kept.list()) |*other| if (other != root and std.mem.eql(u8, other.name.slice(), text)) return .wrong_value;
     root.name = State.RootName.of(text).?;
+    named.* = true;
     return null;
 }
 
@@ -335,6 +356,8 @@ test "a wrong line changes nothing, the first is named with why, and the others 
         .{ .line = "root.a7 = /Music", .why = .unknown },
         .{ .line = "root.00000000000000b1 =", .why = .wrong_value },
         .{ .line = "root.00000000000000b0 = /Other", .why = .given_twice },
+        .{ .line = "root.00000000000000b1 = /Old/In", .why = .wrong_value },
+        .{ .line = "root.00000000000000b1 = /", .why = .wrong_value },
         .{ .line = "name.00000000000000b1 = One", .why = .unknown },
         .{ .line = "name.00000000000000b0 = .hidden", .why = .wrong_value },
         .{ .line = "name.00000000000000b0 = a/b", .why = .wrong_value },
@@ -354,6 +377,10 @@ test "a wrong line changes nothing, the first is named with why, and the others 
     const alike = parse(two ++ "old\n");
     try t.expect(alike.wrong == null);
     try t.expectEqualStrings("old", alike.kept.list()[1].name.slice());
+    // one name a root: the second is not taken, and the first stands
+    const renamed = parse(two ++ "One\nname.00000000000000b1 = Two\n");
+    try t.expectEqual(Wrong{ .line = 5, .why = .given_twice }, renamed.wrong.?);
+    try t.expectEqualStrings("One", renamed.kept.list()[1].name.slice());
     // whose the file is, is what its good line says
     const mended = parse("uid = a7\nuid = 00000000000000a7\n");
     try t.expectEqual(Wrong{ .line = 1, .why = .wrong_value }, mended.wrong.?);
@@ -396,31 +423,42 @@ test "a file the application wrote before its settings were read by Core's form 
 test "folders are kept as long as they fit the file, and one that does not is not taken" {
     const t = std.testing;
     var buffer: [bytes_most]u8 = undefined;
-    var kept: Kept = .{
-        .uid = .from(std.math.maxInt(u64)),
-        .library = .from(std.math.maxInt(u64)),
-        .name = State.Name.of(&@as([State.Name.max]u8, @splat('n'))).?,
-        .port = std.math.maxInt(u16),
-        .interface = State.Interface.of(&@as([State.Interface.max]u8, @splat('i'))).?,
-        .interface_chosen = true,
-        .converted_mib = std.math.maxInt(u32),
-    };
+    var kept: Kept = .{ .uid = .from(1), .library = .from(2), .name = State.Name.of("n").?, .port = 0 };
     // the longest paths, with a long name each
-    const long = "/" ++ @as([State.Path.max - 257]u8, @splat('p')) ++ "/" ++ @as([255]u8, @splat('n'));
+    var long = ("/" ++ @as([State.Path.max - 257]u8, @splat('p')) ++ "/" ++ @as([255]u8, @splat('n'))).*;
     var uid: u64 = 1;
-    while (kept.add(.from(uid), State.Path.of(long).?)) uid += 1;
+    while (true) : (uid += 1) {
+        long[1] = 'a' + @as(u8, @intCast(uid));
+        if (!kept.add(.from(uid), State.Path.of(&long).?)) break;
+    }
     try t.expect(kept.roots_len > 10 and kept.roots_len < State.roots_most);
-    // the refused one changed nothing, and a shorter one is taken still
+    // the refused one changed nothing, and shorter ones are taken still, down to the last byte
     try t.expectEqualDeep(kept, parse(format(&kept, &buffer).?).kept);
-    try t.expect(kept.add(.from(99), State.Path.of("/short").?));
+    var room: usize = long.len;
+    while (room > 1) : (room -= 1) {
+        long[1] = 'z';
+        if (kept.add(.from(99), State.Path.of(long[0..room]).?)) break;
+    }
+    try t.expectEqual(99, kept.list()[kept.roots_len - 1].uid.value());
+    // whatever is set afterwards, at its longest, fits beside them
+    kept.uid = .from(std.math.maxInt(u64));
+    kept.library = .from(std.math.maxInt(u64));
+    kept.name = State.Name.of(&@as([State.Name.max]u8, @splat('n'))).?;
+    kept.port = std.math.maxInt(u16);
+    kept.interface = State.Interface.of(&@as([State.Interface.max]u8, @splat('i'))).?;
+    kept.interface_chosen = true;
+    kept.converted_mib = std.math.maxInt(u32);
     const loaded = parse(format(&kept, &buffer).?);
     try t.expect(loaded.wrong == null);
     try t.expectEqualDeep(kept, loaded.kept);
 
     // short ones are taken up to the most that are served, and no more are read
     var many: Kept = .{ .uid = .from(1) };
-    for (0..State.roots_most) |i| try t.expect(many.add(.from(i), State.Path.of("/Music").?));
-    try t.expect(!many.add(.from(99), State.Path.of("/Music").?));
+    for (0..State.roots_most) |i| {
+        var path: [16]u8 = undefined;
+        try t.expect(many.add(.from(i), State.Path.of(try std.fmt.bufPrint(&path, "/{d}/Music", .{i})).?));
+    }
+    try t.expect(!many.add(.from(99), State.Path.of("/99/Music").?));
     const text = format(&many, &buffer).?;
     try t.expectEqualDeep(many, parse(text).kept);
     const one_more = "root.00000000000000ff = /More\n";

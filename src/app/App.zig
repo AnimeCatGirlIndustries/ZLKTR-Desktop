@@ -44,13 +44,13 @@ const Message = union(enum) {
     pairing_over,
     /// A line a task asks to have said.
     say: Line,
-    /// A folder a person asked to add, open: its real path.
-    adding: struct { path: State.Path, dir: Io.Dir },
+    /// What came of a folder a person asked to add: open, with its real path, or why it is not.
+    adding: union(enum) { open: struct { path: State.Path, dir: Io.Dir }, refused: Line },
     /// What a look for a root's folder found.
     looked: struct {
         uid: Uid,
         found: union(enum) {
-            /// The one served, still there.
+            /// Nothing new: the one served, still there, or a look the system had no means for.
             same,
             /// The folder, open; not the one served, if one is.
             there: Io.Dir,
@@ -137,6 +137,9 @@ standing: [State.roots_most]struct {
     /// A task is looking for its folder.
     looking: bool = false,
 } = @splat(.{}),
+/// Folders being opened to be added: at most as many as there can be roots, however long the
+/// disks they are on take.
+adding: u8 = 0,
 /// Seconds since the roots were last looked for.
 since_look: u8 = 0,
 discovery: @FieldType(State.This, "discovery") = .off,
@@ -349,7 +352,13 @@ fn take(self: *App, message: Message) void {
         },
         .pairing_over => self.pairing_outward = false,
         .say => |line| self.say("{s}", .{line.slice()}),
-        .adding => |a| self.addRoot(a.path, a.dir),
+        .adding => |a| {
+            self.adding -= 1;
+            switch (a) {
+                .open => |open| self.addRoot(open.path, open.dir),
+                .refused => |line| self.say("{s}", .{line.slice()}),
+            }
+        },
         .looked => |l| self.rootLooked(l.uid, l.found),
         // each second: the networks are looked at again; the code's seconds are counted
         // at every publication
@@ -375,7 +384,11 @@ fn obey(self: *App, command: Command) void {
             self.say("name is \"{s}\"", .{name.slice()});
             if (self.kept.interface) |interface| self.announce(interface.slice());
         },
-        .add => |path| self.tasks.concurrent(io, openToAdd, .{ self, path }) catch self.say("cannot add: no task could be started, {s}", .{path.slice()}),
+        .add => |path| {
+            if (self.adding == State.roots_most) return self.say("cannot add: {d} folders asked for before are not open yet, {s}", .{ self.adding, path.slice() });
+            self.tasks.concurrent(io, openToAdd, .{ self, path }) catch return self.say("cannot add: no task could be started, {s}", .{path.slice()});
+            self.adding += 1;
+        },
         .remove => |uid| {
             const i = self.rootAt(uid) orelse return self.say("remove refused: there is no such folder here", .{});
             const root = self.kept.roots[i];
@@ -455,26 +468,41 @@ fn openToAdd(self: *App, path: State.Path) Io.Cancelable!void {
     const io = self.io;
     var dir = Io.Dir.cwd().openDir(io, path.slice(), .{ .iterate = true }) catch |e| {
         if (e == error.Canceled) return error.Canceled;
-        return self.sendLine("cannot add: {s}, {s}", .{ @errorName(e), path.slice() });
+        return self.notAdded(e, &path);
     };
     var buffer: [std.fs.max_path_bytes]u8 = undefined;
     const real = if (dir.realPath(io, &buffer)) |len| value.folder(buffer[0..len]) else |e| e;
-    const message: Message = .{ .adding = .{ .path = real catch |e| {
+    const message: Message = .{ .adding = .{ .open = .{ .path = real catch |e| {
         dir.close(io);
         if (e == error.Canceled) return error.Canceled;
-        return self.sendLine("cannot add: {s}, {s}", .{ @errorName(e), path.slice() });
-    }, .dir = dir } };
+        return self.notAdded(e, &path);
+    }, .dir = dir } } };
     if (!self.hand(message)) dir.close(io);
+}
+
+fn notAdded(self: *App, why: anyerror, path: *const State.Path) void {
+    var line: Line = .{};
+    line.len = @intCast(State.words(&line.bytes, "cannot add: {s}, {s}", .{ @errorName(why), path.slice() }).len);
+    _ = self.hand(.{ .adding = .{ .refused = line } });
+}
+
+/// A folder the owner has no use for, closed by a task: a volume may take its time over it.
+fn letGo(self: *App, dir: Io.Dir) void {
+    self.tasks.concurrent(self.io, closeFolder, .{ self.io, dir }) catch dir.close(self.io);
+}
+
+fn closeFolder(io: Io, dir: Io.Dir) void {
+    dir.close(io);
 }
 
 fn addRoot(self: *App, path: State.Path, dir: Io.Dir) void {
     for (self.kept.list()) |*root| if (roots.nested(root.path.slice(), path.slice())) {
-        dir.close(self.io);
+        self.letGo(dir);
         return self.say("cannot add: it is {s}, or one of the two is in the other: {s}", .{ root.name.slice(), path.slice() });
     };
     const uid = self.drawn();
     if (!self.kept.add(uid, path)) {
-        dir.close(self.io);
+        self.letGo(dir);
         return self.say("cannot add: there is no room for one more folder, {s}", .{path.slice()});
     }
     self.keep();
@@ -498,8 +526,17 @@ fn lookForRoots(self: *App) void {
 fn look(self: *App, uid: Uid, path: State.Path) Io.Cancelable!void {
     const io = self.io;
     const dir = Io.Dir.cwd().openDir(io, path.slice(), .{ .iterate = true }) catch |e| {
-        if (e == error.Canceled) return error.Canceled;
-        _ = self.hand(.{ .looked = .{ .uid = uid, .found = .{ .away = e } } });
+        _ = self.hand(.{
+            .looked = .{
+                .uid = uid,
+                .found = switch (e) {
+                    error.Canceled => return error.Canceled,
+                    // these say nothing of the folder: how it stands is left until a look can tell
+                    error.ProcessFdQuotaExceeded, error.SystemFdQuotaExceeded, error.SystemResources => .same,
+                    else => .{ .away = e },
+                },
+            },
+        });
         return;
     };
     if (self.shared.hold(uid)) |root| {
@@ -522,7 +559,7 @@ fn isSame(io: Io, served: Io.Dir, found: Io.Dir) bool {
 fn rootLooked(self: *App, uid: Uid, found: @FieldType(@FieldType(Message, "looked"), "found")) void {
     const i = self.rootAt(uid) orelse return switch (found) {
         // removed meanwhile
-        .there => |dir| dir.close(self.io),
+        .there => |dir| self.letGo(dir),
         .same, .away => {},
     };
     const root = &self.kept.roots[i];
@@ -545,7 +582,7 @@ fn rootLooked(self: *App, uid: Uid, found: @FieldType(@FieldType(Message, "looke
 fn serveRoot(self: *App, i: usize, dir: Io.Dir) void {
     const root = &self.kept.roots[i];
     self.shared.add(root.uid, root.name, dir) catch |e| {
-        dir.close(self.io);
+        self.letGo(dir);
         self.standing[i].is = .away;
         return self.say("cannot serve {s}: {s}", .{ root.name.slice(), @errorName(e) });
     };

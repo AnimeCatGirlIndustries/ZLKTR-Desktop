@@ -311,6 +311,23 @@ test "a folder that goes is away until it is back, with others served beside it,
     const root = shell.app.shared.hold(.from(disk.uid)).?;
     defer shell.app.shared.release(root);
     _ = try root.dir.statFile(io, "new", .{});
+
+    // with no handle to be had a look tells nothing, and what is served stays served
+    const usual = try std.posix.getrlimit(.NOFILE);
+    try std.posix.setrlimit(.NOFILE, .{ .cur = 0, .max = usual.max });
+    // two looks and more
+    io.sleep(.fromMilliseconds(2500), .awake) catch {};
+    try std.posix.setrlimit(.NOFILE, usual);
+    try testing.expectEqualDeep(@as([]const State.Root, &.{ disk, stays }), shell.roots(&into));
+    try testing.expectError(error.FileNotFound, Io.Dir.cwd().openDir(io, "/no/such/folder", .{}));
+
+    // one removed while it is away, ahead of one that is served: that one is served still
+    shell.said.clearRetainingCapacity();
+    try music.tmp.dir.rename("disk", music.tmp.dir, "second", io);
+    try shell.hear("disk is not there (FileNotFound)");
+    try shell.post(try std.fmt.bufPrint(&path_buffer, "remove {s}", .{&State.uidText(disk.uid)}));
+    try shell.hear("removed disk: ");
+    try testing.expectEqualDeep(@as([]const State.Root, &.{stays}), shell.roots(&into));
 }
 
 fn noListener(_: Io.net.IpAddress) anyerror!Io.net.Server {

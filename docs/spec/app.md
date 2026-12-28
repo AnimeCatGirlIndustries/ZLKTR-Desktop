@@ -49,7 +49,7 @@ reads, the window the ones it makes from what the person did.
 | Line | Does |
 |---|---|
 | `name TEXT` | the name this computer announces and its `device` record gives: 1 to 32 bytes, no control characters. Discovery is started again under it |
-| `add FOLDER` | one more folder served, a root ([library.md](library.md#roots)): at `lib/<library>/audio/<root>`. Its real path is kept. Refused, by a line: a folder that cannot be opened, one that is a root already, lies in one or holds one, and one more than 16 or than the settings have room for. No connection is closed |
+| `add FOLDER` | one more folder served, a root ([library.md](library.md#roots)): at `lib/<library>/audio/<root>`. Its real path is kept. Refused, by a line: a folder that cannot be opened, one that is a root already, lies in one or holds one, and one more than 16 or than the settings have room for with every other setting at its longest, and one asked for while 16 others are still being opened. No connection is closed |
 | `remove ROOT` | a root, by its uid, served and kept no longer. Its files are not touched. What a controller has open of it is read on until it is closed; nothing more of it is found |
 | `port N` | the TCP port served on; 0 for any free one. Serving and discovery are started again on it |
 | `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name or one of its addresses; alone, discovery stops. Either is kept as the person's choice |
@@ -138,7 +138,7 @@ No file is a first run: the defaults, and a uid drawn. The application starts wi
 | The file | This run |
 |---|---|
 | is there and was not read: the system refuses the read, it is longer than 16 KiB, it is a link whose target is not there now, or it has no `uid` line or none that is right, as an empty file has | the defaults and a uid of its own, so it is another device to those it was paired with |
-| has a wrong line: no setting, a setting this program does not have, a value its setting does not take, or a setting given a second time | what the other lines set. The first wrong line is named by its number and why |
+| has a wrong line: no setting, a setting this program does not have, a value its setting does not take, a setting given a second time (a root's folder or name among them), or a root whose folder is another's, lies in one or holds one, as its path is written | what the other lines set. The first wrong line is named by its number and why |
 
 Either way the file is left as it is, since a save would lose what it says. The run keeps
 nothing, says so at each command that would have been kept, chooses no network by itself,
@@ -171,7 +171,7 @@ application does not choose again.
 |---|---|
 | `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `add`, `remove`; a refusal in words, a folder inside a root's among them; the same uid, name, library and roots at a second run |
 | the folder an earlier version shared is served as a root, and kept as one from then on | a `share` line in the file at a start, and the file after it |
-| a folder that goes is away until it is back, with others served beside it, and is the same root then | a folder renamed and renamed back, with the look's interval short; no volume is unplugged |
+| a folder that goes is away until it is back, with others served beside it, and is the same root then | a folder renamed and renamed back, with the look's interval short; looks while the process may have no handle; the one away removed, and the other served still. No volume is unplugged |
 | settings with no uid are left as they are, and how to get out of it is said whole | the words, uncut, said and in `this`; the file byte for byte the same |
 | settings with a wrong line are used but for it, and left as they are: the line is named for as long as it is wrong, and no network is chosen | the uid, the name and the port of the other lines; the file byte for byte the same after a name was set; the reason in `this` |
 | settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough |

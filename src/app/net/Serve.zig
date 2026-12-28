@@ -208,13 +208,16 @@ pub const Shared = struct {
     /// Held no longer by the caller. By the last, its folder is closed and what was converted
     /// of it goes.
     pub fn release(self: *Shared, root: *Root) void {
-        {
+        // a disk that came back is served under the same uid: what is converted of it stays
+        const again = again: {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
             root.held -= 1;
             if (root.held != 0) return;
-        }
-        self.converted.forget(root.uid);
+            for (self.roots) |slot| if (slot) |served| if (served.uid == root.uid) break :again true;
+            break :again false;
+        };
+        if (!again) self.converted.forget(root.uid);
         root.dir.close(self.io);
         self.gpa.destroy(root);
     }

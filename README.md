@@ -2,7 +2,7 @@
 
 The desktop application of ZLKTR: a DJ's library on a computer, served to an XDJ-XZ
 running `zlktr-xz` over the local network. macOS first. A work in progress:
-today the application serves a folder of audio to a controller and pairs with it, from
+today the application serves folders of audio to a controller and pairs with it, from
 one window on macOS or from lines of text anywhere; the library is [planned](docs/plan.md).
 
 ```sh

@@ -169,11 +169,12 @@ pub fn forget(self: *Cache, root: core.ids.Uid) void {
         self.gpa.free(freed);
     };
     var i = self.tracks.items.len;
-    // from the end: one let go is replaced by the last, which was looked at
+    // from the end: one let go is replaced by the last, which was looked at. A failed one is its
+    // conversion's still, which takes it out when it ends
     while (i != 0) {
         i -= 1;
         const t = self.tracks.items[i];
-        if (t.opens == 0 and std.mem.startsWith(u8, t.name, &text)) self.letGo(t);
+        if (t.opens == 0 and t.state != .failed and std.mem.startsWith(u8, t.name, &text)) self.letGo(t);
     }
 }
 
