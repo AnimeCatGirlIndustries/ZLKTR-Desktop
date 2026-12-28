@@ -17,7 +17,7 @@ func address(_ a: (UInt8, UInt8, UInt8, UInt8)) -> String {
 struct This: Equatable {
     enum Discovery: UInt8 { case off, announced, retrying }
 
-    /// As a command names it, all digits; empty until it is read.
+    /// As a command names it, sixteen hexadecimal digits; empty until it is read.
     var uid = ""
     var name = ""
     /// 0 while not listening.
@@ -55,7 +55,7 @@ struct Share: Equatable {
 
 /// A device heard or paired.
 struct Device: Equatable, Identifiable {
-    /// As a command names it, all digits.
+    /// As a command names it, sixteen hexadecimal digits.
     var uid: String
     var kind: String
     var name: String

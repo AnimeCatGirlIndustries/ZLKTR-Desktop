@@ -257,7 +257,7 @@ test "the application is opened, asked, read and closed, and opened again with w
     while (!zl_read_this(&this) or this.port == 0) try io.sleep(.fromMilliseconds(1), .awake);
     const uid = this.uid;
     var published: State.This = undefined;
-    _ = application().?.state.this.read(&published).?;
+    while (application().?.state.this.read(&published) == null) try io.sleep(.fromMilliseconds(1), .awake);
     try t.expect(published.uid != 0);
     try t.expectEqualStrings(&State.uidText(published.uid), &uid);
 

@@ -24,7 +24,8 @@
 #define ZL_EVENT_MOST 506
 #define ZL_CODE_DIGITS 6
 
-/* This computer on the network. A uid is its text, as a command names it: all digits. */
+/* This computer on the network. A uid is its text, as a command names it: always
+   ZL_UID_DIGITS hexadecimal digits, lower case, with no length beside it. */
 typedef struct {
     char uid[ZL_UID_DIGITS];
     char name[ZL_NAME_MOST];
