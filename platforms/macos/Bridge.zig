@@ -116,7 +116,7 @@ export fn zl_read_this(out: [*c]c.ZlThis) bool {
     var this: State.This = undefined;
     _ = (application() orelse return false).state.this.read(&this) orelse return false;
     out.* = .{
-        .uid = this.uid,
+        .uid = State.uidText(this.uid),
         .name = text(c.ZL_NAME_MOST, this.name.slice()),
         .name_len = this.name.len,
         .port = this.port,
@@ -155,21 +155,23 @@ export fn zl_read_pairing(out: [*c]c.ZlPairing) bool {
 export fn zl_read_devices(out: [*c]c.ZlDevice) c_int {
     var devices: [State.devices_most]State.Device = undefined;
     const read = (application() orelse return -1).state.devices.read(&devices) orelse return -1;
-    for (devices[0..read.len], 0..) |device, i| {
-        const kind = @tagName(device.kind);
-        out[i] = .{
-            .uid = device.uid,
-            .kind = text(c.ZL_KIND_MOST, kind),
-            .kind_len = @intCast(kind.len),
-            .name = text(c.ZL_NAME_MOST, device.name.slice()),
-            .name_len = device.name.len,
-            .address = device.address,
-            .port = device.port,
-            .heard = device.heard,
-            .paired = device.paired,
-        };
-    }
+    for (devices[0..read.len], 0..) |*device, i| out[i] = deviceOf(device);
     return @intCast(read.len);
+}
+
+fn deviceOf(device: *const State.Device) c.ZlDevice {
+    const kind = @tagName(device.kind);
+    return .{
+        .uid = State.uidText(device.uid),
+        .kind = text(c.ZL_KIND_MOST, kind),
+        .kind_len = @intCast(kind.len),
+        .name = text(c.ZL_NAME_MOST, device.name.slice()),
+        .name_len = device.name.len,
+        .address = device.address,
+        .port = device.port,
+        .heard = device.heard,
+        .paired = device.paired,
+    };
 }
 
 export fn zl_read_networks(out: [*c]c.ZlNetwork) c_int {
@@ -207,6 +209,7 @@ comptime {
     std.debug.assert(c.ZL_NETWORKS_MOST == State.networks_most);
     std.debug.assert(c.ZL_EVENT_MOST == State.Event.text_most);
     std.debug.assert(c.ZL_CODE_DIGITS == State.Pairing.digits);
+    std.debug.assert(c.ZL_UID_DIGITS == @typeInfo(@TypeOf(State.uidText(0))).array.len);
     for (std.meta.tags(@FieldType(State.Device, "kind"))) |kind| std.debug.assert(@tagName(kind).len <= c.ZL_KIND_MOST);
     // Every function exported here has the type the header declares for it.
     for (.{ "zl_open", "zl_close", "zl_post", "zl_read_this", "zl_read_share", "zl_read_pairing", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
@@ -214,6 +217,16 @@ comptime {
         const declared = @TypeOf(@field(c, name));
         if (here != declared) @compileError(name ++ " is " ++ @typeName(here) ++ " here and " ++ @typeName(declared) ++ " in zlktr.h");
     }
+}
+
+test "a device crosses with its uid as a command names it, whatever its first digits" {
+    const t = std.testing;
+    const device = deviceOf(&.{ .uid = 0xa7, .kind = .deck, .name = State.Name.of("Booth").?, .port = 5640, .heard = true });
+    try t.expectEqualStrings("00000000000000a7", &device.uid);
+    try t.expectEqualStrings("deck", device.kind[0..device.kind_len]);
+    try t.expectEqualStrings("Booth", device.name[0..device.name_len]);
+    try t.expectEqual(5640, device.port);
+    try t.expect(device.heard and !device.paired);
 }
 
 test "the application is opened, asked, read and closed, and opened again with what it kept" {
@@ -243,7 +256,10 @@ test "the application is opened, asked, read and closed, and opened again with w
     var this: c.ZlThis = undefined;
     while (!zl_read_this(&this) or this.port == 0) try io.sleep(.fromMilliseconds(1), .awake);
     const uid = this.uid;
-    try t.expect(uid != 0);
+    var published: State.This = undefined;
+    _ = application().?.state.this.read(&published).?;
+    try t.expect(published.uid != 0);
+    try t.expectEqualStrings(&State.uidText(published.uid), &uid);
 
     try t.expectEqualStrings("no such command", std.mem.span(zl_post("dance", 5)));
     try t.expect(zl_post("name Booth", 10) == null);
@@ -264,7 +280,7 @@ test "the application is opened, asked, read and closed, and opened again with w
 
     try t.expect(zl_open(path.ptr, path.len, true, Woken.wake) == null);
     while (!zl_read_this(&this)) try io.sleep(.fromMilliseconds(1), .awake);
-    try t.expectEqual(uid, this.uid);
+    try t.expectEqualStrings(&uid, &this.uid);
     try t.expectEqualStrings("Booth", this.name[0..this.name_len]);
     zl_close();
     zl_close();

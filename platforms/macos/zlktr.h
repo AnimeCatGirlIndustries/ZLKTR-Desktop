@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define ZL_UID_DIGITS 16
 #define ZL_NAME_MOST 32
 #define ZL_PATH_MOST 1024
 #define ZL_INTERFACE_MOST 15
@@ -23,9 +24,9 @@
 #define ZL_EVENT_MOST 506
 #define ZL_CODE_DIGITS 6
 
-/* This computer on the network. */
+/* This computer on the network. A uid is its text, as a command names it: all digits. */
 typedef struct {
-    uint64_t uid;
+    char uid[ZL_UID_DIGITS];
     char name[ZL_NAME_MOST];
     uint16_t name_len;
     uint16_t port; /* 0 while not listening */
@@ -44,7 +45,7 @@ typedef struct {
 
 /* A device heard or paired. */
 typedef struct {
-    uint64_t uid;
+    char uid[ZL_UID_DIGITS];
     char kind[ZL_KIND_MOST];
     uint16_t kind_len;
     char name[ZL_NAME_MOST];

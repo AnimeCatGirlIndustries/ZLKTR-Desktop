@@ -140,7 +140,7 @@ struct DevicesView: View {
                     .disabled(selectedDevice?.address == nil || engine.pairing.outward)
             }
             Table(engine.devices, selection: $selected) {
-                TableColumn("Device") { Text($0.name.isEmpty ? $0.uidText : $0.name) }
+                TableColumn("Device") { Text($0.name.isEmpty ? $0.uid : $0.name) }
                 TableColumn("Kind", value: \.kind).width(80)
                 TableColumn("Address") { Text($0.address ?? "") }
                 TableColumn("Heard") { Text($0.heard ? "yes" : "no") }.width(60)
@@ -165,7 +165,7 @@ struct PairSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Pair with \(device.name.isEmpty ? device.uidText : device.name)").font(.headline)
+            Text("Pair with \(device.name.isEmpty ? device.uid : device.name)").font(.headline)
             Text("Ask the device to show its pairing code, then type the six digits here.")
                 .fixedSize(horizontal: false, vertical: true)
             TextField("000000", text: $digits)
@@ -185,7 +185,7 @@ struct PairSheet: View {
     }
 
     private func pair() {
-        engine.post("pair \(device.uidText) \(digits)")
+        engine.post("pair \(device.uid) \(digits)")
         dismiss()
     }
 }

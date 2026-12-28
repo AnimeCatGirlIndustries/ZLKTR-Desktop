@@ -17,7 +17,8 @@ func address(_ a: (UInt8, UInt8, UInt8, UInt8)) -> String {
 struct This: Equatable {
     enum Discovery: UInt8 { case off, announced, retrying }
 
-    var uid: UInt64 = 0
+    /// As a command names it, all digits; empty until it is read.
+    var uid = ""
     var name = ""
     /// 0 while not listening.
     var port: UInt16 = 0
@@ -29,7 +30,7 @@ struct This: Equatable {
     init() {}
 
     init(_ c: ZlThis) {
-        uid = c.uid
+        uid = text(c.uid, ZL_UID_DIGITS)
         name = text(c.name, c.name_len)
         port = c.port
         interface = text(c.ifname, c.ifname_len)
@@ -54,7 +55,8 @@ struct Share: Equatable {
 
 /// A device heard or paired.
 struct Device: Equatable, Identifiable {
-    var uid: UInt64
+    /// As a command names it, all digits.
+    var uid: String
     var kind: String
     var name: String
     /// Where it is reached; nil when that is not known.
@@ -62,12 +64,10 @@ struct Device: Equatable, Identifiable {
     var heard: Bool
     var paired: Bool
 
-    var id: UInt64 { uid }
-    /// The uid as a command names it.
-    var uidText: String { String(format: "%016llx", uid) }
+    var id: String { uid }
 
     init(_ c: ZlDevice) {
-        uid = c.uid
+        uid = text(c.uid, ZL_UID_DIGITS)
         kind = text(c.kind, c.kind_len)
         name = text(c.name, c.name_len)
         address = c.port == 0 ? nil : "\(ZLKTR.address(c.address)):\(c.port)"

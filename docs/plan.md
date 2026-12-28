@@ -51,10 +51,8 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 
 ## Open integration checks
 
-- Core's names not yet taken: the macOS shell writes a device's uid by its own format
-  (`Sections.swift`), which Swift cannot ask of Core without a bridge function. No
-  test hears the `heard` and `is no longer heard` lines, and the headless `device` line's
-  uid is unpinned.
+- No test hears the `heard` and `is no longer heard` lines, and the headless `device`
+  line's uid is unpinned.
 - The served folder's path limit (`Serve.path_max`) is tested on macOS only, where it is
   1,023 bytes. On Linux it is 4,095 by the same expression, and the limit's test skips
   there, since a client's path (the library's name before it) cannot reach it under Core's

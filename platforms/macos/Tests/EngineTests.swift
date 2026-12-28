@@ -31,7 +31,7 @@ final class EngineTests: XCTestCase {
         defer { engine.close() }
         try await until("listening") { engine.this.port != 0 }
         let uid = engine.this.uid
-        XCTAssertNotEqual(uid, 0)
+        XCTAssertEqual(uid.count, 16)
         XCTAssertEqual(engine.this.discovery, .off)
         XCTAssertEqual(engine.share.folder, "")
 
@@ -46,7 +46,7 @@ final class EngineTests: XCTestCase {
         let again = Engine()
         XCTAssertNil(again.open(data: data, loopback: true))
         defer { again.close() }
-        try await until("read again") { again.this.uid != 0 }
+        try await until("read again") { !again.this.uid.isEmpty }
         XCTAssertEqual(again.this.uid, uid)
         XCTAssertEqual(again.this.name, "Booth")
         try await until("the folder shared again") { !again.share.folder.isEmpty }
@@ -66,6 +66,14 @@ final class EngineTests: XCTestCase {
         XCTAssertNil(engine.open(data: data, loopback: true))
         defer { engine.close() }
         XCTAssertEqual(Engine().open(data: data, loopback: true), "the application is already open")
+    }
+
+    func testADevicesUidIsTheLibrarysText() {
+        var c = ZlDevice()
+        withUnsafeMutableBytes(of: &c.uid) { $0.copyBytes(from: "00000000000000a7".utf8) }
+        let device = Device(c)
+        XCTAssertEqual(device.uid, "00000000000000a7")
+        XCTAssertEqual(device.id, device.uid)
     }
 
     func testShowingACodePublishesIt() async throws {
