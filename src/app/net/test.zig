@@ -215,6 +215,29 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
     try testing.expectEqual(@as(usize, 1), attached);
 }
 
+test "a name that is not 9P's text is left out of a listing, which a client reads whole" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    try folder.tmp.dir.createDir(io, "crate", .default_dir);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/a.txt", .data = "in" });
+    // a system that takes no such name (macOS) has none to list
+    folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/b\xff.txt", .data = "out" }) catch return error.SkipZigTest;
+
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x2122_2324_2526_2728));
+    defer remote.deinit();
+    var audio_buffer: [64]u8 = undefined;
+    var path: [128]u8 = undefined;
+    const listing = try T.readPath(&remote, try std.fmt.bufPrint(&path, "{s}/crate", .{try Folder.audio(&remote, &audio_buffer)}));
+    defer testing.allocator.free(listing);
+    var found: [4][]const u8 = undefined;
+    try testing.expectEqual(@as(usize, 1), try names(listing, &found));
+    try testing.expectEqualStrings("a.txt", found[0]);
+}
+
 test "a path is served as far as this system opens one: a name at the limit is listed and opens, one a byte past it is neither listed nor walked" {
     const io = testing.io;
     const limit = Serve.path_max;
