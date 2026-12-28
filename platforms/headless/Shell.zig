@@ -108,32 +108,52 @@ pub fn run(self: *Shell, application: *app.App) u8 {
 fn talk(self: *Shell, application: *app.App, input: *Io.Reader, out: *app.net.Log) anyerror!void {
     var written = try self.io.concurrent(writing, .{ self, application, out });
     defer _ = written.cancel(self.io) catch {};
-    try self.commands(application, input, out);
+    if (try commands(application, input, out)) return;
+    // the input's end is not the shell's: it waits to be cancelled
+    while (true) try self.io.sleep(.fromSeconds(3600), .awake);
 }
 
-/// Returns at a `quit` line. At the end of the input it waits to be cancelled. A read that
+/// Until a `quit` line, true, or the end of the input, false. A read that
 /// fails is passed on: a cancellation arrives as one, and swallowing it would leave this
 /// task waiting for a second that never comes.
-fn commands(self: *Shell, application: *app.App, input: *Io.Reader, out: *app.net.Log) anyerror!void {
+fn commands(application: *app.App, input: *Io.Reader, out: *app.net.Log) anyerror!bool {
     while (true) {
         const line = (input.takeDelimiter('\n') catch |e| switch (e) {
             error.StreamTooLong => {
                 try out.print("refused a line longer than the {d} bytes a command may be\n", .{app.Command.line_most});
-                _ = try input.discardDelimiterInclusive('\n');
+                _ = input.discardDelimiterInclusive('\n') catch |end| if (end == error.EndOfStream) break else return end;
                 continue;
             },
             else => return e,
         }) orelse break;
         const text = std.mem.trim(u8, line, " \t\r");
         if (text.len == 0) continue;
-        if (std.mem.eql(u8, text, "quit")) return;
+        if (std.mem.eql(u8, text, "quit")) return true;
         const command = app.Command.parse(text) catch |e| {
             try out.print("refused {s}: {s}\n", .{ text, app.Command.explain(e) });
             continue;
         };
         if (!application.post(command)) try out.print("refused {s}: the application is busy\n", .{text});
     }
-    while (true) try self.io.sleep(.fromSeconds(3600), .awake);
+    return false;
+}
+
+test "a last line that is too long and has no end is refused, and is the end of the input" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const long: [2 * line_bytes]u8 = @splat('x');
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "input", .data = &long });
+    const file = try tmp.dir.openFile(t.io, "input", .{});
+    defer file.close(t.io);
+    var buffer: [line_bytes]u8 = undefined;
+    var input = file.reader(t.io, &buffer);
+    var bytes: [256]u8 = undefined;
+    var writer: Io.Writer = .fixed(&bytes);
+    var out: app.net.Log = .{ .io = t.io, .writer = &writer };
+    // no line of it is a command, so the application is not asked
+    try t.expect(!try commands(undefined, &input.interface, &out));
+    try t.expectEqualStrings(std.fmt.comptimePrint("refused a line longer than the {d} bytes a command may be\n", .{app.Command.line_most}), writer.buffered());
 }
 
 fn writing(self: *Shell, application: *app.App, out: *app.net.Log) anyerror!void {
@@ -283,6 +303,12 @@ test "a line posts its command, what is published is written as lines, a line th
     } else {
         std.debug.print("written:\n{s}", .{writer.buffered()});
         return error.NotWritten;
+    }
+
+    {
+        try out.mutex.lock(io);
+        defer out.mutex.unlock(io);
+        try t.expect(std.mem.indexOf(u8, writer.buffered(), "refused x") == null);
     }
 
     // this computer's uid is written as Core writes one: sixteen digits, lower case

@@ -37,7 +37,7 @@ moved. Nothing else writes that state.
 | `App.post` copies the command and returns at once | a command holds its text inside itself. False when the mailbox is full: the shell says the command was not taken |
 | The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one | it opens the shared folder and writes its own store itself, and waits on nothing else |
 | A task's message waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
-| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing and what is already in its mailbox are finished first, a save among it. A shared folder on a volume that does not answer holds it until the volume does. Then the mailbox is closed, every task cancelled and waited for, the listener and the folder closed |
+| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing and, but for a rare meeting with a task that is posting, what is already in its mailbox are finished first, a save among it. A shared folder on a volume that does not answer holds it until the volume does. Then the mailbox is closed, every task cancelled and waited for, the listener and the folder closed |
 
 ## Commands
 
@@ -64,7 +64,7 @@ its uid or by the address it was paired at.
 
 `PATH` is up to 4,096 bytes, as long as any device holds one
 (`core.constants.files.path_bytes`); `FOLDER` is this computer's own, up to 1,024. A longer
-one is refused by those words. `Command.line_most` is the longest line there is.
+one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is.
 
 `list` and `fetch` are the application's client side, which browsing a controller's drive
 is built on later; here they prove a server, this computer's own or a controller's, before
@@ -96,7 +96,7 @@ is then missing.
 |---|---|
 | `settings not read: desktop.conf, WHY. The file is left as it is...`; `settings not kept: WHY` | at a start that could not read them; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
-| `sharing FOLDER as lib/LIBRARY/audio`; `sharing nothing`; `cannot share FOLDER: WHY` | at the start and at `share` |
+| `sharing as lib/LIBRARY/audio: FOLDER`; `sharing nothing`; `cannot share: WHY, FOLDER` | at the start and at `share` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
 | `attached, sealed: UID by the code shown` or `by its key` | a client attached; every attached connection is sealed |
 | `code DIGITS shown: a minute, 3 tries`; `code spent: UID paired by it`; `code lapsed`; `code ended: its tries were spent`; `code withdrawn` | this computer's code |

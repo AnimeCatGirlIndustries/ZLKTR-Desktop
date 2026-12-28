@@ -190,7 +190,7 @@ test "commands change what is published, and what is kept outlasts the applicati
 
     // a folder that is not there is refused in words, and the share stands
     try shell.post("share /no/such/folder/anywhere");
-    try shell.hear("cannot share /no/such/folder/anywhere");
+    try shell.hear("cannot share: FileNotFound, /no/such/folder/anywhere\n");
     try testing.expectEqualStrings(folder, shell.read("share").folder.slice());
     shell.stop();
 

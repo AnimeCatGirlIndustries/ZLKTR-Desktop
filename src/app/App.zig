@@ -335,13 +335,13 @@ const Opened = struct { root: Io.Dir, real: State.Path };
 fn open(self: *App, path: []const u8) ?Opened {
     const io = self.io;
     var root = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |e| {
-        self.say("cannot share {s}: {s}", .{ path, @errorName(e) });
+        self.say("cannot share: {s}, {s}", .{ @errorName(e), path });
         return null;
     };
     var real_buffer: [State.Path.max]u8 = undefined;
     const real_len = root.realPath(io, &real_buffer) catch |e| {
         root.close(io);
-        self.say("cannot share {s}: {s}", .{ path, @errorName(e) });
+        self.say("cannot share: {s}, {s}", .{ @errorName(e), path });
         return null;
     };
     return .{ .root = root, .real = State.Path.of(real_buffer[0..real_len]).? };
@@ -350,7 +350,7 @@ fn open(self: *App, path: []const u8) ?Opened {
 fn shareIs(self: *App, opened: Opened) void {
     self.shared.share(opened.root, opened.real.slice());
     self.folder = opened.real;
-    self.say("sharing {s} as lib/{s}/audio", .{ opened.real.slice(), &self.shared.library_text });
+    self.say("sharing as lib/{s}/audio: {s}", .{ &self.shared.library_text, opened.real.slice() });
 }
 
 fn listen(self: *App) void {

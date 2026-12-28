@@ -121,6 +121,7 @@ The window:
 | Check | Shows |
 |---|---|
 | `platforms/headless/Shell.zig`: a line posts its command, what is published is written as lines, a line that is no command is refused, and the shell stops while its input is open | the headless shell's text in and out over an application on loopback, its input a stream that stays open as a terminal's does |
+| `platforms/headless/Shell.zig`: a last line that is too long and has no end is refused, and is the end of the input | the input's end inside a line that is too long is read as its end, and not as a failure |
 | `zig build test` compiles the headless program for the host | `src/main.zig` and the shell fit the application |
 | `platforms/macos/Bridge.zig`, on macOS | the library opened, asked, read and closed, and opened again with what it kept; the header's types match |
 | `platforms/macos/Tests`, by Xcode, in `zig build test` on macOS | the program's side of the library ([macos.md](macos.md), Checks) |
