@@ -277,6 +277,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | |
 |---|
+| A connection that never attaches is held for as long as its peer keeps it open: eight of them leave no place for a deck, and one keeps a Mac from idle sleep |
 | Of the application against the unit, two loads are measured ([the development guide](../plan.md#open-integration-checks)). A sitting that captures the events, the controller's log and what was heard is still to be made |
 | A folder swapped for a link below a root is followed; an open beneath the root that follows nothing would close it |
 | An interface that goes down and up with the same address between two checks is missed; a route-event source would see it |

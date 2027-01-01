@@ -87,7 +87,7 @@ the settings and signing are in [macos.md](macos.md).
 | `zlktr.h` | the library's C declarations: the application's life, commands, sections, events |
 | `Bridge.zig` | the library: the application started and stopped for the program, and each section copied out |
 | `App/ZLKTRApp.swift` | the program's entry, its one window, and the application's life tied to the program's |
-| `App/Engine.swift` | the library as the views see it: the sections last read, the activity, `post` |
+| `App/Engine.swift` | the library as the views see it: the sections last read, the activity, `post`; and idle sleep held off while there are connections |
 | `App/Sections.swift` | each section as a Swift value, made from the header's struct |
 | `App/ContentView.swift`, `App/TracksView.swift` | the window's views |
 | `Tests/` | the program's tests |
@@ -115,7 +115,7 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 | Settings | nothing, or why what is set is not kept ([app.md](app.md#what-is-kept-between-runs)) | |
 | Name | this computer's name | `name` |
 | Folders | each folder added: the name it is served under, its path, "Not connected" while it is away, how many audio files are known of it, and "Scanning" while it is | `add`, through the system's folder panel; `remove`, for the folder's row |
-| Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, and connections | `announce`, with the name chosen or alone |
+| Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, the connections, and with any that the Mac is kept from idle sleep ([macos.md](macos.md#staying-awake)) | `announce`, with the name chosen or alone |
 | Devices | each device heard or paired: name, kind, address, heard, paired | `pair`, for the row selected, by a sheet that takes the six digits |
 | Tracks | how many files are known, and a table of them: the columns of the files section, and "Not Played" with core's word for a file no controller plays, whose row is grey. The columns' widths and order are kept by the system | `scan`, `rescan`, `stop_scan`; `sort`, by a column's head; `rows`, by scrolling |
 | Activity | the events as they are said, and each command the application could not take; the last 1000 lines | |

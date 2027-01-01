@@ -507,7 +507,7 @@ test "where there is no lock to be had the run says why, and keeps what is set" 
     defer shell.close();
     try shell.data.dir.createDir(io, "lock", .default_dir);
     try shell.start();
-    try shell.hear("settings: no lock on them");
+    try shell.hear("settings: no lock on them, so another copy of this program would write over what this one keeps: IsDir");
     try shell.post("name Kept");
     try shell.hear("name is \"Kept\"");
     shell.stop();

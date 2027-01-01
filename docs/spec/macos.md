@@ -81,8 +81,17 @@ any checkout that has none, so a new worktree signs as the others do after its f
 | `platforms/macos/Bridge.zig`'s tests, in `zig build test` | the library opened on loopback, asked, read and closed, and opened again with what it kept; a device's uid crosses as Core's text of it |
 | `platforms/macos/Tests`, run by Xcode in `zig build test` | the Swift side over the library: a command changes what is published, what is kept outlasts the application, a line that is no command is shown with why, one application a process, a device's uid the library's text, idle sleep held off by the system's own list of who holds it while a device is connected. They are of the Debug build, whatever `-Doptimize` says. The step prints Xcode's count and fails when no test ran; what Xcode said is kept in `.zig-cache/xcode/test.log`. For this run the program and its tests are linked without the map to the object files: at a failure XCTest opens those files from inside the program, and on an external drive macOS first asks a person, so the run waited with nothing said. Tests started in Xcode itself keep the map and may still ask |
 | The program hosts those tests | Xcode starts the program, which shows its window for the run. The scheme sets `ZLKTR_HOSTS_TESTS`, under which the program starts no application of its own; a test shows it did not |
-| Not checked by any test | the program's own start: which directory it chooses, `ZLKTR_DATA`, `ZLKTR_TRACE`, the alert when the application cannot start. The window's drawing. Both were looked at by a person on the date below |
+| Not checked by any test | the program's own start: which directory it chooses, `ZLKTR_DATA`, `ZLKTR_TRACE`, the alert when the application cannot start. The window's drawing. Both were looked at by a person on the date below. That a Mac left idle stays awake, that App Nap is held off, and what the window says of it: none has been looked at |
 | Measured 2026-12-24 on the revision that added the project, with Core a3c7ecc: arm64, macOS 26.6, Xcode 27.3, Zig 0.17.1 | `zig build` and `zig build test`, debug and `-Doptimize=safe`; `zig build --fork=../zlktr-core` with a Core that does not compile failed in Xcode's build phase; the program started with `ZLKTR_DATA` set, listening and sharing the folder its file named; `zig build -Doptimize=safe` made a program for both architectures with the hardened runtime, and its x86_64 half started under Rosetta and kept its uid |
+
+## Staying awake
+
+While a device is connected to this computer the program holds an activity
+(`ProcessInfo.beginActivity`) against idle sleep and App Nap, and the window says so. A
+connection and not an open file: a deck with its tracks loaded may have none open, and its
+next load would find the computer asleep. Any connection counts, attached or not; one whose
+peer vanished is let go in about 25 s ([net.md](net.md)). The display may sleep. A lid closed, a
+person's own Sleep and an empty battery are the system's.
 
 ## Proposed
 
@@ -99,14 +108,6 @@ For sign-in and a library's private signing key, when they exist: the data-prote
 keychain, items readable after first unlock, this device only and never synchronised, so
 a migrated or restored computer is linked again and not taken for a clone. It needs the
 team identity above.
-
-### Staying awake
-
-While a device is connected to this computer the program holds an activity
-(`ProcessInfo.beginActivity`) against idle sleep and App Nap, and the window says so. A
-connection and not an open file: a deck with its tracks loaded may have none open, and its
-next load would find the computer asleep. The display may sleep. A lid closed, a
-person's own Sleep and an empty battery are the system's.
 
 ## Open
 
