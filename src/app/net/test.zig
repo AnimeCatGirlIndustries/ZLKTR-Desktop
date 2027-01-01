@@ -470,7 +470,7 @@ test "a traced connection says when each request came and when each reply was se
                 try testing.expectEqual(0, sealed);
                 try testing.expect(kind[0] == 'r');
             }
-            try testing.expectEqualStrings("ready for", words.rest()[0.."ready for".len]);
+            try testing.expectEqualStrings("held up for", words.rest()[0.."held up for".len]);
         }
         while (words.next()) |word| if (std.fmt.parseInt(i64, word, 10)) |us| try testing.expect(us >= 0 and us <= after - before) else |_| {};
     }

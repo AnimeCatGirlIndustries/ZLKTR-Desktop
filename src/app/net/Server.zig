@@ -25,12 +25,13 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         /// Each message's type, size and times are said here, when given.
         trace: ?*Log,
         /// For the trace: which of its connections this is; when the last bytes received came,
-        /// and how long they were waited for; when the lock was last asked for, which is when a
-        /// later answer was ready.
+        /// and how long they were waited for; for the reply being made, when its answer asked for
+        /// the lock and when it had it, both the step's beginning for one answered at once.
         number: u32,
         arrived_us: i64,
         waited_us: i64,
         asked_us: i64,
+        held_us: i64,
         mutex: Io.Mutex,
         /// A reply was sent or a request completed: there may be room to receive again.
         freed: Io.Condition,
@@ -48,6 +49,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             self.arrived_us = 0;
             self.waited_us = 0;
             self.asked_us = 0;
+            self.held_us = 0;
             self.mutex = .init;
             self.freed = .init;
             self.over = false;
@@ -91,6 +93,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             const asked_us = self.now();
             self.mutex.lockUncancelable(self.io);
             self.asked_us = asked_us;
+            self.held_us = self.now();
         }
 
         pub fn unlock(self: *Self) void {
@@ -114,11 +117,13 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             while (!self.over) {
                 const seen = if (self.trace != null) self.link.peek() else null;
                 const sealed = self.link.sealed != null;
+                const taken_us = if (seen != null) self.now() else 0;
                 switch (self.link.step(self.host)) {
                     .answered => {
                         clear = !sealed;
-                        self.asked_us = self.now();
-                        if (seen) |message| self.say("{d} us <- {s}, {d} bytes, waited for {d} us", .{ self.arrived_us, typeOf(message), message.len, self.waited_us });
+                        self.asked_us = taken_us;
+                        self.held_us = taken_us;
+                        if (seen) |message| self.say("{d} us <- {s}, {d} bytes, waited for {d} us, taken up after {d} us", .{ self.arrived_us, typeOf(message), message.len, self.waited_us, taken_us - self.arrived_us });
                         continue;
                     },
                     .drop => return self.end(),
@@ -132,7 +137,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                     self.say("{d} us -> {s}, {d} bytes, not taken after {d} us: {s}", .{ began_us, reply, bytes.len, self.now() - began_us, @errorName(e) });
                     return self.end();
                 };
-                self.say("{d} us -> {s}, {d} bytes, ready for {d} us, in the socket after {d} us", .{ began_us, reply, bytes.len, began_us - self.asked_us, self.now() - began_us });
+                self.say("{d} us -> {s}, {d} bytes, held up for {d} us, made in {d} us, in the socket after {d} us", .{ began_us, reply, bytes.len, self.held_us - self.asked_us, began_us - self.held_us, self.now() - began_us });
                 self.link.sent(bytes.len);
             }
             self.freed.signal(self.io);

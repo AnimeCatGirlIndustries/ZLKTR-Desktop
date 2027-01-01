@@ -65,26 +65,28 @@ on, a line each, by one clock in microseconds. `#1` is the connection, by the or
 accepted in:
 
 ```
-9P #1 5012345 us <- tread, 23 bytes, waited for 1210 us
-9P #1 5012391 us -> sealed, 65556 bytes, ready for 3 us, in the socket after 38 us
+9P #1 11608407 us <- tread, 23 bytes, waited for 76 us, taken up after 1 us
+9P #1 11608592 us -> sealed, 65556 bytes, held up for 0 us, made in 169 us, in the socket after 7 us
 ```
 
 | Said | Is |
 |---|---|
 | `<-`, its time | when this program had the bytes that made the message whole |
 | `waited for` | how long it was waiting for them. Near 0, they may have come earlier: a receive is not begun while a reply is being sent, past the one that was waiting when the sending began, so the time is the latest the message can have come |
+| `taken up after` | how long it then waited for the connection: for a reply being sent |
 | `->`, its time | when the sending of the reply began |
-| `ready for` | how long the reply had waited for the connection by then: for the replies before it to be sent |
+| `held up for` | how long the reply, its bytes read, had waited for the connection: for the replies before it to be sent |
+| `made in` | how long it was copied and sealed; for one answered at once, all of its answering |
 | `in the socket after` | how long until the system had taken all of it: the time of a copy while there is room, and of the wire and the device's reading when there is none. Its last byte is not on the wire yet |
-| `not taken` | the sending failed; the connection ends |
+| `not taken` | the sending failed; the connection ends. One that is still being sent has no line yet |
 | A size | of a message, in the clear; of a sealed reply's record, 20 bytes more than its message |
 
 With one request outstanding, from its arrival to its reply's sending is this computer's part,
 and from the reply in the socket to the next request is the wire, the way back and the device's
-turn. With several, as a deck reads, a reply's `ready for` and `in the socket after` are not
-this computer's work, and the next request may have been sent before the reply. A sealed
-reply says neither its type nor its request: replies go out in the order they were made, which
-need not be the requests'. The lines are in the order they were written, so one may have an
+turn. With several, `taken up after`, `held up for` and `in the socket after` are waits for the
+wire and the device and no work of this computer's, and the next request may have been sent
+before the reply. A sealed reply says neither its type nor its request: replies go out in the
+order they were made, which need not be the requests'. The lines are in the order they were written, so one may have an
 earlier time than the line above it. Writing them takes time with the connection held, more on
 a slow standard error. What ends a connection has no line.
 
