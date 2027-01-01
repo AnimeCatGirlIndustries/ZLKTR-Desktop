@@ -8,8 +8,8 @@
 //! is known from its header, its tags and its pictures alone (`plan`), and is kept by its
 //! place and the file's own facts, so a listing reads each file once. A track is converted
 //! when it is opened: one task a track, front to back, into memory of the file's whole
-//! size; a read waits for the bytes it asks until they are made. What is held is bounded
-//! by `limit`: past it the track least recently opened goes first, never one that is open.
+//! size; a read waits for the bytes it asks until they are made or it is given up. What is
+//! held is bounded by `limit`: past it the track least recently opened goes first, never one that is open.
 //! A track still being made that nobody has open goes like any other: its conversion is
 //! told to stop.
 const std = @import("std");

@@ -42,9 +42,9 @@ const MonoNs = core.units.MonoNs;
 pub const msize: u32 = 128 * 1024;
 /// A connection's fids, and the requests answered later at once: more than a deck keeps
 /// outstanding, so none of its is refused for room.
-const capacity: server.Capacity = .{ .fids = 32, .pending = 8 };
+pub const capacity: server.Capacity = .{ .fids = 32, .pending = 8 };
 /// A connection's tasks at once: one a request, and as many again for requests given up, each
-/// of which keeps its task until the disk or the conversion lets it go.
+/// of which keeps its task until the disk lets it go. Past that the next is refused `busy`.
 const jobs_most = 2 * @as(usize, capacity.pending);
 /// Nodes one connection may hold: walked or opened files.
 const slots = 64;
@@ -428,7 +428,7 @@ pub const Host = struct {
             open: struct { file: ?Io.File = null, track: ?*Converted.Track = null, folder: ?*Folder = null, qid: ?p.Qid = null, refused: core.Refusal = .read_failed },
             read: struct { offset: u64, into: []u8, n: ?u32 = null, refused: core.Refusal = .read_failed },
         } = undefined,
-        /// Nobody waits for its read: the converted files' lock holds it.
+        /// Nobody waits for its read: under the converted files' lock while the job's task runs.
         given_up: bool = false,
     };
 

@@ -1406,7 +1406,7 @@ test "a source appended to or written in place between its open and its conversi
     }
 }
 
-test "one file's reads are answered while another's wait for its conversion; reads given up leave their places to what is asked next" {
+test "one file's reads are answered while another's wait for its conversion; reads given up leave their places to what is asked next, and those still wanted are answered" {
     const io = testing.io;
     var folder: Folder = undefined;
     try folder.make(io);
@@ -1423,6 +1423,7 @@ test "one file's reads are answered while another's wait for its conversion; rea
     const audio = try Folder.audio(&remote, &audio_buffer);
     var path_buffer: [128]u8 = undefined;
     const slow = (try remote.openPath(try std.fmt.bufPrint(&path_buffer, "{s}/slow.wav", .{audio}))).file;
+    const again = (try remote.openPath(try std.fmt.bufPrint(&path_buffer, "{s}/slow.wav", .{audio}))).file;
     const whole = try remote.readAll(slow, testing.allocator);
     defer testing.allocator.free(whole);
     const other = (try remote.openPath(try std.fmt.bufPrint(&path_buffer, "{s}/other.wav", .{audio}))).file;
@@ -1439,29 +1440,50 @@ test "one file's reads are answered while another's wait for its conversion; rea
     defer setMade(cache, held, made);
 
     const piece = 32 * 1024;
-    const room = try testing.allocator.create([8][piece]u8);
+    const room = try testing.allocator.create([10][piece]u8);
     defer testing.allocator.destroy(room);
-    var waiting: [4]ninep.client.Token = undefined;
-    for (&waiting, room[0..4], 0..) |*t, *into, i| t.* = remote.link.submit(.{ .read = .{ .file = slow, .offset = i * piece, .into = into } }).token;
-    // four of the other are answered with those four before them
-    for (room[4..], 0..) |*into, i| _ = remote.link.submit(.{ .read = .{ .file = other, .offset = i * piece, .into = into } }).token;
-    for (0..4) |_| try testing.expectEqual(@as(u32, piece), (try remote.next()).done.done.read);
-    for (room[4..], 0..) |*into, i| try testing.expectEqualSlices(u8, expected[i * piece ..][0..piece], into);
+    const ask = struct {
+        fn ask(from: *Remote, file: ninep.client.File, at: usize, into: *[piece]u8) ninep.client.Token {
+            return from.link.submit(.{ .read = .{ .file = file, .offset = at * piece, .into = into } }).token;
+        }
+    }.ask;
+    // two by each of the slow one's fids wait; four of the other are answered with those before them
+    const given_up = [2]ninep.client.Token{ ask(&remote, slow, 0, &room[0]), ask(&remote, slow, 1, &room[1]) };
+    for (2..4) |i| _ = ask(&remote, again, i, &room[i]);
+    for (4..8) |i| _ = ask(&remote, other, i, &room[i]);
+    try readsAnswered(&remote, 4, piece);
+    for (4..8) |i| try testing.expectEqualSlices(u8, expected[i * piece ..][0..piece], &room[i]);
 
-    // those four given up, as by a deck whose load ended: as many as a connection holds are asked at once
-    for (waiting) |t| remote.link.late(t);
+    // two given up, as by a deck whose load ended: as many as a connection holds, less the
+    // two still waiting, are asked at once
+    for (given_up) |token| remote.link.late(token);
     _ = try remote.request(.{ .read = .{ .file = other, .offset = 0, .into = &room[0] } });
-    for (room, 0..) |*into, i| _ = remote.link.submit(.{ .read = .{ .file = other, .offset = i * piece, .into = into } }).token;
-    for (0..8) |_| try testing.expectEqual(@as(u32, piece), (try remote.next()).done.done.read);
-    for (room, 0..) |*into, i| try testing.expectEqualSlices(u8, expected[i * piece ..][0..piece], into);
+    for (4..10) |i| _ = ask(&remote, other, i, &room[i]);
+    try readsAnswered(&remote, 6, piece);
+    for (4..10) |i| try testing.expectEqualSlices(u8, expected[i * piece ..][0..piece], &room[i]);
 
-    // and they wait no longer, though nothing more is made: closed, the file is held by none
+    // the two wait no longer, though nothing more is made: their fid closed, nothing holds it
     try T.close(&remote, slow);
     while (true) : (try io.sleep(.fromMilliseconds(1), .awake)) {
         cache.mutex.lockUncancelable(io);
         defer cache.mutex.unlock(io);
-        if (held.opens == 0) break;
+        if (held.opens == 1) break;
     }
+
+    // two more in their places wait as the first two of this fid do, until the bytes are made
+    for (0..2) |i| _ = ask(&remote, again, i, &room[i]);
+    _ = try remote.request(.{ .read = .{ .file = other, .offset = 0, .into = &room[4] } });
+    setMade(cache, held, made);
+    try readsAnswered(&remote, 4, piece);
+    for (0..4) |i| try testing.expectEqualSlices(u8, whole[i * piece ..][0..piece], &room[i]);
+}
+
+/// The next `count` results are each a read of `bytes`.
+fn readsAnswered(remote: *Remote, count: usize, bytes: u32) !void {
+    for (0..count) |_| switch ((try remote.next()).done.done) {
+        .read => |n| try testing.expectEqual(bytes, n),
+        else => return error.ReadRefused,
+    };
 }
 
 /// A track's conversion put back to where it has made `made` bytes, or on to its end.
@@ -1793,7 +1815,7 @@ test "as many requests as a connection holds are taken while as many given up st
     const audio = host.walk(library, library, &.{ "audio", "Music" }, &qids, none).done.node;
 
     // no task ends while the lock is held
-    const held = 8;
+    const held = Serve.capacity.pending;
     var taken: usize = 0;
     conn.lock();
     for (0..2 * held) |i| {
