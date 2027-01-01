@@ -106,7 +106,7 @@ the settings and signing are in [macos.md](macos.md).
 | Controls | every command's control is always offered, and the application says when it cannot be done. `Pair…` alone waits for a row that has an address and for no pairing under way, which are the command's own arguments |
 | Quitting | the program's end stops the application first, in order, and waits for it up to 5 s; then standard error says what was still waited for, and the program ends, an announcement not yet withdrawn left to expire |
 | Its files | `~/Library/Application Support/ZLKTR`, or the directory the environment's `ZLKTR_DATA` names, as for the headless shell |
-| The log | the process's standard error: the trace's lines |
+| The log | the process's standard error: the trace's lines. With `ZLKTR_TRACE` in the environment the trace is on from the start, since the window has no control for it: `open --env ZLKTR_TRACE=1 --stderr FILE ZLKTR.app` |
 
 The window has two parts, This Computer and Tracks, and opens at the one last shown. This
 Computer has three panes one above another, each with a divider to move: this computer, which

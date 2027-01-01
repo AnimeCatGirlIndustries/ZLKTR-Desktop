@@ -65,7 +65,7 @@ reads, the window the ones it makes from what the person did.
 | `hide_code` | withdraws it |
 | `list DEVICE [PATH]` | a directory of a paired device's tree: an event an entry (its length, or `dir`, then its name), then how many |
 | `fetch DEVICE PATH` | a file of a paired device's tree read whole, front to back: an event gives its length and core's content hash (XxHash64, seed 0) |
-| `trace on`, `trace off` | each 9P message's type and size, a line each on the process's log, for connections accepted from then on |
+| `trace on`, `trace off` | each 9P message's type, size and times, a line each on the process's log, for connections accepted from then on ([net.md](net.md#the-trace)) |
 
 `DEVICE` is a uid as Core reads one (`core.ids.Uid.parse`: exactly sixteen hexadecimal
 digits in either case, no sign and no separator), or `ADDRESS:PORT`. `pair` takes either: a

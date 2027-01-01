@@ -6,6 +6,7 @@ const Wire = @import("Wire.zig");
 const Outward = @import("Outward.zig");
 const Remote = @import("Remote.zig");
 const Serve = @import("Serve.zig");
+const Log = @import("Log.zig");
 const T = @import("testing.zig");
 
 const testing = std.testing;
@@ -409,6 +410,49 @@ test "a deck's file ops, by Core's session as a volume, are answered by this ser
     try testing.expectError(error.Canceled, server.cancel(io));
     try testing.expectEqual(ninep.link.Ended{ .session = .closed }, (try volume.next()).ended);
     try testing.expectEqual(Volume.session.Submit{ .refused = .gone }, volume.peer.submit(6, .{ .close = Volume.unnamed }, opened.held));
+}
+
+test "a traced connection says when each request came and when each reply was sent" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "note.txt", .data = &@as([1000]u8, @splat('n')) });
+    var buffer: [16 * 1024]u8 = undefined;
+    var writer: Io.Writer = .fixed(&buffer);
+    var log: Log = .{ .io = io, .writer = &writer };
+    folder.shared.trace = &log;
+    folder.shared.tracing.store(true, .monotonic);
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    const before = Io.Clock.awake.now(io).toMicroseconds();
+    {
+        var remote = try folder.client(io, .from(0x1213_1415_1617_1819));
+        defer remote.deinit();
+        var audio_buffer: [64]u8 = undefined;
+        var path: [128]u8 = undefined;
+        testing.allocator.free(try T.readPath(&remote, try std.fmt.bufPrint(&path, "{s}/note.txt", .{try Folder.audio(&remote, &audio_buffer)})));
+    }
+    // ended and waited for: no line is being written
+    _ = server.cancel(io) catch {};
+    const after = Io.Clock.awake.now(io).toMicroseconds();
+
+    // every request is followed by its reply, this client asking one thing at a time
+    var lines = std.mem.tokenizeScalar(u8, writer.buffered(), '\n');
+    var last = before;
+    var reads: usize = 0;
+    var sealed: usize = 0;
+    while (lines.next()) |line| {
+        errdefer std.debug.print("{s}\n", .{line});
+        var words = std.mem.tokenizeScalar(u8, line, ' ');
+        try testing.expectEqualStrings("9P", words.next().?);
+        const at = try std.fmt.parseInt(i64, words.next().?, 10);
+        try testing.expect(at >= last and at <= after);
+        last = at;
+        if (std.mem.find(u8, line, "<- tread, ") != null) reads += 1;
+        if (std.mem.find(u8, line, "-> sealed, ") != null) sealed += 1;
+    }
+    try testing.expect(reads >= 2 and sealed >= 4);
 }
 
 test "a directory of the tree's own read with no room for its next entry is refused malformed, not answered as its end" {

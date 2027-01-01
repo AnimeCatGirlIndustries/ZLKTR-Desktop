@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = why
             alert.runModal()
             NSApp.terminate(nil)
+        } else if ProcessInfo.processInfo.environment["ZLKTR_TRACE"] != nil {
+            engine.post("trace on")
         }
     }
 

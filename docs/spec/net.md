@@ -21,7 +21,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | `Serve.zig` | the tree served, the accept loop, and what every connection shares: the roots, this device's name, the pairs table |
 | `Discovery.zig` | core's `discovery` machine driven on one interface: the socket, the interface check, the answer's hold, retry |
 | `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard |
-| `Log.zig` | whole lines from concurrent tasks: the trace |
+| `Log.zig` | whole lines from concurrent tasks: [the trace](#the-trace) |
 | `testing.zig` | the tests' own: a controller's server on core's machine, a sink that keeps every report, and a file read whole or closed over a `Remote` |
 | `platforms/posix/Network.zig` | what `std.Io` does not carry: the multicast socket's options, a datagram's interface, destination and TTL, an accepted socket's keep-alive, signals |
 | `platforms/posix/Interfaces.zig` | a snapshot of the local interfaces, and the choice of one by name |
@@ -57,6 +57,26 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | Roots come and go while connections are served | `audio/` lists the roots served, by name and with no disk asked, so a volume that does not answer holds up no listing of the others. A root removed, or whose folder went, is `no_such_file` to a walk, a stat and an open from then on; a file or folder of it that is open is read on through its handle, and its folder is closed when the last of them is |
 | A vanished peer | keep-alive probes after 10 s idle, every 5 s, three times: let go in about 25 s |
 | Sealed | every connection, from `Tattach` on, by core's link. There is no unsealed mode |
+
+### The trace
+
+`trace on` ([app.md](app.md#commands)) says each message of the connections accepted from then
+on, a line each, by one clock in microseconds:
+
+```
+9P 5012345 us <- tread, 23 bytes
+9P 5012391 us -> sealed, 65574 bytes, in the socket after 38 us
+```
+
+| A line's time | Is when |
+|---|---|
+| `<-` | the bytes that made the message whole came from the socket, whatever held the connection then |
+| `->` | the reply was begun; `after`, how long until the system's socket had taken all of it. That is before its last byte is on the wire |
+
+From a request to its reply is this computer's part. From a reply taken by the socket to the
+next request is the rest: the wire, the way back and the device's own turn. Replies are
+sealed once a session is open, so their size alone says what they are, and they go out in the
+order they were made, which need not be the requests'.
 
 ## Converted files
 
@@ -149,6 +169,7 @@ its own.
 | a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
 | a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
 | a deck's file ops, by Core's session as a volume, are answered by this server | core's `files.peer`, which the deck reads another device by, at a deck's sizes: `lib` and a folder of 41 names listed in several pieces, each name once; four reads outstanding together, each its own bytes, a fifth not taken; one given up after it was sent, whose buffer is left alone and whose flush the server answers; a missing name, a file asked as a folder, a folder as a file and an open to write, each its own fault; the server's stop said as the end |
+| a traced connection says when each request came and when each reply was sent | a file read by a paired client: each line's time, none before the line above it; that the times are of what the page says is by reading |
 | roots come and go while a controller is connected: each is a folder of audio, what is open of one removed is read on, and nothing more of it is found | two roots with a file of the same path; one connection throughout; a track converted of the root that stays is held throughout |
 | a root removed whose last file is closed while its conversion is being stopped lets the track go once | ten times over, with a limit of nothing |
 | no more roots are served than there is room for, and a node on one removed is refused | the table's 16; a stat, a walk and an open from a node whose root went |

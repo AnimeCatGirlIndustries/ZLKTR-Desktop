@@ -42,7 +42,7 @@ pub const Command = union(enum) {
     list: Read,
     /// `fetch DEVICE PATH`: a file of a paired device's tree, read whole and checked.
     fetch: Read,
-    /// `trace on` or `trace off`: each 9P message's type and size, to the log.
+    /// `trace on` or `trace off`: each 9P message's type, size and times, to the log.
     trace: bool,
 
     pub const Read = struct { device: Device, path: State.TreePath };

@@ -22,8 +22,10 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         io: Io,
         stream: Io.net.Stream,
         host: *Host,
-        /// Each message's type is said here, when given.
+        /// Each message's type, size and times are said here, when given.
         trace: ?*Log,
+        /// When the last bytes received came, for the trace.
+        arrived_us: i64,
         mutex: Io.Mutex,
         /// A reply was sent or a request completed: there may be room to receive again.
         freed: Io.Condition,
@@ -37,6 +39,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             self.stream = stream;
             self.host = host;
             self.trace = trace;
+            self.arrived_us = 0;
             self.mutex = .init;
             self.freed = .init;
             self.over = false;
@@ -60,7 +63,10 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                 self.mutex.unlock(self.io);
                 if (stop) break;
                 const n = Wire.read(self.io, self.stream, space, .none) catch break;
+                // before the lock, which a reply being sent holds
+                const arrived_us = if (self.trace != null) self.now() else 0;
                 self.mutex.lockUncancelable(self.io);
+                self.arrived_us = arrived_us;
                 self.link.arrived(n);
                 self.advance();
                 self.mutex.unlock(self.io);
@@ -94,15 +100,18 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                 const seen = if (self.trace != null) self.link.peek() else null;
                 switch (self.link.step(self.host)) {
                     .answered => {
-                        if (seen) |message| self.say("<-", message);
+                        if (seen) |message| self.trace.?.print("9P {d} us <- {s}, {d} bytes\n", .{ self.arrived_us, typeOf(message), message.len }) catch {};
                         continue;
                     },
                     .drop => return self.end(),
                     .idle => {},
                 }
                 const bytes = self.link.pending() orelse break;
-                if (self.trace != null) self.say("->", bytes);
+                // a sealed reply's type is not to be seen
+                const reply = if (self.link.sealed != null) "sealed" else typeOf(bytes);
+                const began_us = if (self.trace != null) self.now() else 0;
                 Wire.writeAll(self.io, self.stream, bytes, .none) catch return self.end();
+                if (self.trace) |log| log.print("9P {d} us -> {s}, {d} bytes, in the socket after {d} us\n", .{ began_us, reply, bytes.len, self.now() - began_us }) catch {};
                 self.link.sent(bytes.len);
             }
             self.freed.signal(self.io);
@@ -115,9 +124,13 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             self.freed.signal(self.io);
         }
 
-        fn say(self: *Self, arrow: []const u8, bytes: []const u8) void {
-            const t = if (bytes.len > 4) ninep.protocol.Type.fromNumber(bytes[4]) else null;
-            self.trace.?.print("9P {s} {s} ({d} bytes)\n", .{ arrow, if (t) |k| @tagName(k) else "?", bytes.len }) catch {};
+        fn now(self: *Self) i64 {
+            return Io.Clock.awake.now(self.io).toMicroseconds();
+        }
+
+        fn typeOf(message: []const u8) []const u8 {
+            const t = if (message.len > 4) ninep.protocol.Type.fromNumber(message[4]) else null;
+            return if (t) |k| @tagName(k) else "?";
         }
     };
 }

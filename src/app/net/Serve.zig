@@ -116,7 +116,8 @@ pub const Shared = struct {
     converted: Converted,
     /// Each accepted connection's socket options: the platform's.
     accepted: ?*const fn (Io.net.Stream) void = null,
-    /// Where each message's type is said for a connection accepted while `tracing`.
+    /// Where each message's type, size and times are said, for a connection accepted while
+    /// `tracing`.
     trace: ?*Log = null,
     /// How long this computer waits for a device it calls; a test's own.
     outward: Outward.Limits = .{},
