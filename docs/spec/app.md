@@ -67,7 +67,7 @@ reads, the window the ones it makes from what the person did.
 digits in either case, no sign and no separator), or `ADDRESS:PORT`. `pair` takes either: a
 uid is reached where discovery heard it.
 
-`FOLDER` is up to 1,024 bytes. A longer one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is.
+`FOLDER` is up to 1,024 bytes. A longer one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is, and the headless shell refuses a longer one as a line, before it is read as a command.
 
 One space or tab divides `add` from `FOLDER`, which is taken from there to the line's end as it is. One that begins or ends with a space or a tab,
 ends with a carriage return or holds a line's end is refused by a word: the settings could
@@ -111,8 +111,8 @@ is then missing.
 | `... refused: WHY` | a command that could not be carried out |
 
 A session's end is said only as far as core's link gives it: as a client, in the failure's
-own words (the device showed no code, did not confirm it, closed, sent what is no 9P,
-stopped answering); as a server, that the connection closed.
+own words (the device showed no code, did not confirm it, closed, sent what is no 9P);
+as a server, that the connection closed.
 
 ## What is kept between runs
 

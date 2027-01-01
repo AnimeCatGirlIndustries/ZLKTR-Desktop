@@ -42,7 +42,7 @@ pub fn pair(shared: *Serve.Shared, address: Io.net.IpAddress, code: []const u8, 
     };
     defer remote.deinit();
     remote.limit = by;
-    // drawn fresh each time: a resume makes a fresh exchange, and all zeros fail it
+    // the pairing's secret number, drawn for this one alone; all zeros fail it
     var random: ninep.pairing.Random = undefined;
     io.random(&random);
     const session = remote.open(shared.uid, "", .{ .code = code }, random, Remote.msize) catch |e| {
@@ -54,10 +54,8 @@ pub fn pair(shared: *Serve.Shared, address: Io.net.IpAddress, code: []const u8, 
         held.ended();
         return over(shared, &held, said, why);
     };
-    if (held.opened(session.server) != .present) {
-        held.ended();
-        return over(shared, &held, said, why);
-    }
+    // it names no device, so whoever proved the code is the one wanted
+    if (held.opened(session.server) != .present) unreachable;
     shared.keepSession(session.server, &session.key);
     return session.server;
 }
@@ -128,7 +126,6 @@ fn words(e: Remote.Error, remote: *const Remote) []const u8 {
     return switch (e) {
         error.Ended => if (remote.ended) |end| ended(end) else "the session ended",
         error.Closed => sessionEnded(.closed),
-        error.Late => sessionEnded(.late),
         error.Unwaited => "this computer could not wait for the connection",
         else => @errorName(e),
     };

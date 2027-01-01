@@ -49,14 +49,15 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 - The longest path is served to Core's client on both systems: 1,023 bytes below the root on
   macOS, and on Linux the whole 4,096 a controller takes. The umbrella's `tools/test desktop-deck`
   reads files from the Linux build by the deck's own file layer, that path among them. The macOS
-  program is not read by it. On 2026-12-31 a deck loaded two converted tracks of about 63.6 MB from the
-  macOS program over a wired network: the first was ready to play in 0.2 s and whole in 12.4 s, and
-  the second, asked 2.0 s later, was whole in 23.0 s, as the deck loads one at a time. This
-  computer's own share of the first was about 0.43 s. Whole in 2 to 5 s is what is wanted.
-  The test of a name that is not UTF-8
-  runs on Linux only, since macOS makes none. No test serves a name over 765 bytes:
-  APFS holds none over 255, so the server's use of Core's name rule is by reading. No
-  test would fail if the server named its library by another uid's text.
+  program is not read by it, and no deck has loaded or played a file at the longest path. The
+  test of a name that is not UTF-8 runs on Linux only, since macOS makes none. No test serves a
+  name over 765 bytes: APFS holds none over 255, so the server's use of Core's name rule is by
+  reading. No test would fail if the server named its library by another uid's text.
+- On 2026-12-31 a deck loaded two converted tracks of about 63.6 MB from the macOS program over a
+  wired network. The first was ready to play in 0.2 s and whole in 12.4 s. The second was asked
+  2.0 s after the first, and was whole 23.0 s after it was itself asked, as the deck loads one at a
+  time. This computer's own share, from each request to its reply, was 0.87 s of the two together.
+  Whole in 2 to 5 s is what is wanted.
 - No real library has been scanned, and no slow or failing disk: the scan ran on generated
   files. Neither the table's memory nor its scrolling was measured at 200,000 files.
 - Exercise headless discovery on a direct LAN, including late publication,

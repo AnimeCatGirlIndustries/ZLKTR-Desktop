@@ -99,7 +99,7 @@ the settings and signing are in [macos.md](macos.md).
 | Commands and state | plain C functions. Swift posts a command as its line of text, the same line the headless shell reads, and is given why if it was not taken; it copies each section out and takes each event. Swift names nothing of Core's or of `src/app` |
 | The header is checked, not trusted | the Zig build translates `zlktr.h`; `Bridge.zig` fills the header's own structs and compares, at compile time, every function it exports with the header's declaration of it. A wrong argument is a build failure; so is a size in the header that differs from the application's |
 | A new section | its value in `src/app/State.zig`, its struct and reader in `zlktr.h`, the copy in `Bridge.zig`, its Swift value in `Sections.swift`. An optional crosses as a value and a flag, text as bytes and a length, a uid as Core's text of it, always sixteen digits |
-| The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the seven sections and takes the events; a section that met a write keeps what was read before and is read again at once |
+| The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the six sections and takes the events; a section that met a write keeps what was read before and is read again at once |
 | Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes. The table of tracks is AppKit's `NSTableView`, which asks for the rows it draws and no others: the program asks the application for the window those are in, with as many rows before them as after, and draws a row empty until it is there |
 | A field being typed in | is not overwritten by what is published until the person is done with it. Return posts what was typed when it differs from what is published, each time it is pressed. Leaving the field posts it too, unless that text was posted already, and the field then shows what is published |
 | Controls | every command's control is always offered, and the application says when it cannot be done. `Pair…` alone waits for a row that has an address and for no pairing under way, which are the command's own arguments |
@@ -137,7 +137,7 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 
 | |
 |---|
-| The Swift window has not been used against the unit. The window it replaced was: the permission asked for, the controller paired with, files read from this computer. The application under it is the same; the first sitting with a controller repeats that |
+| The Swift window has been used against the unit by a person, who paired with the controller and loaded tracks from this computer. No test repeats that |
 | One test draws a part of the window, the table of tracks; for the rest they stop at the `Engine` |
 | The window has no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |

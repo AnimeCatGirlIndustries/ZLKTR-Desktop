@@ -27,9 +27,8 @@ stream: Io.net.Stream,
 link: *Link,
 /// Why the session is over, once it is.
 ended: ?ninep.link.Ended = null,
-/// How long a byte is waited for, sent or received: a deadline for all of them, or a
-/// duration that starts again with each. Past it the call gives `Late`, and the connection
-/// is good for nothing but `deinit`.
+/// The deadline of every byte sent or received. Past it the call gives `Late`, and the
+/// connection is good for nothing but `deinit`.
 limit: Io.Timeout = .none,
 /// The last refusal: the device's word, or null for one this build does not know.
 refused: ?core.Refusal = null,

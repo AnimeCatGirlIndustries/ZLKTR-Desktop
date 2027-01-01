@@ -605,7 +605,7 @@ test "no more roots are served than there is room for, and a node on one removed
     defer testing.allocator.free(scratch);
     host.init(&folder.shared, undefined, scratch);
     defer host.deinit();
-    const root = host.attach("", .{ .client = .from(0x1213), .proved = .code, .binding = undefined }, undefined).done.node;
+    const root = host.attach("", .{ .client = .from(0x1213), .proved = .session, .binding = undefined }, undefined).done.node;
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
     // from one root to another in one walk: the node is in the last, and holds no other
     const walked = host.walk(root, root, &.{ "lib", &folder.shared.library_text, "audio", "r1", "..", "r2" }, &qids, undefined).done;
@@ -1532,7 +1532,7 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
     defer gpa.free(scratch);
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
     const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
-    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .session, .binding = @splat(0) };
     const entries = try gpa.alloc(u8, deck_msize);
     defer gpa.free(entries);
     const cache = &folder.shared.converted;
@@ -1599,7 +1599,7 @@ test "a folder is read a piece at a time: its open reads no file, a read makes t
     defer host.deinit();
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
     const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
-    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .session, .binding = @splat(0) };
     const library = host.attach(&folder.shared.library_text, peer, token).done.node;
     const audio = host.walk(library, library, &.{ "audio", "Music" }, &qids, token).done.node;
     conn.lock();
@@ -1726,7 +1726,7 @@ test "a folder that the system gives no handle for is refused, and opens once th
     defer host.deinit();
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
     const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
-    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .session, .binding = @splat(0) };
     const library = host.attach(&folder.shared.library_text, peer, token).done.node;
     const audio = host.walk(library, library, &.{ "audio", "Music" }, &qids, token).done.node;
 
@@ -1765,7 +1765,7 @@ test "as many requests as a connection holds are taken while as many given up st
     defer host.deinit();
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
     const none: ninep.server.Token = .{ .slot = 0, .generation = 0 };
-    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .session, .binding = @splat(0) };
     const library = host.attach(&folder.shared.library_text, peer, none).done.node;
     const audio = host.walk(library, library, &.{ "audio", "Music" }, &qids, none).done.node;
 
@@ -1808,7 +1808,7 @@ test "two opens of one fid outstanding together leave it one: what the later to 
 
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
     const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
-    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .session, .binding = @splat(0) };
     const library = host.attach(&folder.shared.library_text, peer, token).done.node;
     const audio = host.walk(library, library, &.{ "audio", "Music" }, &qids, token).done.node;
     conn.lock();

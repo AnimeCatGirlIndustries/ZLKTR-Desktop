@@ -753,6 +753,15 @@ test "a deck hears the uid and port that the application answers with, also afte
     try Air.hears(.from(shell.read("this").uid), null);
 }
 
+/// The count of connections published comes to `n`.
+fn connectionsAre(shell: *Shell, n: u32) !void {
+    for (0..500) |_| {
+        if (shell.read("share").connections == n) return;
+        try testing.io.sleep(.fromMilliseconds(10), .awake);
+    }
+    return error.ConnectionsNeverThatMany;
+}
+
 test "the application pairs with a controller, which then resumes into it and reads while discovery fails" {
     const io = testing.io;
     var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null, .networks = noNetworks, .listen = null });
@@ -814,11 +823,13 @@ test "the application pairs with a controller, which then resumes into it and re
         const resumed = try remote.open(controller_uid, "", .{ .session = &session.key }, freshRandom(io), T.controller_msize);
         try testing.expectEqual(shell.read("this").uid, resumed.server.value());
         if (round == 0) try shell.hear("again in 2 s");
+        try connectionsAre(&shell, 1);
         const actual = try T.readPath(&remote, path);
         defer testing.allocator.free(actual);
         try testing.expectEqualSlices(u8, track, actual);
     }
     try shell.hear("attached, sealed: 00000000000012ab");
+    try connectionsAre(&shell, 0);
     try testing.expect(discovery_opens.load(.acquire) >= 2);
     try testing.expect(!try shell.has("announced on"));
     try serving.await(io);
@@ -862,19 +873,32 @@ test "with one network to be found on and none chosen, discovery runs on it and 
     try testing.expectEqual(opens, discovery_opens.load(.acquire));
 }
 
-test "a pairing with a device that says nothing ends, and the next one is taken" {
+test "a pairing is published while it is under way; with a device that closes or says nothing it ends, and the next one is taken" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);
     defer shell.close();
     try shell.start();
     defer shell.stop();
     try shell.hear("listening on port ");
-    // read by a pairing's task alone, and none is started yet
-    shell.app.shared.open_ms = 60;
     var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
     defer listener.deinit(io);
     var line_buffer: [64]u8 = undefined;
     const line = try std.fmt.bufPrint(&line_buffer, "pair 127.0.0.1:{d} 123456", .{listener.socket.address.getPort()});
+
+    // under way until the device closes: it is given the time a person's pairing is
+    try shell.post(line);
+    const stream = try listener.accept(io);
+    for (0..400) |_| {
+        if (shell.read("this").pairing) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    } else return error.PairingNeverPublished;
+    stream.close(io);
+    try shell.hear("pairing failed: the device closed the connection");
+    while (shell.read("this").pairing) try io.sleep(.fromMilliseconds(1), .awake);
+    shell.said.clearRetainingCapacity();
+
+    // read by a pairing's task alone, and none is under way
+    shell.app.shared.open_ms = 60;
     for (0..2) |_| {
         try shell.post(line);
         try shell.hear("pairing failed: the device did not open a session within 5 s");

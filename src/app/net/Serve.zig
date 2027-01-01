@@ -19,8 +19,8 @@
 //! it is open, never its entries. Dot names and links are not served.
 //!
 //! A client opens by a key this computer holds, from pairing with it (`Outward.pair`): no code
-//! is shown here. Sealed from
-//! `Tattach` on by zlktr-core's link. What happens is reported (`Report.zig`).
+//! is shown here. Sealed from `Tattach` on by zlktr-core's link. What happens is reported
+//! (`Report.zig`).
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
