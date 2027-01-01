@@ -23,6 +23,9 @@ final class Engine {
 
     @ObservationIgnored private static weak var open: Engine?
     @ObservationIgnored private var lines = 0
+    /// Held while a device is connected: the system neither sleeps for want of use nor slows
+    /// this program down.
+    @ObservationIgnored private var awake: (any NSObjectProtocol)?
     /// Where the files' window is copied to at each read.
     @ObservationIgnored private var fileRows = [ZlFile](repeating: ZlFile(), count: Files.windowMost)
 
@@ -44,6 +47,7 @@ final class Engine {
         guard Engine.open === self else { return }
         Engine.open = nil
         zl_close()
+        stayAwake(false)
     }
 
     /// A command, as its line (docs/spec/app.md). One the application could not take is
@@ -65,7 +69,10 @@ final class Engine {
         var this = ZlThis()
         if zl_read_this(&this) { self.this = This(this) } else { again = true }
         var connections: UInt8 = 0
-        if zl_read_connections(&connections) { self.connections = Int(connections) } else { again = true }
+        if zl_read_connections(&connections) {
+            self.connections = Int(connections)
+            stayAwake(connections != 0)
+        } else { again = true }
 
         var roots = [ZlRoot](repeating: ZlRoot(), count: Int(ZL_ROOTS_MOST))
         var count = zl_read_roots(&roots)
@@ -86,6 +93,15 @@ final class Engine {
         while zl_take_event(&event) { say(event.number, text(event.text, event.len)) }
 
         if again { woke() }
+    }
+
+    private func stayAwake(_ hold: Bool) {
+        if hold, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "A device is connected to this computer's music")
+        } else if !hold, let held = awake {
+            ProcessInfo.processInfo.endActivity(held)
+            awake = nil
+        }
     }
 
     private func say(_ number: UInt32?, _ text: String) {

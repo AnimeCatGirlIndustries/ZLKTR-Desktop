@@ -141,7 +141,7 @@ struct ThisComputerView: View {
             case .off: serving = "Serving on port \(this.port), not announced: controllers will not find this computer"
             }
         }
-        return "\(serving) · \(engine.connections) connected"
+        return "\(serving) · \(engine.connections) connected\(engine.connections == 0 ? "" : ", so this Mac is kept from idle sleep")"
     }
 }
 

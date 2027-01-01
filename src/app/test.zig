@@ -501,6 +501,19 @@ test "a second copy with the same files is another device and keeps nothing, and
     }
 }
 
+test "where there is no lock to be had the run says why, and keeps what is set" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    try shell.data.dir.createDir(io, "lock", .default_dir);
+    try shell.start();
+    try shell.hear("settings: no lock on them");
+    try shell.post("name Kept");
+    try shell.hear("name is \"Kept\"");
+    shell.stop();
+    try testing.expectEqualStrings("Kept", (try Store.load(io, shell.data.dir)).kept.name.slice());
+}
+
 test "settings with no uid are left as they are, and how to get out of it is said whole" {
     const io = testing.io;
     var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = noListener });

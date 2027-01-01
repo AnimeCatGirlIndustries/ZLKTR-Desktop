@@ -1,3 +1,5 @@
+import IOKit.pwr_mgt
+import Network
 import SwiftUI
 import XCTest
 @testable import ZLKTR
@@ -134,6 +136,31 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(Files.windowStart(showing: 99..<129, of: 5000, asked: 0), 50)
         XCTAssertEqual(Files.windowStart(showing: 49..<79, of: 5000, asked: 50), 0)
         XCTAssertEqual(Files.windowStart(showing: 4980..<5010, of: 5000, asked: 4880), 4880)
+    }
+
+    func testIdleSleepIsHeldOffWhileADeviceIsConnected() async throws {
+        // as the system has it, for this process
+        func held() -> Bool {
+            var all: Unmanaged<CFDictionary>?
+            guard IOPMCopyAssertionsByProcess(&all) == kIOReturnSuccess, let all = all?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
+            return (all[NSNumber(value: ProcessInfo.processInfo.processIdentifier)] ?? []).contains {
+                $0[kIOPMAssertionNameKey] as? String == "A device is connected to this computer's music" && $0[kIOPMAssertionTypeKey] as? String == kIOPMAssertPreventUserIdleSystemSleep
+            }
+        }
+        let engine = Engine()
+        XCTAssertNil(engine.open(data: data, loopback: true))
+        defer { engine.close() }
+        try await until("listening") { engine.this.port != 0 }
+        XCTAssertFalse(held())
+        for stops in [false, true] {
+            let device = NWConnection(host: "127.0.0.1", port: .init(rawValue: engine.this.port)!, using: .tcp)
+            device.start(queue: .global())
+            try await until("connected") { engine.connections == 1 }
+            try await until("held") { held() }
+            if stops { engine.close() }
+            device.cancel()
+            try await until("let go") { !held() }
+        }
     }
 
     func testWhyNothingIsKeptIsShown() async throws {

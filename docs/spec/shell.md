@@ -22,7 +22,6 @@ for the macOS program.
 | `wake()` | "something was published or said": callable from any task, returns at once; the shell reads on its own thread | built |
 | `data` | the directory the application's own files are kept in | built |
 | `network` | the networks this computer is on now; discovery's sockets and interface facts for the one chosen; the options of an accepted connection; a TCP listener that refuses a port another server holds (`platforms/posix`) | built |
-| `awake(hold)` | hold off idle sleep while a controller plays from this computer | not built |
 | `volumes` | drives appearing and leaving, as messages to the owner | with drives |
 | `secrets` | a named secret stored for this device only | with sign-in |
 | `output` | the audio device ([audio.md](audio.md)) | with playback |
@@ -140,7 +139,6 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 | The Swift window has been used against the unit by a person, who paired with the controller and loaded tracks from this computer. No test repeats that |
 | One test draws a part of the window, the table of tracks; for the rest they stop at the `Engine` |
 | The window has no field for the port: it is set in `desktop.conf` |
-| `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
 | The headless shell has been run as a process by the umbrella's `tools/test desktop-deck` only, against a deck's own programs. It has not been run against a controller (the window has), and no packet it sent on a network has been seen ([net.md](net.md)) |
 | No test here ends the process by SIGINT or SIGTERM. The umbrella's `tools/test desktop-deck` ends it by SIGTERM, on Linux |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
