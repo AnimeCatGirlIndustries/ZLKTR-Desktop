@@ -205,7 +205,7 @@ test "commands change what is published, and what is kept outlasts the applicati
     try testing.expect(shell.wakes.load(.monotonic) != 0);
 
     try shell.post("name Studio Mac");
-    try music.tmp.dir.createDirPath(io, "one/Sets");
+    try music.tmp.dir.createDirPath(io, "one/Sets/In");
     try music.tmp.dir.createDirPath(io, "two/Sets");
     var path_buffer: [1100]u8 = undefined;
     const one = try shell.add(try std.fmt.bufPrint(&path_buffer, "{s}/one/Sets", .{folder}));
@@ -220,7 +220,7 @@ test "commands change what is published, and what is kept outlasts the applicati
     var line_buffer: [1200]u8 = undefined;
     try shell.post("add /no/such/folder/anywhere");
     try shell.hear("cannot add: FileNotFound, /no/such/folder/anywhere\n");
-    for ([_][]const u8{ "", "/one", "/one/Sets" }) |path| {
+    for ([_][]const u8{ "", "/one", "/one/Sets", "/one/Sets/In" }) |path| {
         try shell.drain();
         shell.said.clearRetainingCapacity();
         try shell.post(try std.fmt.bufPrint(&line_buffer, "add {s}{s}", .{ folder, path }));

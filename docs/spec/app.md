@@ -159,8 +159,9 @@ which each device it was paired with knows it by. Where they are lost, delete th
 next start is a first run, and this computer is a new device to every other.
 
 A root's two lines are `root.UID = FOLDER` and `name.UID = NAME`, the name it is served under.
-The uid is drawn at `add` and the root's for good; a kept name is taken as it stands, one only
-alike another's too. A root with no name's line is named as if it were added at that start.
+The uid is drawn at `add` and the root's for good; a kept name is taken as it stands, even
+one a person would read as another root's: only the same bytes as another's are refused. A root
+with no name's line is named as if it were added at that start.
 
 Until the file holds an `interface` line nobody has chosen where discovery runs. At a
 start in that state, with exactly one network found, the application runs discovery on it

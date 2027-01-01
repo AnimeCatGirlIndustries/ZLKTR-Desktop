@@ -208,7 +208,7 @@ fn setRoot(kept: *Kept, _: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.W
 }
 
 /// `name.UID = NAME`, after the root's own line: what it is served as. It is taken as it stands,
-/// one only alike another's too: the same bytes as another's are refused.
+/// even one a person would read as another root's; only the same bytes as another's are refused.
 fn setRootName(kept: *Kept, given: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
     const root = kept.find(uid) orelse return .unknown;
     const named = &given.names[root - &kept.roots[0]];
@@ -377,6 +377,8 @@ test "a wrong line changes nothing, the first is named with why, and the others 
     const renamed = parse(two ++ "One\nname.00000000000000b1 = Two\n");
     try t.expectEqual(Wrong{ .line = 5, .why = .given_twice }, renamed.wrong.?);
     try t.expectEqualStrings("One", renamed.kept.list()[1].name.slice());
+    // spaces about a value are none of it
+    try t.expectEqualStrings("/Music", parse("root.00000000000000b0 =  /Music \n").kept.list()[0].path.slice());
     // whose the file is, is what its good line says
     const mended = parse("uid = a7\nuid = 00000000000000a7\n");
     try t.expectEqual(Wrong{ .line = 1, .why = .wrong_value }, mended.wrong.?);
