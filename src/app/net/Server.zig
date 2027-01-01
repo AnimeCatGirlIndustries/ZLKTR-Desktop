@@ -57,10 +57,12 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         }
 
         /// The connection's task: bytes received and handed to the link until the socket
-        /// ends, the far end sends what is no 9P, or the task is canceled. On return every
+        /// ends, the far end sends what is no 9P or is late with its opening, or the task is canceled. On return every
         /// fid is clunked and every request the host held forgotten; the host's own tasks
-        /// may still be finishing, and the stream is the caller's to close after them.
-        pub fn run(self: *Self) void {
+        /// may still be finishing, and the stream is the caller's to close after them. `opening`
+        /// is how long the far end has to prove the key it holds: until it has, its connection
+        /// holds a place that a device with a key may want.
+        pub fn run(self: *Self, opening: Io.Timeout) void {
             while (true) {
                 self.mutex.lockUncancelable(self.io);
                 var space = self.link.space();
@@ -70,10 +72,11 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                     space = self.link.space();
                 }
                 const stop = self.over;
+                const limit = if (self.link.sealed == null) opening else .none;
                 self.mutex.unlock(self.io);
                 if (stop) break;
                 const asked_us = self.now();
-                const n = Wire.read(self.io, self.stream, space, .none) catch break;
+                const n = Wire.read(self.io, self.stream, space, limit) catch break;
                 // before the lock, which a reply being sent holds
                 const arrived_us = self.now();
                 self.mutex.lockUncancelable(self.io);

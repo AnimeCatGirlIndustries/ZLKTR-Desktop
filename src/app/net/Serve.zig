@@ -125,6 +125,7 @@ pub const Shared = struct {
     /// Where each message's type, size and times are said, for a connection accepted while
     /// `tracing`.
     trace: ?*Log = null,
+    /// How long an opening is waited for, of a device called and of one that calls:
     /// `Outward.open_ms`; a test's own.
     open_ms: u32 = Outward.open_ms,
     /// `folder_turn_ns`; a test's own.
@@ -1108,7 +1109,7 @@ const Served = struct {
     fn run(self: *Served) void {
         const shared = self.shared;
         shared.sink.tell(.{ .connection = .accepted });
-        self.conn.run();
+        self.conn.run(.{ .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(shared.now().value() + @as(u64, shared.open_ms) * std.time.ns_per_ms) } });
         self.host.deinit();
         self.conn.stream.close(shared.io);
         shared.gpa.free(self.scratch);

@@ -89,8 +89,8 @@ any checkout that has none, so a new worktree signs as the others do after its f
 While a device is connected to this computer the program holds an activity
 (`ProcessInfo.beginActivity`) against idle sleep and App Nap, and the window says so. A
 connection and not an open file: a deck with its tracks loaded may have none open, and its
-next load would find the computer asleep. Any connection counts, attached or not; one whose
-peer vanished is let go in about 25 s ([net.md](net.md)). The display may sleep. A lid closed, a
+next load would find the computer asleep. Any connection counts; one that
+proves no key is closed after 5 s, and one whose peer vanished is let go in about 25 s ([net.md](net.md)). The display may sleep. A lid closed, a
 person's own Sleep and an empty battery are the system's.
 
 ## Proposed

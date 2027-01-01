@@ -345,7 +345,7 @@ fn told(context: *anyopaque, report: Report.Report) void {
     self.send(.{ .report = report });
 }
 
-/// From any task: a message for the owner. Waits for room in the mailbox, a millisecond at
+/// From a task that serves or announces: a message for the owner. Waits for room in the mailbox, a millisecond at
 /// a time, unless the owner is itself waiting for tasks to end; then the message is
 /// dropped, so a task the owner waits for never waits for the owner.
 fn send(self: *App, message: Message) void {
@@ -362,8 +362,8 @@ fn send(self: *App, message: Message) void {
 }
 
 /// From a task of `tasks`, which the owner waits for only once it has cancelled it: a message
-/// that holds an open folder, so it is never dropped with nobody told. False when it was not
-/// taken: the folder is the caller's still.
+/// the owner counts on, or that holds an open folder, so it is never dropped with nobody told.
+/// False when it was not taken: a folder in it is the caller's still.
 fn hand(self: *App, message: Message) bool {
     while (true) {
         const n = self.mailbox.putUncancelable(self.io, &.{message}, 0) catch return false;
@@ -373,12 +373,6 @@ fn hand(self: *App, message: Message) bool {
             return false;
         };
     }
-}
-
-fn sendLine(self: *App, comptime format: []const u8, args: anytype) void {
-    var line: Line = .{};
-    line.len = @intCast(State.words(&line.bytes, format, args).len);
-    self.send(.{ .say = line });
 }
 
 fn take(self: *App, message: Message) void {
@@ -752,12 +746,16 @@ fn keep(self: *App) void {
 fn pair(self: *App, address: Io.net.IpAddress, code: @FieldType(@FieldType(Command, "pair"), "code")) Io.Cancelable!void {
     var why: []const u8 = "";
     if (Outward.pair(&self.shared, address, &code, &why)) |uid| {
-        self.send(.{ .paired = .{ .uid = uid, .address = address } });
+        _ = self.hand(.{ .paired = .{ .uid = uid, .address = address } });
     } else |e| switch (e) {
         error.Canceled => return error.Canceled,
-        error.Failed => self.sendLine("pairing failed: {s}", .{why}),
+        error.Failed => {
+            var line: Line = .{};
+            line.len = @intCast(State.words(&line.bytes, "pairing failed: {s}", .{why}).len);
+            _ = self.hand(.{ .say = line });
+        },
     }
-    self.send(.pairing_over);
+    _ = self.hand(.pairing_over);
 }
 
 fn clock(self: *App) Io.Cancelable!void {

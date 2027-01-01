@@ -180,7 +180,7 @@ pub fn serveOne(io: Io, listener: *Io.net.Server, host: *Host) !void {
     const stream = try listener.accept(io);
     defer stream.close(io);
     conn.init(io, stream, host, null);
-    conn.run();
+    conn.run(.none);
 }
 
 /// A 16-bit stereo WAV at `rate` of `frames` frames, a sawtooth left and half its negative

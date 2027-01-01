@@ -9,6 +9,7 @@ const Host = @import("Host.zig");
 const Store = @import("Store.zig");
 const Discovery = @import("net/Discovery.zig");
 const Remote = @import("net/Remote.zig");
+const Wire = @import("net/Wire.zig");
 const T = @import("net/testing.zig");
 
 const testing = std.testing;
@@ -1041,6 +1042,35 @@ test "a pairing is published while it is under way; with a device that closes or
     try shell.hear("pairing failed: the device closed the connection");
     while (shell.read("this").pairing) try io.sleep(.fromMilliseconds(1), .awake);
     shell.said.clearRetainingCapacity();
+
+    // its end is heard though it comes while the owner waits for other tasks to end, with no
+    // room in the mailbox: a pairing thought to be under way refuses every later one
+    {
+        try shell.post(line);
+        const device = try listener.accept(io);
+        defer device.close(io);
+        while (!shell.read("this").pairing) try io.sleep(.fromMilliseconds(1), .awake);
+        shell.app.shared.mutex.lockUncancelable(io); // the owner comes to a stop as it publishes
+        for (0..3) |_| {
+            while (shell.app.post(.{ .rows = 0 })) {}
+            io.sleep(.fromMilliseconds(5), .awake) catch {};
+        }
+        shell.app.gathering.store(true, .release);
+        device.shutdown(io, .send) catch {};
+        // closed by the pairing's task right before it tells how it went: time for it to, and
+        // too little of it passes, and does not fail
+        var bytes: [256]u8 = undefined;
+        while (Wire.read(io, device, &bytes, .none)) |_| {} else |_| {}
+        io.sleep(.fromMilliseconds(50), .awake) catch {};
+        shell.app.gathering.store(false, .release);
+        shell.app.shared.mutex.unlock(io);
+        try shell.hear("pairing failed: the device closed the connection");
+        for (0..500) |_| {
+            if (!shell.read("this").pairing) break;
+            try io.sleep(.fromMilliseconds(10), .awake);
+        } else return error.PairingNeverOver;
+        shell.said.clearRetainingCapacity();
+    }
 
     // read by a pairing's task alone, and none is under way
     shell.app.shared.open_ms = 60;

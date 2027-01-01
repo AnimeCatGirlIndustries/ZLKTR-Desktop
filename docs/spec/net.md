@@ -57,6 +57,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | A version | a file's qid version is its modification time in seconds, so a changed file is a new version. A converted file's is its source's |
 | A library's name | its uid, sixteen hex digits, drawn once and kept ([app.md](app.md#what-is-kept-between-runs)): the same across restarts, and whatever folders are served |
 | Roots come and go while connections are served | `audio/` lists the roots served, by name and with no disk asked, so a volume that does not answer holds up no listing of the others. A root removed, or whose folder went, is `no_such_file` to a walk, a stat and an open from then on; a file or folder of it that is open is read on through its handle, and its folder is closed when the last of them is |
+| An opening | 5 s from the accept to the proof of a key (`Outward.open_ms`, the limit on a device called too, and the deck's own on its opening). A connection that has proved none by then is closed: it held one of the eight places, and a Mac awake. One that has is held for as long as its peer keeps it |
 | A vanished peer | keep-alive probes after 10 s idle, every 5 s, three times: let go in about 25 s |
 | Sealed | every connection, from `Tattach` on, by core's link. There is no unsealed mode |
 
@@ -276,7 +277,6 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | |
 |---|
-| A connection that never attaches is held for as long as its peer keeps it open: eight of them leave no place for a deck, and one keeps a Mac from idle sleep |
 | Of the application against the unit, two loads are measured ([the development guide](../plan.md#open-integration-checks)). A sitting that captures the events, the controller's log and what was heard is still to be made |
 | A folder swapped for a link below a root is followed; an open beneath the root that follows nothing would close it |
 | An interface that goes down and up with the same address between two checks is missed; a route-event source would see it |

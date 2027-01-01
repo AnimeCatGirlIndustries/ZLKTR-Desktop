@@ -867,6 +867,35 @@ test "a second connection is served while the first is open and idle; requests o
     try testing.expectError(error.Canceled, server.cancel(io));
 }
 
+test "a connection that proves no key is closed when an opening's time is out, and one that did is kept past it" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    folder.shared.open_ms = 1000;
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var deck = try folder.client(io, .from(0x1111));
+    defer deck.deinit();
+
+    // accepted after the deck, so its time is out after the deck's would be. It sends a version's
+    // bytes one at a time and never the last, which gains it nothing
+    const version = "\x13\x00\x00\x00\x64\xff\xff\x00\x00\x01\x00\x06\x009P200";
+    const silent = try connect(io, folder.port());
+    defer silent.close(io);
+    var bytes: [1]u8 = undefined;
+    const closed = for (0..600) |i| {
+        if (i < version.len) Wire.writeAll(io, silent, version[i..][0..1], .none) catch break true;
+        _ = Wire.read(io, silent, &bytes, .{ .duration = .{ .raw = .fromMilliseconds(100), .clock = .awake } }) catch |e| switch (e) {
+            error.Late => continue,
+            error.Closed => break true,
+            else => return e,
+        };
+    } else false;
+    try testing.expect(closed);
+    testing.allocator.free(try T.readPath(&deck, "device"));
+}
+
 const Converted = @import("Converted.zig");
 
 /// A file of a folder that is a root of the test's own.
