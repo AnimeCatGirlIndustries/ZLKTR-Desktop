@@ -8,7 +8,7 @@ const rt = core.rt;
 
 const Text = core.text.Text;
 
-pub const Name = Text(core.discovery.name_most);
+pub const Name = core.discovery.Name;
 /// A folder of this computer's, as its system names one.
 pub const Path = Text(1024);
 /// A folder's name under `audio/`.

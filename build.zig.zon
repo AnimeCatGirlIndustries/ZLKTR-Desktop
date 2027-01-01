@@ -7,8 +7,8 @@
     // zig fetch --save=zlktr_core git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#COMMIT
     .dependencies = .{
         .zlktr_core = .{
-            .url = "git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#7f4461d76e09dad86cab8f93a61b44311d4387fe",
-            .hash = "zlktr_core-0.0.0-fb14OC9JJwA3utq1aszUYicbl-KjhZbt9MwGiEnLI-5P",
+            .url = "git+https://github.com/AnimeCatGirlIndustries/ZLKTR-Core#92d47d15259ab95776dbb5e09f8da78abdd61d0c",
+            .hash = "zlktr_core-0.0.0-fb14OKH2JwAW5m4riZ2biJybO7J3NVp7FHjkuB-ghxvd",
         },
     },
     .paths = .{

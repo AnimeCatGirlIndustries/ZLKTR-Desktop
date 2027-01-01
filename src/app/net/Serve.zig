@@ -131,8 +131,7 @@ pub const Shared = struct {
     tracing: std.atomic.Value(bool) = .init(false),
     mutex: Io.Mutex = .init,
     /// The name the `device` record gives, under `mutex`: the one discovery announces.
-    name_bytes: [core.discovery.name_most]u8 = undefined,
-    name_len: u8 = 0,
+    name: core.discovery.Name = .{},
     /// The keys kept, under `mutex`: zlktr-core's table. No code is ever shown here.
     pairs: ninep.pairs.Pairs(4) = .{},
     /// The plays kept, set before anything is served; none where this run keeps nothing, and
@@ -239,11 +238,10 @@ pub const Shared = struct {
     }
 
     /// `name` is one `core.discovery.nameOk` takes.
-    pub fn setName(self: *Shared, name: []const u8) void {
+    pub fn setName(self: *Shared, name: core.discovery.Name) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        @memcpy(self.name_bytes[0..name.len], name);
-        self.name_len = @intCast(name.len);
+        self.name = name;
     }
 
     /// The tree's `device` file: core's `Device` record, made when asked so that it says
@@ -254,7 +252,7 @@ pub const Shared = struct {
         const d: core.model.device.Device = .{
             .uid = self.uid,
             .kind = .desktop,
-            .name = self.name_bytes[0..self.name_len],
+            .name = self.name.slice(),
             .program = "zlktr",
             .connections_free = @intCast(connections_most -| self.live),
         };
@@ -1157,7 +1155,7 @@ const testing = std.testing;
 fn hostAlone(host: *Host, shared: *Shared) !void {
     shared.* = .init(testing.io, testing.allocator, .from(0xD0), .from(0x11B), @import("testing.zig").asItIs, undefined);
     errdefer shared.deinit();
-    shared.setName("a desktop");
+    shared.setName(.cut("a desktop"));
     for ([_][]const u8{ "One", "Two" }, 1..) |name, uid| try shared.add(.from(uid), RootName.of(name).?, try Io.Dir.cwd().openDir(testing.io, ".", .{}));
     host.init(shared, undefined, &.{});
 }

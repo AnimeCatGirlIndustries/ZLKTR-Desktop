@@ -225,7 +225,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     // a run that keeps nothing keeps no play either: its folders are not the ones it is known by
     if (self.saves) self.shared.plays = .{ .io = io, .gpa = gpa, .dir = host.data };
     self.shared.trace = options.trace;
-    self.shared.setName(self.kept.name.slice());
+    self.shared.setName(self.kept.name);
     // not over a wrong line, which may be the library's own: this run's is then its alone,
     // until a person sets something
     if ((fresh or no_library) and self.saves and !wrong_line) self.keep();
@@ -403,7 +403,7 @@ fn obey(self: *App, command: Command) void {
             // discovery holds the name it announces: it is ended before the name changes
             self.quiet(&self.announcing);
             self.kept.name = name;
-            self.shared.setName(name.slice());
+            self.shared.setName(name);
             self.keep();
             self.say("name is \"{s}\"", .{name.slice()});
             if (self.kept.interface) |interface| self.announce(interface.slice());
@@ -798,14 +798,14 @@ fn devicesAre(self: *App, table: *const Report.Devices) void {
         slot.* = .{
             .uid = peer.uid,
             .kind = peer.kind,
-            .name = State.Name.of(peer.nameText()).?,
+            .name = peer.name,
             .address = peer.address,
             .port = peer.port,
             .heard = true,
         };
         if (!was_heard) {
             const a = peer.address;
-            self.say("heard {s} \"{s}\" {s} at {d}.{d}.{d}.{d}:{d}", .{ @tagName(peer.kind), peer.nameText(), &peer.uid.text(), a[0], a[1], a[2], a[3], peer.port });
+            self.say("heard {s} \"{s}\" {s} at {d}.{d}.{d}.{d}:{d}", .{ @tagName(peer.kind), peer.name.slice(), &peer.uid.text(), a[0], a[1], a[2], a[3], peer.port });
         }
     };
     self.forgetUnreachable();

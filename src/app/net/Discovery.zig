@@ -501,7 +501,7 @@ test "a deck's question is answered after the hold, and a deck's announcement is
     try t.expect(fake.answered_at - fake.heard_at >= answer_hold_ns);
     const heard = said.device(.from(0x77)).?;
     try t.expectEqual(core.discovery.Kind.deck, heard.kind);
-    try t.expectEqualStrings("XZ", heard.nameText());
+    try t.expectEqualStrings("XZ", heard.name.slice());
     try t.expectEqual([4]u8{ 192, 0, 2, 30 }, heard.address);
     try t.expectEqual(@as(u16, 5641), heard.port);
 }

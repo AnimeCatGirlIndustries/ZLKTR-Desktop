@@ -169,9 +169,9 @@ const Shell = struct {
     /// A controller heard on this computer at a port, as discovery tells of one.
     fn hearController(self: *Shell, port: u16) !void {
         var table: Report.Devices = @splat(null);
-        table[0] = .{ .uid = controller_uid, .kind = .deck, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = 0 };
+        table[0] = .{ .uid = controller_uid, .kind = .deck, .name = .cut("XZ"), .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = 0 };
         self.app.shared.sink.tell(.{ .devices = table });
-        try self.hear("heard deck \"\" 00000000000012ab at 127.0.0.1:");
+        try self.hear("heard deck \"XZ\" 00000000000012ab at 127.0.0.1:");
     }
 
     /// The text after `before` on the first line that holds it, up to the line's end or

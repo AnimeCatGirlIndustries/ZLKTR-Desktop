@@ -45,7 +45,7 @@ const Folder = struct {
     fn make(self: *Folder, io: Io) !void {
         self.* = .{ .tmp = testing.tmpDir(.{}) };
         self.shared = .init(io, testing.allocator, .from(0xD0), .from(0x11B), T.asItIs, self.said.sink());
-        self.shared.setName("zlktr desktop");
+        self.shared.setName(.cut("zlktr desktop"));
         try self.serve(io, root_uid, "Music", ".");
         const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         self.listener = try address.listen(io, .{});
