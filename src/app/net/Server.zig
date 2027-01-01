@@ -24,8 +24,13 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         host: *Host,
         /// Each message's type, size and times are said here, when given.
         trace: ?*Log,
-        /// When the last bytes received came, for the trace.
+        /// For the trace: which of its connections this is; when the last bytes received came,
+        /// and how long they were waited for; when the lock was last asked for, which is when a
+        /// later answer was ready.
+        number: u32,
         arrived_us: i64,
+        waited_us: i64,
+        asked_us: i64,
         mutex: Io.Mutex,
         /// A reply was sent or a request completed: there may be room to receive again.
         freed: Io.Condition,
@@ -39,7 +44,10 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             self.stream = stream;
             self.host = host;
             self.trace = trace;
+            self.number = if (trace) |log| log.traced.fetchAdd(1, .monotonic) + 1 else 0;
             self.arrived_us = 0;
+            self.waited_us = 0;
+            self.asked_us = 0;
             self.mutex = .init;
             self.freed = .init;
             self.over = false;
@@ -62,11 +70,13 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                 const stop = self.over;
                 self.mutex.unlock(self.io);
                 if (stop) break;
+                const asked_us = self.now();
                 const n = Wire.read(self.io, self.stream, space, .none) catch break;
                 // before the lock, which a reply being sent holds
-                const arrived_us = if (self.trace != null) self.now() else 0;
+                const arrived_us = self.now();
                 self.mutex.lockUncancelable(self.io);
                 self.arrived_us = arrived_us;
+                self.waited_us = arrived_us - asked_us;
                 self.link.arrived(n);
                 self.advance();
                 self.mutex.unlock(self.io);
@@ -78,7 +88,9 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         }
 
         pub fn lock(self: *Self) void {
+            const asked_us = self.now();
             self.mutex.lockUncancelable(self.io);
+            self.asked_us = asked_us;
         }
 
         pub fn unlock(self: *Self) void {
@@ -96,11 +108,17 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         /// With the lock held: every message that can be answered is, and every reply
         /// ready is sent.
         fn advance(self: *Self) void {
+            // the reply that confirms the opening goes in the clear, though the link is sealed
+            // once it is made
+            var clear = false;
             while (!self.over) {
                 const seen = if (self.trace != null) self.link.peek() else null;
+                const sealed = self.link.sealed != null;
                 switch (self.link.step(self.host)) {
                     .answered => {
-                        if (seen) |message| self.trace.?.print("9P {d} us <- {s}, {d} bytes\n", .{ self.arrived_us, typeOf(message), message.len }) catch {};
+                        clear = !sealed;
+                        self.asked_us = self.now();
+                        if (seen) |message| self.say("{d} us <- {s}, {d} bytes, waited for {d} us", .{ self.arrived_us, typeOf(message), message.len, self.waited_us });
                         continue;
                     },
                     .drop => return self.end(),
@@ -108,10 +126,13 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                 }
                 const bytes = self.link.pending() orelse break;
                 // a sealed reply's type is not to be seen
-                const reply = if (self.link.sealed != null) "sealed" else typeOf(bytes);
-                const began_us = if (self.trace != null) self.now() else 0;
-                Wire.writeAll(self.io, self.stream, bytes, .none) catch return self.end();
-                if (self.trace) |log| log.print("9P {d} us -> {s}, {d} bytes, in the socket after {d} us\n", .{ began_us, reply, bytes.len, self.now() - began_us }) catch {};
+                const reply = if (sealed and !clear) "sealed" else typeOf(bytes);
+                const began_us = self.now();
+                Wire.writeAll(self.io, self.stream, bytes, .none) catch |e| {
+                    self.say("{d} us -> {s}, {d} bytes, not taken after {d} us: {s}", .{ began_us, reply, bytes.len, self.now() - began_us, @errorName(e) });
+                    return self.end();
+                };
+                self.say("{d} us -> {s}, {d} bytes, ready for {d} us, in the socket after {d} us", .{ began_us, reply, bytes.len, began_us - self.asked_us, self.now() - began_us });
                 self.link.sent(bytes.len);
             }
             self.freed.signal(self.io);
@@ -124,8 +145,17 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             self.freed.signal(self.io);
         }
 
-        fn now(self: *Self) i64 {
-            return Io.Clock.awake.now(self.io).toMicroseconds();
+        /// A line of the trace. What cancels the connection's task is for its next wait.
+        fn say(self: *Self, comptime format: []const u8, args: anytype) void {
+            const log = self.trace orelse return;
+            const before = self.io.swapCancelProtection(.blocked);
+            defer _ = self.io.swapCancelProtection(before);
+            log.print("9P #{d} " ++ format ++ "\n", .{self.number} ++ args) catch {};
+        }
+
+        /// The trace's clock; 0 with no trace.
+        fn now(self: *const Self) i64 {
+            return if (self.trace == null) 0 else Io.Clock.awake.now(self.io).toMicroseconds();
         }
 
         fn typeOf(message: []const u8) []const u8 {

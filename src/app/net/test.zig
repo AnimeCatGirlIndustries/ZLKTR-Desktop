@@ -437,21 +437,45 @@ test "a traced connection says when each request came and when each reply was se
     _ = server.cancel(io) catch {};
     const after = Io.Clock.awake.now(io).toMicroseconds();
 
-    // every request is followed by its reply, this client asking one thing at a time
     var lines = std.mem.tokenizeScalar(u8, writer.buffered(), '\n');
     var last = before;
+    var requests: usize = 0;
+    var replies: usize = 0;
     var reads: usize = 0;
     var sealed: usize = 0;
     while (lines.next()) |line| {
         errdefer std.debug.print("{s}\n", .{line});
-        var words = std.mem.tokenizeScalar(u8, line, ' ');
+        var words = std.mem.tokenizeAny(u8, line, " ,");
         try testing.expectEqualStrings("9P", words.next().?);
+        try testing.expectEqualStrings("#1", words.next().?);
         const at = try std.fmt.parseInt(i64, words.next().?, 10);
         try testing.expect(at >= last and at <= after);
         last = at;
-        if (std.mem.find(u8, line, "<- tread, ") != null) reads += 1;
-        if (std.mem.find(u8, line, "-> sealed, ") != null) sealed += 1;
+        try testing.expectEqualStrings("us", words.next().?);
+        const asks = std.mem.eql(u8, words.next().?, "<-");
+        const kind = words.next().?;
+        try testing.expect(try std.fmt.parseInt(usize, words.next().?, 10) >= 7);
+        try testing.expectEqualStrings("bytes", words.next().?);
+        // this client asks one thing at a time
+        if (asks) {
+            try testing.expectEqual(replies, requests);
+            requests += 1;
+            if (std.mem.eql(u8, kind, "tread")) reads += 1;
+            try testing.expectEqualStrings("waited for", words.rest()[0.."waited for".len]);
+        } else {
+            replies += 1;
+            try testing.expectEqual(requests, replies);
+            // once one is sealed, every one after it is
+            if (std.mem.eql(u8, kind, "sealed")) sealed += 1 else {
+                try testing.expectEqual(0, sealed);
+                try testing.expect(kind[0] == 'r');
+            }
+            try testing.expectEqualStrings("ready for", words.rest()[0.."ready for".len]);
+        }
+        while (words.next()) |word| if (std.fmt.parseInt(i64, word, 10)) |us| try testing.expect(us >= 0 and us <= after - before) else |_| {};
     }
+    // in the clear: the version, the auth, and pairing's two records with the write between them
+    try testing.expectEqual(5, replies - sealed);
     try testing.expect(reads >= 2 and sealed >= 4);
 }
 

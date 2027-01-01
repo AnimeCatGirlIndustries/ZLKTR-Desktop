@@ -60,7 +60,7 @@ export fn zl_open(data: [*c]const u8, len: usize, loopback: bool, wake: c.ZlWake
         return "the directory for the application's files cannot be made or opened";
     };
     // The trace's lines, on the process's standard error.
-    self.log_file = .init(.stderr(), io, &self.log_buffer);
+    self.log_file = .initStreaming(.stderr(), io, &self.log_buffer);
     self.log = .{ .io = io, .writer = &self.log_file.interface };
     self.wake = wake.?;
     self.waking = .init;
@@ -70,7 +70,7 @@ export fn zl_open(data: [*c]const u8, len: usize, loopback: bool, wake: c.ZlWake
         .wake = Running.woke,
         .data = self.data,
         .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted, .networks = platform_network.networks, .listen = platform_network.listen },
-    }, .{ .loopback = loopback, .trace = &self.log });
+    }, .{ .loopback = loopback, .trace = &self.log, .tracing = std.c.getenv("ZLKTR_TRACE") != null });
     self.owner = io.concurrent(app.App.run, .{&self.application}) catch {
         self.data.close(io);
         self.threaded.deinit();

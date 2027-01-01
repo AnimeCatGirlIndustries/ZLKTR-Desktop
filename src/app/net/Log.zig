@@ -7,6 +7,8 @@ const Log = @This();
 io: Io,
 writer: *Io.Writer,
 mutex: Io.Mutex = .init,
+/// Connections traced so far: each is named by its number.
+traced: std.atomic.Value(u32) = .init(0),
 
 pub fn print(self: *Log, comptime format: []const u8, args: anytype) !void {
     try self.mutex.lock(self.io);

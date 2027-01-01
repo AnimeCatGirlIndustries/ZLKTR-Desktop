@@ -61,22 +61,32 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 ### The trace
 
 `trace on` ([app.md](app.md#commands)) says each message of the connections accepted from then
-on, a line each, by one clock in microseconds:
+on, a line each, by one clock in microseconds. `#1` is the connection, by the order they were
+accepted in:
 
 ```
-9P 5012345 us <- tread, 23 bytes
-9P 5012391 us -> sealed, 65574 bytes, in the socket after 38 us
+9P #1 5012345 us <- tread, 23 bytes, waited for 1210 us
+9P #1 5012391 us -> sealed, 65556 bytes, ready for 3 us, in the socket after 38 us
 ```
 
-| A line's time | Is when |
+| Said | Is |
 |---|---|
-| `<-` | the bytes that made the message whole came from the socket, whatever held the connection then |
-| `->` | the reply was begun; `after`, how long until the system's socket had taken all of it. That is before its last byte is on the wire |
+| `<-`, its time | when this program had the bytes that made the message whole |
+| `waited for` | how long it was waiting for them. Near 0, they may have come earlier: a receive is not begun while a reply is being sent, past the one that was waiting when the sending began, so the time is the latest the message can have come |
+| `->`, its time | when the sending of the reply began |
+| `ready for` | how long the reply had waited for the connection by then: for the replies before it to be sent |
+| `in the socket after` | how long until the system had taken all of it: the time of a copy while there is room, and of the wire and the device's reading when there is none. Its last byte is not on the wire yet |
+| `not taken` | the sending failed; the connection ends |
+| A size | of a message, in the clear; of a sealed reply's record, 20 bytes more than its message |
 
-From a request to its reply is this computer's part. From a reply taken by the socket to the
-next request is the rest: the wire, the way back and the device's own turn. Replies are
-sealed once a session is open, so their size alone says what they are, and they go out in the
-order they were made, which need not be the requests'.
+With one request outstanding, from its arrival to its reply's sending is this computer's part,
+and from the reply in the socket to the next request is the wire, the way back and the device's
+turn. With several, as a deck reads, a reply's `ready for` and `in the socket after` are not
+this computer's work, and the next request may have been sent before the reply. A sealed
+reply says neither its type nor its request: replies go out in the order they were made, which
+need not be the requests'. The lines are in the order they were written, so one may have an
+earlier time than the line above it. Writing them takes time with the connection held, more on
+a slow standard error. What ends a connection has no line.
 
 ## Converted files
 
@@ -169,7 +179,7 @@ its own.
 | a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
 | a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
 | a deck's file ops, by Core's session as a volume, are answered by this server | core's `files.peer`, which the deck reads another device by, at a deck's sizes: `lib` and a folder of 41 names listed in several pieces, each name once; four reads outstanding together, each its own bytes, a fifth not taken; one given up after it was sent, whose buffer is left alone and whose flush the server answers; a missing name, a file asked as a folder, a folder as a file and an open to write, each its own fault; the server's stop said as the end |
-| a traced connection says when each request came and when each reply was sent | a file read by a paired client: each line's time, none before the line above it; that the times are of what the page says is by reading |
+| a traced connection says when each request came and when each reply was sent | a file read by a paired client that asks one thing at a time: a reply after each request, no time before the line's above it, none below 0; the opening's replies by their types and every one after the confirmation sealed. Nothing with several outstanding or with a send that waits: by reading |
 | roots come and go while a controller is connected: each is a folder of audio, what is open of one removed is read on, and nothing more of it is found | two roots with a file of the same path; one connection throughout; a track converted of the root that stays is held throughout |
 | a root removed whose last file is closed while its conversion is being stopped lets the track go once | ten times over, with a limit of nothing |
 | no more roots are served than there is room for, and a node on one removed is refused | the table's 16; a stat, a walk and an open from a node whose root went |

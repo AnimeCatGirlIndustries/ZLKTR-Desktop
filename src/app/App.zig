@@ -28,8 +28,10 @@ const Uid = core.ids.Uid;
 pub const Options = struct {
     /// Listen on loopback alone; on every interface otherwise.
     loopback: bool = false,
-    /// Where each 9P message's type and size is written while tracing is on.
+    /// Where each 9P message's type, size and times are written while tracing is on.
     trace: ?*Log = null,
+    /// Tracing is on from the first connection.
+    tracing: bool = false,
     /// How many seconds pass between two looks for each root's folder; a test's own.
     look_s: u8 = 5,
 };
@@ -208,6 +210,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     self.shared = .init(io, gpa, self.kept.uid.?, self.kept.library.?, .{ .context = self, .call = told });
     self.shared.accepted = host.network.accepted;
     self.shared.trace = options.trace;
+    self.shared.tracing.raw = options.tracing;
     self.shared.setName(self.kept.name.slice());
     self.shared.converted.setLimit(@as(u64, self.kept.converted_mib) * 1024 * 1024);
     if ((fresh or no_library) and self.unkept.len == 0) self.keep();
