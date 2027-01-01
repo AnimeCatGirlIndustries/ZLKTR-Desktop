@@ -140,9 +140,8 @@ pub fn words(buffer: []u8, comptime format: []const u8, args: anytype) []const u
     return buffer[0 .. at + cut_mark.len];
 }
 
-/// The same as a text held in a value, in place of what it held.
+/// The same as a text held in a value, in place of what it held: no argument points into it.
 pub fn write(text: anytype, comptime format: []const u8, args: anytype) void {
-    text.* = .{};
     const len = words(&text.bytes, format, args).len;
     @memset(text.bytes[len..], 0);
     text.len = @intCast(len);

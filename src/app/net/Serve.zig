@@ -1214,6 +1214,13 @@ test "a path below a root is walked to its longest and no further" {
     try testing.expectEqual(@as(?core.Refusal, .no_such_file), host.step(&at, "bb", .root));
     try testing.expectEqual(@as(?core.Refusal, null), host.step(&at, "b", .root));
     try testing.expectEqual(most, at.rel().len);
+    // where the system opens longer ones, a client's whole path is what ends it: a deck takes no
+    // path past the cap
+    const cap = core.constants.files.path_bytes;
+    const audio = "lib/" ++ &@as([Uid.text_bytes]u8, @splat('0')) ++ "/audio/";
+    try testing.expectEqual(cap, audio.len + "Music/".len + Root.belowMost("Music".len, cap - 1));
+    try testing.expectEqual(cap, audio.len + core.files.op.name_bytes + 1 + Root.belowMost(core.files.op.name_bytes, cap - 1));
+    try testing.expectEqual(1023, Root.belowMost("Music".len, 1023));
 }
 
 test "the tree's own: a walk of several names, an open to read alone, device's length as it reads, and a listing read out of step refused" {

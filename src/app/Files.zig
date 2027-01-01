@@ -77,8 +77,8 @@ const Row = struct {
     /// `makeKey`: rows are in the order of these, then of their names.
     key: [key_most]u8 = undefined,
     key_len: u8 = 0,
-    /// The root's uid as text and then the path below the root: its name in `by_path` (`Place.nameOf`). The
-    /// texts of `facts` lie after it.
+    /// The root's uid as text and then the path below the root: its name in `by_path`
+    /// (`Place.nameOf`). The texts of `facts` lie after it.
     name: []const u8,
     bytes: []u8,
 

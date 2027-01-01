@@ -93,6 +93,12 @@ const Shell = struct {
         while (true) if (self.app.state.networks.read(into)) |got| return into[0..got.len];
     }
 
+    /// Whether a scan of the first root is published as under way.
+    fn scanning(self: *Shell) bool {
+        var into: [State.roots_most]State.Root = undefined;
+        while (true) if (self.app.state.roots.read(&into)) |got| return got.len != 0 and into[0].scanning;
+    }
+
     /// The roots as published with no scan of any under way: each has one as it is served.
     fn roots(self: *Shell, into: *[State.roots_most]State.Root) []State.Root {
         for (0..500) |_| {
@@ -404,7 +410,7 @@ test "a root is scanned as it is served, and on asking; the files are published 
     try testing.expectEqual(0, shell.read("files").count);
 }
 
-test "a controller lists and reads while a root is scanned" {
+test "a controller reads while a root is scanned" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);
     defer shell.close();
@@ -432,13 +438,13 @@ test "a controller lists and reads while a root is scanned" {
     var path_buffer: [128]u8 = undefined;
     var first: ?[]u8 = null;
     defer if (first) |held| testing.allocator.free(held);
-    // each turn a scan is begun again: reads that ended with one still under way were made in it
+    // each turn a scan is begun again: a read with one under way before it and after was made in it
     var during: u32 = 0;
     for (0..20) |i| {
         try shell.post("rescan");
+        const before = shell.scanning();
         const got = try T.readPath(&remote, try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/{s}/f{d:0>4}.wav", .{ &shell.read("share").library, root.name.slice(), i * 50 }));
-        while (shell.app.state.roots.read(&into) == null) std.atomic.spinLoopHint();
-        during += @intFromBool(into[0].scanning);
+        during += @intFromBool(before and shell.scanning());
         const wanted = first orelse {
             first = got;
             continue;
