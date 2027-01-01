@@ -18,25 +18,20 @@ pub const Snapshot = struct {
     rows: [rows_most]Row = undefined,
     count: usize = 0,
 
-    pub fn select(self: *const Snapshot, name: Io.net.Interface.Name, preferred: ?[4]u8) !?Discovery.Interface {
-        var one: ?Row = null;
-        var matching: ?Row = null;
-        var ambiguous = false;
+    /// The interface of a name as it can be used now: at the address it was last used by where it
+    /// still has that, else at its first. Null when it cannot be used.
+    pub fn select(self: *const Snapshot, name: Io.net.Interface.Name, last: ?[4]u8) ?Discovery.Interface {
+        var first: ?Row = null;
         for (self.rows[0..self.count]) |row| {
             if (!row.available or !validAddress(row.address) or !std.mem.eql(u8, row.name.toSlice(), name.toSlice())) continue;
-            if (one) |old| {
-                if (old.index != row.index or !std.mem.eql(u8, &old.address, &row.address)) ambiguous = true;
-            }
-            one = row;
-            if (preferred) |address| if (std.mem.eql(u8, &row.address, &address)) {
-                matching = row;
+            if (first == null) first = row;
+            if (last) |address| if (std.mem.eql(u8, &row.address, &address)) {
+                first = row;
+                break;
             };
         }
-        const selected = matching orelse blk: {
-            if (ambiguous) return error.AmbiguousInterfaceAddress;
-            break :blk one orelse return null;
-        };
-        return .{ .name = selected.name, .index = selected.index, .address = selected.address };
+        const row = first orelse return null;
+        return .{ .name = row.name, .index = row.index, .address = row.address };
     }
 };
 
@@ -77,9 +72,9 @@ pub fn snapshot(io: Io) !Snapshot {
     return result;
 }
 
-pub fn current(io: Io, name: Io.net.Interface.Name, preferred: ?[4]u8) !?Discovery.Interface {
+pub fn current(io: Io, name: Io.net.Interface.Name, last: ?[4]u8) !?Discovery.Interface {
     const list = try snapshot(io);
-    var selected = (try list.select(name, preferred)) orelse return null;
+    var selected = list.select(name, last) orelse return null;
     if (builtin.os.tag == .macos) {
         // IFF_RUNNING means resources allocated on BSD, not necessarily carrier.
         // Media status is optional for virtual interfaces, explicit for physical ones.
@@ -112,22 +107,23 @@ pub fn current(io: Io, name: Io.net.Interface.Name, preferred: ?[4]u8) !?Discove
     return selected;
 }
 
-test "interface selection follows one name, retains a preferred address and refuses ambiguity" {
+test "interface selection follows one name, keeps the address it has, and else takes the first" {
     const t = std.testing;
     const name: Io.net.Interface.Name = .fromSliceUnchecked("test0");
     const first: Row = .{ .name = name, .index = 7, .address = .{ 192, 0, 2, 20 }, .available = true };
     var list: Snapshot = .{};
     list.rows[0] = first;
     list.count = 1;
-    try t.expectEqual(first.address, (try list.select(name, null)).?.address);
+    try t.expectEqual(first.address, list.select(name, null).?.address);
     list.rows[1] = .{ .name = name, .index = 7, .address = .{ 192, 0, 2, 21 }, .available = true };
     list.count = 2;
-    try t.expectError(error.AmbiguousInterfaceAddress, list.select(name, null));
-    try t.expectEqual(first.address, (try list.select(name, first.address)).?.address);
+    try t.expectEqual(first.address, list.select(name, null).?.address);
+    try t.expectEqual(list.rows[1].address, list.select(name, list.rows[1].address).?.address);
+    try t.expectEqual(first.address, list.select(name, first.address).?.address);
     list.rows[0].available = false;
-    try t.expectEqual(list.rows[1].address, (try list.select(name, first.address)).?.address);
+    try t.expectEqual(list.rows[1].address, list.select(name, first.address).?.address);
     list.rows[1].name = .fromSliceUnchecked("other0");
-    try t.expect((try list.select(name, first.address)) == null);
+    try t.expect(list.select(name, first.address) == null);
 }
 
 test "kernel interface snapshot has bounded, usable names and indexes" {

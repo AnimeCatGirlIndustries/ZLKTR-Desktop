@@ -22,14 +22,14 @@ pub const Error = error{
     Failed,
 };
 
-/// Pair with the device at `address` under this server's uid, by the code it shows: the
+/// Pair with `device`, heard at `address`, under this server's uid, by the code it shows: the
 /// connect and the opening within `Shared.open_ms`, by core's `ninep.reach`. Both then hold
 /// one key, kept in the server's own table, so the device resumes into this server with no
-/// code. The device's uid.
-pub fn pair(shared: *Serve.Shared, address: Io.net.IpAddress, code: []const u8, why: *[]const u8) Error!Uid {
+/// code. Another device that answers there is none asked for, whatever code it shows.
+pub fn pair(shared: *Serve.Shared, device: Uid, address: Io.net.IpAddress, code: []const u8, why: *[]const u8) Error!void {
     const io = shared.io;
     var held: Reach = .{};
-    held.begin(null, shared.now(), .{ .open_ns = @as(u64, shared.open_ms) * std.time.ns_per_ms, .again_ns = 0 });
+    held.begin(device, shared.now(), .{ .open_ns = @as(u64, shared.open_ms) * std.time.ns_per_ms, .again_ns = 0 });
     const by: Io.Timeout = .{ .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(held.by.value()) } };
     // what the connect or the link said, when that is why it is over
     var said: []const u8 = "";
@@ -45,7 +45,7 @@ pub fn pair(shared: *Serve.Shared, address: Io.net.IpAddress, code: []const u8, 
     // the pairing's secret number, drawn for this one alone; all zeros fail it
     var random: ninep.pairing.Random = undefined;
     io.random(&random);
-    const session = remote.open(shared.uid, "", .{ .code = code }, random, Remote.msize) catch |e| {
+    const session = remote.open(shared.uid, .{ .code = code }, random) catch |e| {
         switch (e) {
             error.Canceled => _ = held.stop(),
             error.Late => lapsed(shared, &held),
@@ -54,10 +54,11 @@ pub fn pair(shared: *Serve.Shared, address: Io.net.IpAddress, code: []const u8, 
         held.ended();
         return over(shared, &held, said, why);
     };
-    // it names no device, so whoever proved the code is the one wanted
-    if (held.opened(session.server) != .present) unreachable;
-    shared.keepSession(session.server, &session.key);
-    return session.server;
+    if (held.opened(session.server) != .present) {
+        held.ended();
+        return over(shared, &held, "", why);
+    }
+    shared.keepSession(device, &session.key);
 }
 
 /// The connect, given up at `by`. Null when it is over: `held` has why, and `said` what the
@@ -116,7 +117,7 @@ fn over(shared: *Serve.Shared, held: *Reach, said: []const u8, why: *[]const u8)
     why.* = switch (held.closed(shared.now())) {
         .stopped => return error.Canceled,
         .late => std.fmt.comptimePrint("the device did not open a session within {d} s", .{open_ms / 1000}),
-        .another => unreachable, // a pairing names none: it takes who holds the code
+        .another => "another device answered where this one was heard",
         .no_answer, .ended => said,
     };
     return error.Failed;

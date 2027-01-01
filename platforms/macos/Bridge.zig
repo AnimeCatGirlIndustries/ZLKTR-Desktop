@@ -118,7 +118,7 @@ export fn zl_read_this(out: [*c]c.ZlThis) bool {
     var this: State.This = undefined;
     _ = (application() orelse return false).state.this.read(&this) orelse return false;
     out.* = .{
-        .uid = State.uidText(this.uid),
+        .uid = this.uid.text(),
         .name = text(c.ZL_NAME_MOST, this.name.slice()),
         .name_len = this.name.len,
         .port = this.port,
@@ -144,7 +144,7 @@ export fn zl_read_roots(out: [*c]c.ZlRoot) c_int {
     var roots: [State.roots_most]State.Root = undefined;
     const read = (application() orelse return -1).state.roots.read(&roots) orelse return -1;
     for (roots[0..read.len], 0..) |*root, i| out[i] = .{
-        .uid = State.uidText(root.uid),
+        .uid = root.uid.text(),
         .name = text(c.ZL_ROOT_NAME_MOST, root.name.slice()),
         .name_len = root.name.len,
         .folder = text(c.ZL_PATH_MOST, root.folder.slice()),
@@ -194,7 +194,7 @@ export fn zl_read_devices(out: [*c]c.ZlDevice) c_int {
 fn deviceOf(device: *const State.Device) c.ZlDevice {
     const kind = @tagName(device.kind);
     return .{
-        .uid = State.uidText(device.uid),
+        .uid = device.uid.text(),
         .kind = text(c.ZL_KIND_MOST, kind),
         .kind_len = @intCast(kind.len),
         .name = text(c.ZL_NAME_MOST, device.name.slice()),
@@ -247,7 +247,7 @@ comptime {
     std.debug.assert(c.ZL_REFUSAL_MOST == @FieldType(State.File, "refusal").max);
     std.debug.assert(c.ZL_FORMAT_MOST == @FieldType(State.File, "format").max);
     std.debug.assert(c.ZL_WINDOW_MOST == State.Files.window_most);
-    std.debug.assert(c.ZL_UID_DIGITS == @typeInfo(@TypeOf(State.uidText(0))).array.len);
+    std.debug.assert(c.ZL_UID_DIGITS == @typeInfo(@TypeOf((State.This{}).uid.text())).array.len);
     for (std.meta.tags(@FieldType(State.Device, "kind"))) |kind| std.debug.assert(@tagName(kind).len <= c.ZL_KIND_MOST);
     // Every function exported here has the type the header declares for it.
     for (.{ "zl_open", "zl_close", "zl_post", "zl_read_this", "zl_read_connections", "zl_read_roots", "zl_read_files", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
@@ -259,7 +259,7 @@ comptime {
 
 test "a device crosses with its uid as a command names it, whatever its first digits" {
     const t = std.testing;
-    const device = deviceOf(&.{ .uid = 0xa7, .kind = .deck, .name = State.Name.of("Booth").?, .port = 5640, .heard = true });
+    const device = deviceOf(&.{ .uid = .from(0xa7), .kind = .deck, .name = State.Name.of("Booth").?, .port = 5640, .heard = true });
     try t.expectEqualStrings("00000000000000a7", &device.uid);
     try t.expectEqualStrings("deck", device.kind[0..device.kind_len]);
     try t.expectEqualStrings("Booth", device.name[0..device.name_len]);

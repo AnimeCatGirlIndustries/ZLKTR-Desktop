@@ -44,12 +44,8 @@ const Line = core.text.Text(State.Event.text_most);
 const Message = union(enum) {
     command: Command,
     report: Report.Report,
-    /// A pairing with another device stood: its key is kept.
-    paired: Uid,
-    /// The pairing with another device is over, however it went.
-    pairing_over,
-    /// A line a task asks to have said.
-    say: Line,
+    /// The pairing with another device is over: its key is kept, or why not.
+    pairing_over: union(enum) { paired, failed: Line },
     /// What came of a folder a person asked to add: open, with its real path, or why it is not.
     adding: union(enum) { open: struct { path: State.Path, dir: Io.Dir }, refused: Line },
     /// What a look for a root's folder found.
@@ -159,7 +155,8 @@ adding: u8 = 0,
 since_look: u8 = 0,
 discovery: @FieldType(State.This, "discovery") = .off,
 address: [4]u8 = @splat(0),
-pairing_outward: bool = false,
+/// The device a pairing is under way with.
+pairing: ?Uid = null,
 /// The first of the files a shell asked to see; none until one asks.
 rows_from: ?u32 = null,
 events_said: u32 = 0,
@@ -171,17 +168,18 @@ unpublished: bool = true,
 published: struct {
     this: State.This = .{},
     share: State.Share = .{},
-    roots: [State.roots_most]State.Root = undefined,
-    roots_len: usize = 0,
+    roots: Listed(State.Root, State.roots_most) = .{},
     /// The window as published, of the files at that change of them, from that row on.
     files: State.Files = .{},
     files_change: u32 = 0,
     files_from: ?u32 = null,
-    devices: [State.devices_most]State.Device = undefined,
-    devices_len: usize = 0,
-    networks: [State.networks_most]State.Network = undefined,
-    networks_len: usize = 0,
+    devices: Listed(State.Device, State.devices_most) = .{},
+    networks: Listed(State.Network, State.networks_most) = .{},
 } = .{},
+
+fn Listed(comptime T: type, comptime most: usize) type {
+    return struct { items: [most]T = undefined, len: usize = 0 };
+}
 
 /// In place. Reads what was kept between runs, and draws this computer's uid and its library's at the first.
 /// Settings that are there and cannot be read are left as they are: this run has a uid of
@@ -223,10 +221,9 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     if (fresh) self.kept.uid = self.drawn();
     const no_library = self.kept.library == null;
     if (no_library) self.kept.library = self.drawn();
-    self.shared = .init(io, gpa, self.kept.uid.?, self.kept.library.?, .{ .context = self, .call = told });
+    self.shared = .init(io, gpa, self.kept.uid.?, self.kept.library.?, host.network.accepted, .{ .context = self, .call = told });
     // a run that keeps nothing keeps no play either: its folders are not the ones it is known by
     if (self.saves) self.shared.plays = .{ .io = io, .gpa = gpa, .dir = host.data };
-    self.shared.accepted = host.network.accepted;
     self.shared.trace = options.trace;
     self.shared.setName(self.kept.name.slice());
     // not over a wrong line, which may be the library's own: this run's is then its alone,
@@ -336,17 +333,13 @@ fn stop(self: *App) void {
 
 // ---- what reaches the owner
 
+/// From a task that serves or announces. Waits for room in the mailbox, a millisecond at a time,
+/// unless the owner is itself waiting for tasks to end; then the message is dropped, so a task
+/// the owner waits for never waits for the owner.
 fn told(context: *anyopaque, report: Report.Report) void {
     const self: *App = @ptrCast(@alignCast(context));
-    self.send(.{ .report = report });
-}
-
-/// From a task that serves or announces: a message for the owner. Waits for room in the mailbox, a millisecond at
-/// a time, unless the owner is itself waiting for tasks to end; then the message is
-/// dropped, so a task the owner waits for never waits for the owner.
-fn send(self: *App, message: Message) void {
     while (true) {
-        const n = self.mailbox.putUncancelable(self.io, &.{message}, 0) catch return;
+        const n = self.mailbox.putUncancelable(self.io, &.{.{ .report = report }}, 0) catch return;
         if (n == 1 or self.gathering.load(.acquire)) return;
         self.io.sleep(.fromMilliseconds(1), .awake) catch {
             // cancelled while waiting: the message is dropped and the cancellation kept
@@ -375,9 +368,14 @@ fn take(self: *App, message: Message) void {
     switch (message) {
         .command => |command| self.obey(command),
         .report => |report| self.heard(report),
-        .paired => |uid| self.say("paired with {s}: its key is kept for its connection back", .{&uid.text()}),
-        .pairing_over => self.pairing_outward = false,
-        .say => |line| self.say("{s}", .{line.slice()}),
+        .pairing_over => |over| {
+            switch (over) {
+                .paired => self.say("paired with {s}: its key is kept for its connection back", .{&self.pairing.?.text()}),
+                .failed => |line| self.say("{s}", .{line.slice()}),
+            }
+            self.pairing = null;
+            self.forgetUnreachable();
+        },
         .adding => |a| {
             self.adding -= 1;
             switch (a) {
@@ -450,10 +448,10 @@ fn obey(self: *App, command: Command) void {
             self.announce(if (interface) |i| i.slice() else null);
         },
         .pair => |p| {
-            if (self.pairing_outward) return self.say("pair refused: a pairing is under way", .{});
+            if (self.pairing != null) return self.say("pair refused: a pairing is under way", .{});
             const address = self.where(p.uid) orelse return self.say("pair refused: no address is known for that device", .{});
-            self.tasks.concurrent(io, pair, .{ self, address, p.code }) catch return self.say("pair refused: no task could be started", .{});
-            self.pairing_outward = true;
+            self.tasks.concurrent(io, pair, .{ self, p.uid, address, p.code }) catch return self.say("pair refused: no task could be started", .{});
+            self.pairing = p.uid;
         },
         .trace => |on| {
             self.shared.tracing.store(on, .release);
@@ -734,19 +732,18 @@ fn keep(self: *App) void {
 
 // ---- tasks the owner starts for another device
 
-fn pair(self: *App, address: Io.net.IpAddress, code: @FieldType(@FieldType(Command, "pair"), "code")) Io.Cancelable!void {
+fn pair(self: *App, uid: Uid, address: Io.net.IpAddress, code: @FieldType(@FieldType(Command, "pair"), "code")) Io.Cancelable!void {
     var why: []const u8 = "";
-    if (Outward.pair(&self.shared, address, &code, &why)) |uid| {
-        _ = self.hand(.{ .paired = uid });
-    } else |e| switch (e) {
+    Outward.pair(&self.shared, uid, address, &code, &why) catch |e| switch (e) {
         error.Canceled => return error.Canceled,
         error.Failed => {
             var line: Line = .{};
             line.len = @intCast(State.words(&line.bytes, "pairing failed: {s}", .{why}).len);
-            _ = self.hand(.{ .say = line });
+            _ = self.hand(.{ .pairing_over = .{ .failed = line } });
+            return;
         },
-    }
-    _ = self.hand(.pairing_over);
+    };
+    _ = self.hand(.{ .pairing_over = .paired });
 }
 
 fn clock(self: *App) Io.Cancelable!void {
@@ -823,10 +820,10 @@ fn slotFor(self: *App, uid: Uid) ?*?Known {
     return null;
 }
 
-/// A device neither heard nor paired is let go.
+/// A device neither heard nor paired, nor being paired with, is let go.
 fn forgetUnreachable(self: *App) void {
     for (&self.known) |*slot| if (slot.*) |k| {
-        if (!k.heard and self.shared.keyFor(k.uid) == null) slot.* = null;
+        if (!k.heard and k.uid != self.pairing and self.shared.keyFor(k.uid) == null) slot.* = null;
     };
 }
 
@@ -850,49 +847,54 @@ fn say(self: *App, comptime format: []const u8, args: anytype) void {
     self.moved = true;
 }
 
+/// A section published if it differs from what was last published.
+fn show(self: *App, comptime section: []const u8, value_now: anytype) void {
+    const last = &@field(self.published, section);
+    if (!self.unpublished and std.meta.eql(value_now.*, last.*)) return;
+    @field(self.state, section).publish(value_now);
+    last.* = value_now.*;
+    self.moved = true;
+}
+
+/// The same of a section that is a list.
+fn showList(self: *App, comptime section: []const u8, list: anytype) void {
+    const last = &@field(self.published, section);
+    const same = list.len == last.len and for (list, last.items[0..list.len]) |a, b| {
+        if (!std.meta.eql(a, b)) break false;
+    } else true;
+    if (same and !self.unpublished) return;
+    _ = @field(self.state, section).publish(list);
+    @memcpy(last.items[0..list.len], list);
+    last.len = list.len;
+    self.moved = true;
+}
+
 /// Each section made from the owner's state and published if it differs from what was
 /// last published; the shell woken if anything moved or was said.
 fn publish(self: *App) void {
     const this: State.This = .{
-        .uid = self.shared.uid.value(),
+        .uid = self.shared.uid,
         .name = self.kept.name,
         .port = if (self.listener) |l| l.socket.address.getPort() else 0,
         .interface = self.kept.interface orelse .{},
         .address = self.address,
         .discovery = self.discovery,
         .unkept = self.unkept,
-        .pairing = self.pairing_outward,
+        .pairing = self.pairing != null,
     };
-    if (self.unpublished or !std.meta.eql(this, self.published.this)) {
-        self.state.this.publish(&this);
-        self.published.this = this;
-        self.moved = true;
-    }
+    self.show("this", &this);
 
     const share: State.Share = .{
         .library = self.shared.library_text,
         .connections = @intCast(self.shared.connections()),
     };
-    if (self.unpublished or !std.meta.eql(share, self.published.share)) {
-        self.state.share.publish(&share);
-        self.published.share = share;
-        self.moved = true;
-    }
+    self.show("share", &share);
 
     var served: [State.roots_most]State.Root = undefined;
     for (self.kept.list(), self.standing[0..self.kept.roots_len], served[0..self.kept.roots_len]) |*root, standing, *into| {
-        into.* = .{ .uid = root.uid.value(), .name = root.name, .folder = root.path, .standing = standing.is, .files = self.files.countOf(root.uid), .scanning = standing.scan != null };
+        into.* = .{ .uid = root.uid, .name = root.name, .folder = root.path, .standing = standing.is, .files = self.files.countOf(root.uid), .scanning = standing.scan != null };
     }
-    const now = served[0..self.kept.roots_len];
-    const same_roots = now.len == self.published.roots_len and for (now, self.published.roots[0..now.len]) |a, b| {
-        if (!std.meta.eql(a, b)) break false;
-    } else true;
-    if (self.unpublished or !same_roots) {
-        _ = self.state.roots.publish(now);
-        @memcpy(self.published.roots[0..now.len], now);
-        self.published.roots_len = now.len;
-        self.moved = true;
-    }
+    self.showList("roots", served[0..self.kept.roots_len]);
 
     const change = self.files.changed();
     if (self.unpublished or change != self.published.files_change or self.rows_from != self.published.files_from) {
@@ -907,7 +909,7 @@ fn publish(self: *App) void {
     var count: usize = 0;
     for (self.known) |slot| if (slot) |k| {
         devices[count] = .{
-            .uid = k.uid.value(),
+            .uid = k.uid,
             .kind = k.kind,
             .name = k.name,
             .address = k.address orelse @splat(0),
@@ -917,26 +919,8 @@ fn publish(self: *App) void {
         };
         count += 1;
     };
-    const same = count == self.published.devices_len and for (devices[0..count], self.published.devices[0..count]) |a, b| {
-        if (!std.meta.eql(a, b)) break false;
-    } else true;
-    if (self.unpublished or !same) {
-        _ = self.state.devices.publish(devices[0..count]);
-        @memcpy(self.published.devices[0..count], devices[0..count]);
-        self.published.devices_len = count;
-        self.moved = true;
-    }
-
-    const networks = self.networks[0..self.networks_len];
-    const same_networks = networks.len == self.published.networks_len and for (networks, self.published.networks[0..networks.len]) |a, b| {
-        if (!std.meta.eql(a, b)) break false;
-    } else true;
-    if (self.unpublished or !same_networks) {
-        _ = self.state.networks.publish(networks);
-        @memcpy(self.published.networks[0..networks.len], networks);
-        self.published.networks_len = networks.len;
-        self.moved = true;
-    }
+    self.showList("devices", devices[0..count]);
+    self.showList("networks", self.networks[0..self.networks_len]);
 
     self.unpublished = false;
     if (self.moved) {

@@ -33,13 +33,14 @@ moved. Nothing else writes that state.
 |---|---|
 | a `Command` | a shell, by `App.post` |
 | a report: a connection accepted or closed, a client attached, discovery's standing, the devices heard | the network's tasks ([net.md](net.md), `Report.zig`) |
-| a pairing that stood; a folder opened to be added; a root looked for, and there or not; a scan over; a line to say; a second passed | tasks the owner started |
+| a pairing over, and how; a folder opened to be added; a root looked for, and there or not; a scan over; a second passed | tasks the owner started |
 
 | Rule | |
 |---|---|
 | `App.post` copies the command and returns at once | a command holds its text inside itself. False when the mailbox is full: the shell says the command was not taken |
 | The owner starts a task for whatever can take long: serving, discovery, pairing with a device, opening a folder, looking whether one is there, closing one, scanning one | it writes its own store itself, and waits on nothing else |
-| A task's message waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
+| A report of a task that serves or announces waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
+| What any other task found waits until it is taken, or the task is cancelled | the owner waits for those at its stop alone, and then cancels them first: a pairing's end, a folder opened, a scan over are never lost while it runs |
 | What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing is finished first, a save among it. Then the mailbox is closed, what was already in it is carried out (a `pair` is only begun, and ended with the rest), every task is cancelled and waited for, the listener and the folders are closed |
 | A stop is waited for up to 5 s (`App.end`, `stop_most`) | what does not answer (a served folder's volume) cannot be interrupted, so the shell says what was waited for, frees nothing the waiting task uses, and ends the process. Commands still behind the one it waits in are not carried out, though they were posted before the stop, and an announcement not yet withdrawn is left to expire. A stop for which no task can be had to wait beside is waited for without a bound |
 
@@ -85,7 +86,7 @@ write. Every section is published once at the start.
 | `roots` | up to 16 folders added, in the order they were: uid, the name each is served under, its real path, whether it is being opened, served or away, how many audio files are known of it, and whether a scan of it is under way |
 | `files` | how many files are known, their order, and up to 128 of them from the row last asked for, as [library.md](library.md#before-the-database) says of a row; none where none was asked for. Published when anything of it changed: at least once a second during a scan, and at each other message to the owner |
 | `networks` | up to 8 networks this computer is on now, which a controller could reach it by: each interface that is up, can multicast and is not the loopback, with its IPv4 address. Looked at again each second |
-| `devices` | up to 16 devices heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held. A device neither heard nor paired is let go |
+| `devices` | up to 16 devices heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held. A device neither heard nor paired, nor being paired with, is let go |
 
 ## Events
 

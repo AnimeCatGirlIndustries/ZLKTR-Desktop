@@ -13,7 +13,7 @@ pub fn port(text: []const u8) ?u16 {
     return number(u16, text);
 }
 
-/// An interface's name, or one of its addresses.
+/// An interface's name. One that is not there is waited for, so it is not looked for here.
 pub fn interface(text: []const u8) ?State.Interface {
     return if (text.len != 0 and carried(text)) State.Interface.of(text) else null;
 }

@@ -8,7 +8,6 @@ const State = @import("State.zig");
 const Host = @import("Host.zig");
 const Store = @import("Store.zig");
 const Discovery = @import("net/Discovery.zig");
-const Remote = @import("net/Remote.zig");
 const Report = @import("net/Report.zig");
 const Wire = @import("net/Wire.zig");
 const T = @import("net/testing.zig");
@@ -57,6 +56,8 @@ const Shell = struct {
         self.app = try testing.allocator.create(App);
         errdefer testing.allocator.destroy(self.app);
         self.published_events.store(0, .release);
+        self.said.clearRetainingCapacity();
+        self.last_event = 0;
         self.app.init(self.io, testing.allocator, .{ .context = self, .wake = woke, .data = self.data.dir, .network = self.network }, .{ .loopback = true, .look_s = 1 });
         self.owner = try self.io.concurrent(App.run, .{self.app});
         self.active = true;
@@ -64,6 +65,11 @@ const Shell = struct {
 
     fn stop(self: *Shell) void {
         self.owner.cancel(self.io) catch {};
+        self.stopped();
+    }
+
+    /// Its owner has ended, by whoever stopped it.
+    fn stopped(self: *Shell) void {
         self.active = false;
         testing.allocator.destroy(self.app);
     }
@@ -139,6 +145,11 @@ const Shell = struct {
         return error.NeverSaid;
     }
 
+    /// No device heard any longer, as discovery tells when its network goes.
+    fn hearNone(self: *Shell) void {
+        self.app.shared.sink.tell(.{ .devices = @splat(null) });
+    }
+
     /// A controller heard on this computer at a port, as discovery tells of one.
     fn hearController(self: *Shell, port: u16) !void {
         var table: Report.Devices = @splat(null);
@@ -174,28 +185,16 @@ fn plainListener(address: Io.net.IpAddress) anyerror!Io.net.Server {
     return address.listen(testing.io, .{});
 }
 
-fn asItIs(_: Io.net.Stream) void {}
-
 /// A network with nothing on it, but for what a test gives.
 fn networkOf(with: struct {
     advertisement: @FieldType(Host.Network, "advertisement") = noDiscovery,
     networks: @FieldType(Host.Network, "networks") = noNetworks,
     listen: @FieldType(Host.Network, "listen") = plainListener,
 }) Host.Network {
-    return .{ .advertisement = with.advertisement, .accepted = asItIs, .networks = with.networks, .listen = with.listen };
+    return .{ .advertisement = with.advertisement, .accepted = T.asItIs, .networks = with.networks, .listen = with.listen };
 }
 
 const quiet = networkOf(.{});
-
-fn connect(io: Io, port: u16) !Io.net.Stream {
-    return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
-}
-
-fn freshRandom(io: Io) ninep.pairing.Random {
-    var random: ninep.pairing.Random = undefined;
-    io.random(&random);
-    return random;
-}
 
 /// A folder of the test's, and its path as a command takes it.
 const Music = struct {
@@ -224,7 +223,7 @@ test "commands change what is published, and what is kept outlasts the applicati
     try shell.start();
     try shell.hear("listening on port ");
     const first = shell.read("this");
-    try testing.expect(first.uid != 0 and first.port != 0);
+    try testing.expect(first.uid.value() != 0 and first.port != 0);
     try testing.expectEqualStrings(Store.default_name, first.name.slice());
     var into: [State.roots_most]State.Root = undefined;
     try testing.expectEqual(0, shell.roots(&into).len);
@@ -258,8 +257,6 @@ test "commands change what is published, and what is kept outlasts the applicati
     shell.stop();
 
     // a second run over the same data is the same device, with the same name and folders
-    shell.said.clearRetainingCapacity();
-    shell.last_event = 0;
     try shell.start();
     defer shell.stop();
     try shell.hear("/audio/Sets\n");
@@ -271,7 +268,7 @@ test "commands change what is published, and what is kept outlasts the applicati
     try testing.expectEqualSlices(u8, &library, &shell.read("share").library);
 
     // the one left is called what it was
-    try shell.post(try std.fmt.bufPrint(&line_buffer, "remove {s}", .{&State.uidText(one.uid)}));
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "remove {s}", .{&one.uid.text()}));
     try shell.hear("removed Sets: ");
     try testing.expectEqualDeep(@as([]const State.Root, &.{two}), shell.roots(&into));
     const kept = (try Store.load(io, shell.data.dir)).kept;
@@ -299,12 +296,10 @@ test "a folder that goes is away until it is back, with others served beside it,
     var away = disk;
     away.standing = .away;
     try testing.expectEqualDeep(@as([]const State.Root, &.{ away, stays }), shell.roots(&into));
-    try testing.expect(shell.app.shared.hold(.from(disk.uid)) == null);
-    shell.app.shared.release(shell.app.shared.hold(.from(stays.uid)).?);
+    try testing.expect(shell.app.shared.hold(disk.uid) == null);
+    shell.app.shared.release(shell.app.shared.hold(stays.uid).?);
     // kept though it is away: a start without it changes nothing of it
     shell.stop();
-    shell.said.clearRetainingCapacity();
-    shell.last_event = 0;
     try shell.start();
     try shell.hear("disk is not there (FileNotFound)");
     try testing.expectEqualDeep(@as([]const State.Root, &.{ away, stays }), shell.roots(&into));
@@ -318,7 +313,7 @@ test "a folder that goes is away until it is back, with others served beside it,
     try music.tmp.dir.rename("disk", music.tmp.dir, "first", io);
     try music.tmp.dir.createDirPath(io, "disk/new");
     try shell.hear("/audio/disk\n");
-    const root = shell.app.shared.hold(.from(disk.uid)).?;
+    const root = shell.app.shared.hold(disk.uid).?;
     defer shell.app.shared.release(root);
     _ = try root.dir.statFile(io, "new", .{});
 
@@ -335,7 +330,7 @@ test "a folder that goes is away until it is back, with others served beside it,
     shell.said.clearRetainingCapacity();
     try music.tmp.dir.rename("disk", music.tmp.dir, "second", io);
     try shell.hear("disk is not there (FileNotFound)");
-    try shell.post(try std.fmt.bufPrint(&path_buffer, "remove {s}", .{&State.uidText(disk.uid)}));
+    try shell.post(try std.fmt.bufPrint(&path_buffer, "remove {s}", .{&disk.uid.text()}));
     try shell.hear("removed disk: ");
     try testing.expectEqualDeep(@as([]const State.Root, &.{stays}), shell.roots(&into));
 }
@@ -394,7 +389,7 @@ test "a root is scanned as it is served, and on asking; the files are published 
 
     try shell.post("rescan");
     var line_buffer: [64]u8 = undefined;
-    try shell.post(try std.fmt.bufPrint(&line_buffer, "remove {s}", .{&State.uidText(root.uid)}));
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "remove {s}", .{&root.uid.text()}));
     try shell.hear("removed ");
     try testing.expectEqual(0, shell.read("files").count);
 }
@@ -422,9 +417,8 @@ test "a controller lists and reads while a root is scanned" {
     _ = shell.roots(&into);
     const key: ninep.pairing.Key = @splat(7);
     shell.app.shared.keepSession(.from(0xA7), &key);
-    var remote = try Remote.init(io, testing.allocator, try connect(io, shell.read("this").port));
+    var remote: T.Client = try .resumed(io, shell.read("this").port, .from(0xA7), &key);
     defer remote.deinit();
-    _ = try remote.open(.from(0xA7), "", .{ .session = &key }, freshRandom(io), T.controller_msize);
     var path_buffer: [128]u8 = undefined;
     var first: ?[]u8 = null;
     defer if (first) |held| testing.allocator.free(held);
@@ -461,7 +455,7 @@ test "settings that are there and cannot be read are left as they are: a run wit
     try shell.start();
     try shell.hear("settings: desktop.conf was not read: TooLong");
     try testing.expect(std.mem.startsWith(u8, shell.read("this").unkept.slice(), "desktop.conf was not read: TooLong"));
-    try testing.expect(shell.read("this").uid != 0x0123_4567_89ab_cdef);
+    try testing.expect(shell.read("this").uid.value() != 0x0123_4567_89ab_cdef);
     // nor a play: a device that reports one finds no `ctl`
     try testing.expect(shell.app.shared.plays == null);
     try shell.post("name Another");
@@ -473,11 +467,9 @@ test "settings that are there and cannot be read are left as they are: a run wit
     try testing.expectEqualStrings(long, try shell.data.dir.readFile(io, Store.file_name, &buffer));
 
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
-    shell.said.clearRetainingCapacity();
-    shell.last_event = 0;
     try shell.start();
     try shell.hear("cannot listen on port 0");
-    try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), shell.read("this").uid);
+    try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), shell.read("this").uid.value());
     try testing.expectEqualStrings("Studio Mac", shell.read("this").name.slice());
     try testing.expectEqual(0, shell.read("this").unkept.len);
     // the file names no library: one is drawn, its own and not the computer's, and kept
@@ -510,20 +502,18 @@ test "a second copy with the same files is another device and keeps nothing, and
         if (run == 0) {
             try second.hear("settings: " ++ why);
             try testing.expectEqualStrings(why, second.read("this").unkept.slice());
-            try testing.expect(second.read("this").uid != 0xd0);
+            try testing.expect(second.read("this").uid.value() != 0xd0);
             try testing.expect(second.app.shared.plays == null);
             try second.post("name Second");
             try second.hear("settings not kept");
             shell.stop();
         } else {
             try second.hear("cannot listen on port");
-            try testing.expectEqual(@as(u64, 0xd0), second.read("this").uid);
+            try testing.expectEqual(@as(u64, 0xd0), second.read("this").uid.value());
             try testing.expectEqualStrings("First", second.read("this").name.slice());
             try testing.expectEqual(0, second.read("this").unkept.len);
         }
         second.stop();
-        second.said.clearRetainingCapacity();
-        second.last_event = 0;
     }
 }
 
@@ -570,8 +560,6 @@ test "a wrong library line is not written over by a start, which says that disco
     try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
 
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = "uid = 0123456789abcdef\nlibrary = 000000000000011b\nport = 0\n" });
-    shell.said.clearRetainingCapacity();
-    shell.last_event = 0;
     try shell.start();
     try shell.hear("listening on port");
     try testing.expectEqualStrings("000000000000011b", &shell.read("share").library);
@@ -626,7 +614,7 @@ test "settings with wrong lines keep what the others set and go on being kept: e
     try shell.hear("settings: line 5 of desktop.conf names a setting this program does not have");
     try shell.hear("settings: line 6 of desktop.conf names a setting this program does not have");
     try shell.hear("listening on port");
-    try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), shell.read("this").uid);
+    try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), shell.read("this").uid.value());
     try testing.expectEqual(0, shell.read("this").unkept.len);
     try testing.expect(!try shell.has("the one network"));
     // a start alone writes nothing over them
@@ -636,8 +624,6 @@ test "settings with wrong lines keep what the others set and go on being kept: e
     var path_buffer: [1100]u8 = undefined;
     _ = try shell.add(try std.fmt.bufPrint(&path_buffer, "{s}/New", .{folder}));
     shell.stop();
-    shell.said.clearRetainingCapacity();
-    shell.last_event = 0;
     try shell.start();
     try shell.hear("listening on port");
     try testing.expect(!try shell.has("settings:"));
@@ -691,8 +677,7 @@ test "told to stop while it is busy, the application first keeps what it was kee
     // an owner that missed the stop is let out, for the test to end
     if (!ended) shell.app.mailbox.close(io);
     stopping.await(io);
-    shell.active = false;
-    testing.allocator.destroy(shell.app);
+    shell.stopped();
     try testing.expect(ended);
     const kept = (try Store.load(io, shell.data.dir)).kept;
     try testing.expectEqualStrings("test0", kept.interface.?.slice());
@@ -719,8 +704,7 @@ test "commands posted before a stop are carried out, though the stop meets the m
     try io.sleep(.fromMilliseconds(50), .awake);
     mailbox.unlock(io);
     stopping.await(io);
-    shell.active = false;
-    testing.allocator.destroy(shell.app);
+    shell.stopped();
     try testing.expectEqualStrings("Late", (try Store.load(io, shell.data.dir)).kept.name.slice());
 }
 
@@ -736,16 +720,14 @@ test "a stop waits so long and no longer for what does not answer, and says what
     const abandoned = shell.app.end(&shell.owner, .fromMilliseconds(20));
     listen_go.set(io);
     shell.app.ending.await(io);
-    shell.active = false;
-    testing.allocator.destroy(shell.app);
+    shell.stopped();
     try testing.expectEqualStrings("listening on the port", abandoned.?);
 
     // one that nothing holds is waited for to its end
     listen_reached = .unset;
     try shell.start();
     const none = shell.app.end(&shell.owner, .fromSeconds(60));
-    shell.active = false;
-    testing.allocator.destroy(shell.app);
+    shell.stopped();
     try testing.expect(none == null);
 }
 
@@ -899,15 +881,14 @@ test "a deck hears the uid and port that the application answers with, also afte
         shell.app.shared.keepSession(client, &key);
         // who answers at the port listened on, as its handshake gives it
         const port = shell.read("this").port;
-        var remote = try Remote.init(io, testing.allocator, try connect(io, port));
+        var remote: T.Client = try .resumed(io, port, client, &key);
         defer remote.deinit();
-        const opened = try remote.open(client, "", .{ .session = &key }, freshRandom(io), T.controller_msize);
-        try Air.hears(opened.server, port);
+        try Air.hears(remote.session.server, port);
         shell.said.clearRetainingCapacity();
     }
     // discovery turned off is said to the deck, which then knows no such device
     try shell.post("announce");
-    try Air.hears(.from(shell.read("this").uid), null);
+    try Air.hears(shell.read("this").uid, null);
 }
 
 /// The count of connections published comes to `n`.
@@ -936,7 +917,7 @@ test "the application pairs with a controller, which then resumes into it and re
     defer listener.deinit(io);
     var host: T.Host = .{ .io = io, .uid = controller_uid };
     const code_random: u64 = 0x0123_4567_89AB_CDEF;
-    host.pairs.pair(code_random, .from(@intCast(@max(Io.Clock.awake.now(io).nanoseconds, 0))));
+    host.pairs.pair(code_random, T.now(io));
     var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
     defer _ = serving.cancel(io) catch {};
 
@@ -953,13 +934,16 @@ test "the application pairs with a controller, which then resumes into it and re
     const controller_port = listener.socket.address.getPort();
     try shell.hearController(controller_port);
     try shell.post(try std.fmt.bufPrint(&line_buffer, "pair 00000000000012ab {s}", .{&code}));
+    // it is no longer heard, at once: it is kept for the pairing, and then for its key
+    shell.hearNone();
     try shell.hear("paired with 00000000000012ab");
+    try shell.hear("00000000000012ab is no longer heard");
     const session = host.pairs.kept[0] orelse return error.NoRetainedSession;
     var table: [State.devices_most]State.Device = undefined;
     const known = shell.devices(&table);
     try testing.expectEqual(@as(usize, 1), known.len);
-    try testing.expectEqual(controller_uid.value(), known[0].uid);
-    try testing.expect(known[0].paired and known[0].heard);
+    try testing.expectEqual(controller_uid, known[0].uid);
+    try testing.expect(known[0].paired and !known[0].heard);
     try testing.expectEqual(controller_port, known[0].port);
 
     // the controller connects back: a key the application does not hold is refused
@@ -967,19 +951,18 @@ test "the application pairs with a controller, which then resumes into it and re
     {
         var wrong = session.key;
         wrong[0] ^= 1;
-        var stranger = try Remote.init(io, testing.allocator, try connect(io, port));
+        var stranger: T.Client = try .init(io, port);
         defer stranger.deinit();
-        try testing.expectError(error.Ended, stranger.open(controller_uid, "", .{ .session = &wrong }, freshRandom(io), T.controller_msize));
-        try testing.expectEqual(ninep.link.Ended{ .opening = .{ .refused = .not_paired } }, stranger.ended.?);
+        try testing.expectError(error.Ended, stranger.open(controller_uid, .{ .session = &wrong }));
+        try testing.expectEqual(ninep.link.Ended{ .opening = .{ .refused = .not_paired } }, stranger.far.ended.?);
     }
     // and its own key resumes, twice, with file access held across discovery's retries
     var path_buffer: [64]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/{s}/selected.wav", .{ &shell.read("share").library, root.name.slice() });
     for (0..2) |round| {
-        var remote = try Remote.init(io, testing.allocator, try connect(io, port));
+        var remote: T.Client = try .resumed(io, port, controller_uid, &session.key);
         defer remote.deinit();
-        const resumed = try remote.open(controller_uid, "", .{ .session = &session.key }, freshRandom(io), T.controller_msize);
-        try testing.expectEqual(shell.read("this").uid, resumed.server.value());
+        try testing.expectEqual(shell.read("this").uid, remote.session.server);
         if (round == 0) try shell.hear("again in 2 s");
         try connectionsAre(&shell, 1);
         const actual = try T.readPath(&remote, path);
@@ -997,7 +980,7 @@ test "the application pairs with a controller, which then resumes into it and re
     var log: core.plays.kept.Log = .{ .bytes = plays };
     const play = log.next().?;
     try testing.expectEqual(controller_uid, play.by);
-    try testing.expectEqual(root.uid, play.root.value());
+    try testing.expectEqual(root.uid, play.root);
     try testing.expectEqualStrings("selected.wav", play.path);
     try testing.expectEqual(null, log.next());
     try shell.hear("attached, sealed: 00000000000012ab");
@@ -1005,6 +988,26 @@ test "the application pairs with a controller, which then resumes into it and re
     try testing.expect(discovery_opens.load(.acquire) >= 2);
     try testing.expect(!try shell.has("announced on"));
     try serving.await(io);
+}
+
+test "a device that answers in place of the one asked for is not paired with, though it holds the code" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    try shell.start();
+    defer shell.stop();
+    var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
+    defer listener.deinit(io);
+    const another: core.ids.Uid = .from(0x77);
+    var host: T.Host = .{ .io = io, .uid = another };
+    host.pairs.pair(1, T.now(io));
+    var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
+    defer _ = serving.cancel(io) catch {};
+    try shell.hearController(listener.socket.address.getPort());
+    var line: [64]u8 = undefined;
+    try shell.post(try std.fmt.bufPrint(&line, "pair 00000000000012ab {s}", .{&ninep.pairing.codeFrom(1)}));
+    try shell.hear("pairing failed: another device answered where this one was heard");
+    for ([_]core.ids.Uid{ controller_uid, another }) |uid| try testing.expect(shell.app.shared.keyFor(uid) == null);
 }
 
 test "with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off" {
@@ -1033,8 +1036,6 @@ test "with one network to be found on and none chosen, discovery runs on it and 
     shell.stop();
 
     // and it stays off at the next start, the one network still there
-    shell.said.clearRetainingCapacity();
-    shell.last_event = 0;
     const opens = discovery_opens.load(.acquire);
     try shell.start();
     defer shell.stop();

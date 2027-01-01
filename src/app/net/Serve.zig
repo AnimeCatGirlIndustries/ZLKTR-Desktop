@@ -31,6 +31,7 @@ const Report = @import("Report.zig");
 const Log = @import("Log.zig");
 const Converted = @import("Converted.zig");
 const Outward = @import("Outward.zig");
+const Wire = @import("Wire.zig");
 
 const ninep = core.ninep;
 const p = ninep.protocol;
@@ -40,9 +41,6 @@ const Place = ninep.tree.Place;
 const Uid = core.ids.Uid;
 const MonoNs = core.units.MonoNs;
 
-/// The most offered. A deck asks 64 KiB; more bought nothing when it was read on the unit
-/// (zlktr-core's docs/ninep-plan.md, Readings).
-pub const msize: u32 = 128 * 1024;
 /// A connection's fids, and the requests answered later at once: more than a deck keeps
 /// outstanding, so none of its is refused for room.
 pub const capacity: server.Capacity = .{ .fids = 32, .pending = 8 };
@@ -121,7 +119,7 @@ pub const Shared = struct {
     /// converted tracks held.
     converted: Converted,
     /// Each accepted connection's socket options: the platform's.
-    accepted: ?*const fn (Io.net.Stream) void = null,
+    accepted: *const fn (Io.net.Stream) void,
     /// Where each message's type, size and times are said, for a connection accepted while
     /// `tracing`.
     trace: ?*Log = null,
@@ -143,8 +141,8 @@ pub const Shared = struct {
     /// Connections being served.
     live: u32 = 0,
 
-    pub fn init(io: Io, gpa: std.mem.Allocator, uid: Uid, library: Uid, sink: Report.Sink) Shared {
-        return .{ .io = io, .gpa = gpa, .uid = uid, .sink = sink, .library_text = library.text(), .converted = .{ .io = io, .gpa = gpa } };
+    pub fn init(io: Io, gpa: std.mem.Allocator, uid: Uid, library: Uid, accepted: *const fn (Io.net.Stream) void, sink: Report.Sink) Shared {
+        return .{ .io = io, .gpa = gpa, .uid = uid, .accepted = accepted, .sink = sink, .library_text = library.text(), .converted = .{ .io = io, .gpa = gpa } };
     }
 
     /// After every connection is over: every root let go, and what was held converted.
@@ -358,7 +356,7 @@ const Slot = struct {
 /// One connection's tree: its nodes, and the tasks that answer for the disk.
 pub const Host = struct {
     pub const Node = u16;
-    pub const Conn = Server.Connection(Host, capacity, msize);
+    pub const Conn = Server.Connection(Host, capacity);
 
     /// The two places an attach gives. They are no entry of the table, so a fid that
     /// outlives the attach's own still names its root.
@@ -408,7 +406,7 @@ pub const Host = struct {
 
     /// A job's piece of the scratch: a read's bytes before they are the reply's, a
     /// walk's paths, or a command's line.
-    pub const piece_bytes = @max(msize, p.max_walk_names * path_max);
+    pub const piece_bytes = @max(Wire.msize, p.max_walk_names * path_max);
     pub const scratch_bytes = jobs_most * piece_bytes;
 
     shared: *Shared,
@@ -1100,7 +1098,7 @@ const Served = struct {
         errdefer shared.gpa.destroy(self);
         self.scratch = try shared.gpa.alloc(u8, Host.scratch_bytes);
         self.shared = shared;
-        self.conn.init(shared.io, stream, &self.host, if (shared.tracing.load(.monotonic)) shared.trace else null);
+        self.conn.init(shared.io, stream, &self.host, .{ .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(shared.now().value() + @as(u64, shared.open_ms) * std.time.ns_per_ms) } }, if (shared.tracing.load(.monotonic)) shared.trace else null);
         self.host.init(shared, &self.conn, self.scratch);
         return self;
     }
@@ -1109,7 +1107,7 @@ const Served = struct {
     fn run(self: *Served) void {
         const shared = self.shared;
         shared.sink.tell(.{ .connection = .accepted });
-        self.conn.run(.{ .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(shared.now().value() + @as(u64, shared.open_ms) * std.time.ns_per_ms) } });
+        self.conn.run();
         self.host.deinit();
         self.conn.stream.close(shared.io);
         shared.gpa.free(self.scratch);
@@ -1134,7 +1132,7 @@ pub fn run(shared: *Shared, listener: *Io.net.Server) Io.Cancelable!void {
             try io.sleep(.fromMilliseconds(100), .awake);
             continue;
         };
-        if (shared.accepted) |tune| tune(stream);
+        shared.accepted(stream);
         shared.mutex.lockUncancelable(io);
         const room = shared.live < connections_most;
         if (room) shared.live += 1;
@@ -1163,7 +1161,7 @@ const testing = std.testing;
 /// A host over two roots, for what is answered without the disk or a connection: no
 /// connection is there, and nothing is asked of the folders.
 fn hostAlone(host: *Host, shared: *Shared) !void {
-    shared.* = .init(testing.io, testing.allocator, .from(0xD0), .from(0x11B), undefined);
+    shared.* = .init(testing.io, testing.allocator, .from(0xD0), .from(0x11B), @import("testing.zig").asItIs, undefined);
     errdefer shared.deinit();
     shared.setName("a desktop");
     for ([_][]const u8{ "One", "Two" }, 1..) |name, uid| try shared.add(.from(uid), RootName.of(name).?, try Io.Dir.cwd().openDir(testing.io, ".", .{}));

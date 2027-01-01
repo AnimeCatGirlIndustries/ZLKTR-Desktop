@@ -16,15 +16,9 @@ pub const RootName = @import("net/Serve.zig").RootName;
 pub const Unkept = Text(200);
 pub const Interface = Text(std.Io.net.Interface.Name.max_len);
 
-/// A uid as text, for a shell's line: the published sections hold a uid as its number, and
-/// its text is Core's (`core.ids.Uid.text`).
-pub fn uidText(uid: u64) [core.ids.Uid.text_bytes]u8 {
-    return core.ids.Uid.from(uid).text();
-}
-
 /// This computer on the network.
 pub const This = struct {
-    uid: u64 = 0,
+    uid: core.ids.Uid = .from(0),
     name: Name = .{},
     /// The port listened on; 0 while not listening.
     port: u16 = 0,
@@ -49,7 +43,7 @@ pub const Share = struct {
 
 /// A folder a person added.
 pub const Root = struct {
-    uid: u64 = 0,
+    uid: core.ids.Uid = .from(0),
     /// Its folder's name under `audio/`.
     name: RootName = .{},
     /// Where it is on this computer.
@@ -109,7 +103,7 @@ pub const File = struct {
 
 /// A device heard or paired.
 pub const Device = struct {
-    uid: u64 = 0,
+    uid: core.ids.Uid = .from(0),
     kind: core.discovery.Kind = .other,
     name: Name = .{},
     /// Where it is reached, when known: port 0 when not.

@@ -4,7 +4,6 @@ const std = @import("std");
 const core = @import("zlktr_core");
 const Wire = @import("Wire.zig");
 const Outward = @import("Outward.zig");
-const Remote = @import("Remote.zig");
 const Serve = @import("Serve.zig");
 const Log = @import("Log.zig");
 const T = @import("testing.zig");
@@ -16,11 +15,6 @@ const ninep = core.ninep;
 const code: ninep.pairing.Code = "004217".*;
 /// The key a client and this computer both hold, as after a pairing.
 const key: ninep.pairing.Key = @splat(7);
-const deck_msize = T.controller_msize;
-
-fn connect(io: Io, port: u16) !Io.net.Stream {
-    return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
-}
 
 fn names(bytes: []const u8, into: [][]const u8) !usize {
     var at: usize = 0;
@@ -38,10 +32,6 @@ fn sort(list: [][]const u8) void {
     }.lt);
 }
 
-fn now(io: Io) core.units.MonoNs {
-    return .from(@intCast(@max(Io.Clock.awake.now(io).nanoseconds, 0)));
-}
-
 /// A folder served as the one root, called `Music`, and what its server reported.
 const Folder = struct {
     const root_uid: core.ids.Uid = .from(0xF0);
@@ -54,7 +44,7 @@ const Folder = struct {
     /// In place: the server's sink points here.
     fn make(self: *Folder, io: Io) !void {
         self.* = .{ .tmp = testing.tmpDir(.{}) };
-        self.shared = .init(io, testing.allocator, .from(0xD0), .from(0x11B), self.said.sink());
+        self.shared = .init(io, testing.allocator, .from(0xD0), .from(0x11B), T.asItIs, self.said.sink());
         self.shared.setName("zlktr desktop");
         try self.serve(io, root_uid, "Music", ".");
         const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -84,17 +74,13 @@ const Folder = struct {
     }
 
     /// A client that resumes by the key both hold, as a deck does.
-    fn client(self: *Folder, io: Io, me: core.ids.Uid) !Remote {
+    fn client(self: *Folder, io: Io, me: core.ids.Uid) !T.Client {
         self.shared.keepSession(me, &key);
-        var remote = try Remote.init(io, testing.allocator, try connect(io, self.port()));
-        errdefer remote.deinit();
-        const session = try remote.open(me, "", .{ .session = &key }, @splat(0x55), deck_msize);
-        try testing.expectEqual(@as(u32, deck_msize), session.msize);
-        return remote;
+        return .resumed(io, self.port(), me, &key);
     }
 
     /// The root's folder in the tree: `lib/<uid>/audio/Music`.
-    fn audio(remote: *Remote, buffer: []u8) ![]const u8 {
+    fn audio(remote: *T.Client, buffer: []u8) ![]const u8 {
         const libs = try T.readPath(remote, "lib");
         defer testing.allocator.free(libs);
         var at: usize = 0;
@@ -127,10 +113,10 @@ test "a deck-sized client finds the library, lists audio and reads a track whole
 
     // this computer shows no code, whoever asks
     {
-        var stranger = try Remote.init(io, testing.allocator, try connect(io, folder.port()));
+        var stranger: T.Client = try .init(io, folder.port());
         defer stranger.deinit();
-        try testing.expectError(error.Ended, stranger.open(.from(0x99), "", .{ .code = &code }, @splat(0x55), deck_msize));
-        try testing.expectEqual(ninep.link.Ended{ .opening = .no_code_shown }, stranger.ended.?);
+        try testing.expectError(error.Ended, stranger.open(.from(0x99), .{ .code = &code }));
+        try testing.expectEqual(ninep.link.Ended{ .opening = .no_code_shown }, stranger.far.ended.?);
     }
     var remote = try folder.client(io, .from(0x1213_1415_1617_1819));
 
@@ -186,7 +172,7 @@ test "a deck-sized client finds the library, lists audio and reads a track whole
 }
 
 /// What a play's line written to `ctl` comes to, in an open of its own, as a deck writes one.
-fn told(remote: *Remote, line: []const u8) !?core.Refusal {
+fn told(remote: *T.Client, line: []const u8) !?core.Refusal {
     const ctl = (try remote.request(.{ .open = .{ .path = "ctl", .access = .write } })).opened;
     const answer = remote.request(.{ .write = .{ .file = ctl.file, .offset = 0, .bytes = line } });
     try T.close(remote, ctl.file);
@@ -272,7 +258,7 @@ test "a play of a file served is kept once: reported again, after a restart, and
 /// deck's. Placed once, for its buffers.
 const Volume = struct {
     const session = core.files.peer;
-    const Peer = session.Peer(u32, .{ .files = 4, .requests = 4, .msize = deck_msize, .flush_within_ns = 10 * std.time.ns_per_s });
+    const Peer = session.Peer(u32, .{ .files = 4, .requests = 4, .msize = Wire.msize, .flush_within_ns = 10 * std.time.ns_per_s });
     const at: core.files.op.Volume = .of(0);
     /// The file is in what is held: this caller keeps no table for the op to name.
     const unnamed: core.files.op.File = .{ .slot = 0, .generation = 0 };
@@ -286,9 +272,9 @@ const Volume = struct {
     fn make(io: Io, port: u16, me: core.ids.Uid) !*Volume {
         const self = try testing.allocator.create(Volume);
         errdefer testing.allocator.destroy(self);
-        self.* = .{ .io = io, .stream = try connect(io, port) };
+        self.* = .{ .io = io, .stream = try T.connect(io, port) };
         errdefer self.stream.close(io);
-        self.peer.begin(me, .{ .session = &key }, @splat(0x55), deck_msize);
+        self.peer.begin(me, .{ .session = &key }, @splat(0x55), Wire.msize);
         try testing.expectEqual(core.ids.Uid.from(0xD0), (try self.next()).opened);
         return self;
     }
@@ -423,7 +409,7 @@ test "a deck's file ops, by Core's session as a volume, are answered by this ser
     @memset(&pieces[0], '.');
     try testing.expectEqual(Volume.session.Submit.flying, volume.peer.submit(5, Volume.readOf(0, &pieces[0]), opened.held));
     try volume.send();
-    volume.peer.late(5, now(io));
+    volume.peer.late(5, T.now(io));
     try testing.expect(volume.peer.link.pending() != null);
     const late = volume.peer.next().done;
     try testing.expectEqual(@as(u32, 5), late.id);
@@ -573,7 +559,7 @@ test "roots come and go while a controller is connected: each is a folder of aud
     const first = try Folder.audio(&remote, &audio_buffer);
     const audio = first[0 .. first.len - "/Music".len];
     const Listed = struct {
-        fn expect(client: *Remote, path: []const u8, wanted: []const []const u8) !void {
+        fn expect(client: *T.Client, path: []const u8, wanted: []const []const u8) !void {
             const listing = try T.readPath(client, path);
             defer testing.allocator.free(listing);
             var found: [Serve.roots_most][]const u8 = undefined;
@@ -838,10 +824,10 @@ test "a second connection is served while the first is open and idle; requests o
     const opened = try T.openPath(&busy, track_path);
     var parts: [4][50_000]u8 = undefined;
     var tokens: [4]ninep.client.Token = undefined;
-    for (&tokens, 0..) |*t, i| t.* = busy.link.submit(.{ .read = .{ .file = opened.file, .offset = i * 100_000, .into = &parts[i] } }).token;
+    for (&tokens, 0..) |*t, i| t.* = busy.far.link.submit(.{ .read = .{ .file = opened.file, .offset = i * 100_000, .into = &parts[i] } }).token;
     var answered: [4]bool = @splat(false);
     for (0..4) |_| {
-        const done = (try busy.next()).done;
+        const done = try busy.next();
         const which = for (tokens, 0..) |t, i| {
             if (t.slot == done.token.slot and t.generation == done.token.generation) break i;
         } else return error.TestUnexpectedResult;
@@ -867,32 +853,68 @@ test "a second connection is served while the first is open and idle; requests o
     try testing.expectError(error.Canceled, server.cancel(io));
 }
 
-test "a connection that proves no key is closed when an opening's time is out, and one that did is kept past it" {
+/// A peer that proves no key and keeps its connection busy: whether it was closed.
+const Busy = struct {
+    const version = "\x13\x00\x00\x00\x64\xff\xff\x00\x00\x01\x00\x06\x009P2000";
+    const moment: Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(50), .clock = .awake } };
+
+    how: enum { a_byte_at_a_time, many_at_once, reading_no_reply },
+    closed: bool = false,
+
+    fn run(self: *Busy, io: Io, port: u16) Io.Cancelable!void {
+        const stream = T.connect(io, port) catch return;
+        defer stream.close(io);
+        const began = T.now(io).value();
+        var at: usize = 0;
+        // far past any host's delay: a peer that is never closed ends the test all the same
+        while (T.now(io).value() - began < 60 * std.time.ns_per_s) {
+            const piece = switch (self.how) {
+                .a_byte_at_a_time => version[at % version.len ..][0..1],
+                // the next are there before these are answered
+                .many_at_once, .reading_no_reply => &@as([100 * version.len]u8, @bitCast(@as([100][version.len]u8, @splat(version.*)))),
+            };
+            at += 1;
+            self.turn(io, stream, piece) catch |e| switch (e) {
+                // no room, or nothing said: a message this short is sent whole or not at all
+                error.Late => {},
+                error.Closed => {
+                    self.closed = true;
+                    return;
+                },
+                error.Canceled => return error.Canceled,
+                error.Unwaited => return,
+            };
+        }
+    }
+
+    fn turn(self: *Busy, io: Io, stream: Io.net.Stream, piece: []const u8) Wire.Error!void {
+        try Wire.writeAll(io, stream, piece, moment);
+        var bytes: [4096]u8 = undefined;
+        if (self.how != .reading_no_reply) _ = try Wire.read(io, stream, &bytes, moment);
+    }
+};
+
+test "a connection that proves no key is closed when an opening's time is out, however busy it keeps, and one that did is kept past it" {
     const io = testing.io;
     var folder: Folder = undefined;
     try folder.make(io);
     defer folder.close(io);
-    folder.shared.open_ms = 1000;
+    folder.shared.open_ms = 3000;
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
     defer _ = server.cancel(io) catch {};
     var deck = try folder.client(io, .from(0x1111));
     defer deck.deinit();
 
-    // accepted after the deck, so its time is out after the deck's would be. It sends a version's
-    // bytes one at a time and never the last, which gains it nothing
-    const version = "\x13\x00\x00\x00\x64\xff\xff\x00\x00\x01\x00\x06\x009P200";
-    const silent = try connect(io, folder.port());
-    defer silent.close(io);
-    var bytes: [1]u8 = undefined;
-    const closed = for (0..600) |i| {
-        if (i < version.len) Wire.writeAll(io, silent, version[i..][0..1], .none) catch break true;
-        _ = Wire.read(io, silent, &bytes, .{ .duration = .{ .raw = .fromMilliseconds(100), .clock = .awake } }) catch |e| switch (e) {
-            error.Late => continue,
-            error.Closed => break true,
-            else => return e,
-        };
-    } else false;
-    try testing.expect(closed);
+    // accepted after the deck, so their time is out after the deck's would be
+    var peers = [_]Busy{ .{ .how = .a_byte_at_a_time }, .{ .how = .many_at_once }, .{ .how = .reading_no_reply } };
+    var running: Io.Group = .init;
+    defer running.cancel(io);
+    for (&peers) |*peer| try running.concurrent(io, Busy.run, .{ peer, io, folder.port() });
+    try running.await(io);
+    for (&peers) |*peer| {
+        errdefer std.debug.print("never closed: {t}\n", .{peer.how});
+        try testing.expect(peer.closed);
+    }
     testing.allocator.free(try T.readPath(&deck, "device"));
 }
 
@@ -1048,7 +1070,7 @@ fn pageForm(source: []const u8, version: u32, out: *std.ArrayList(u8)) !void {
 }
 
 /// The entry called `name` in the directory at `path`.
-fn entryOf(remote: *Remote, path: []const u8, name: []const u8) !struct { bytes: u64, version: u32 } {
+fn entryOf(remote: *T.Client, path: []const u8, name: []const u8) !struct { bytes: u64, version: u32 } {
     const listing = try T.readPath(remote, path);
     defer testing.allocator.free(listing);
     var at: usize = 0;
@@ -1498,8 +1520,8 @@ test "one file's reads are answered while another's wait for its conversion; rea
     const room = try testing.allocator.create([10][piece]u8);
     defer testing.allocator.destroy(room);
     const ask = struct {
-        fn ask(from: *Remote, file: ninep.client.File, at: usize, into: *[piece]u8) ninep.client.Token {
-            return from.link.submit(.{ .read = .{ .file = file, .offset = at * piece, .into = into } }).token;
+        fn ask(from: *T.Client, file: ninep.client.File, at: usize, into: *[piece]u8) ninep.client.Token {
+            return from.far.link.submit(.{ .read = .{ .file = file, .offset = at * piece, .into = into } }).token;
         }
     }.ask;
     // two by each of the slow one's fids wait; four of the other are answered with those before them
@@ -1511,7 +1533,7 @@ test "one file's reads are answered while another's wait for its conversion; rea
 
     // two given up, as by a deck whose load ended: as many as a connection holds, less the
     // two still waiting, are asked at once
-    for (given_up) |token| remote.link.late(token);
+    for (given_up) |token| remote.far.link.late(token);
     _ = try remote.request(.{ .read = .{ .file = other, .offset = 0, .into = &room[0] } });
     for (4..10) |i| _ = ask(&remote, other, i, &room[i]);
     try readsAnswered(&remote, 6, piece);
@@ -1534,8 +1556,8 @@ test "one file's reads are answered while another's wait for its conversion; rea
 }
 
 /// The next `count` results are each a read of `bytes`.
-fn readsAnswered(remote: *Remote, count: usize, bytes: u32) !void {
-    for (0..count) |_| switch ((try remote.next()).done.done) {
+fn readsAnswered(remote: *T.Client, count: usize, bytes: u32) !void {
+    for (0..count) |_| switch ((try remote.next()).done) {
         .read => |n| try testing.expectEqual(bytes, n),
         else => return error.ReadRefused,
     };
@@ -1633,14 +1655,14 @@ test "a folder's listing told to stop ends at the file it is at, not at the fold
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
     const token: ninep.server.Token = .{ .slot = 0, .generation = 0 };
     const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .session, .binding = @splat(0) };
-    const entries = try gpa.alloc(u8, deck_msize);
+    const entries = try gpa.alloc(u8, Wire.msize);
     defer gpa.free(entries);
     const cache = &folder.shared.converted;
     // however slow the host is
     folder.shared.folder_turn = std.math.maxInt(u64);
     // a listing that had ended before it was told says nothing: another is begun
     for (0..20) |_| {
-        conn.init(io, undefined, host, null);
+        conn.init(io, undefined, host, .none, null);
         host.init(&folder.shared, conn, scratch);
         defer host.deinit();
         cache.clear();
@@ -1694,7 +1716,7 @@ test "a folder is read a piece at a time: its open reads no file, a read makes t
     defer gpa.destroy(host);
     const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
     defer gpa.free(scratch);
-    conn.init(io, undefined, host, null);
+    conn.init(io, undefined, host, .none, null);
     host.init(&folder.shared, conn, scratch);
     defer host.deinit();
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
@@ -1821,7 +1843,7 @@ test "a folder that the system gives no handle for is refused, and opens once th
     defer gpa.destroy(host);
     const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
     defer gpa.free(scratch);
-    conn.init(io, undefined, host, null);
+    conn.init(io, undefined, host, .none, null);
     host.init(&folder.shared, conn, scratch);
     defer host.deinit();
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
@@ -1860,7 +1882,7 @@ test "as many requests as a connection holds are taken while as many given up st
     defer gpa.destroy(host);
     const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
     defer gpa.free(scratch);
-    conn.init(io, undefined, host, null);
+    conn.init(io, undefined, host, .none, null);
     host.init(&folder.shared, conn, scratch);
     defer host.deinit();
     var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
@@ -1902,7 +1924,7 @@ test "two opens of one fid outstanding together leave it one: what the later to 
     defer gpa.destroy(host);
     const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
     defer gpa.free(scratch);
-    conn.init(io, undefined, host, null);
+    conn.init(io, undefined, host, .none, null);
     host.init(&folder.shared, conn, scratch);
     defer host.deinit();
 
@@ -1946,7 +1968,7 @@ test "two opens of one fid outstanding together leave it one: what the later to 
 
 /// This computer as it calls another: no folder, no connection served.
 fn caller(io: Io, said: *T.Recorder, open_ms: u32) Serve.Shared {
-    var shared: Serve.Shared = .init(io, testing.allocator, .from(0xD0), .from(0x11B), said.sink());
+    var shared: Serve.Shared = .init(io, testing.allocator, .from(0xD0), .from(0x11B), T.asItIs, said.sink());
     shared.open_ms = open_ms;
     return shared;
 }
@@ -1963,7 +1985,7 @@ test "a device that takes the connection and says nothing is given up, and so is
     // connect itself is never answered
     for (0..6) |_| {
         const before = shared.now();
-        try testing.expectError(error.Failed, Outward.pair(&shared, address, &code, &why));
+        try testing.expectError(error.Failed, Outward.pair(&shared, .from(0xC0), address, &code, &why));
         try testing.expectEqualStrings("the device did not open a session within 5 s", why);
         // the system's waits are in whole milliseconds
         try testing.expect(shared.now().since(before) >= 59 * std.time.ns_per_ms);
@@ -1981,7 +2003,7 @@ test "calling a device is canceled wherever it is: in the connect, just after it
     defer listener.deinit(io);
     var why: []const u8 = "";
     for (0..400) |round| {
-        var calling = try io.concurrent(Outward.pair, .{ &shared, listener.socket.address, &code, &why });
+        var calling = try io.concurrent(Outward.pair, .{ &shared, .from(0xC0), listener.socket.address, &code, &why });
         const stream = try listener.accept(io);
         defer stream.close(io);
         if (round % 4 != 0) try io.sleep(.fromMicroseconds(@intCast(round % 200)), .awake);

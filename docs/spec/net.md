@@ -14,7 +14,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | File | Is |
 |---|---|
 | `Wire.zig` | a TCP stream's bytes for one of core's links: some bytes received, a link's bytes sent whole. Knows no 9P |
-| `Remote.zig` | a device reached as a client: core's `ninep.link.Client` (16 files, 8 requests) over one stream. Its opening pairs by a code or resumes by a key. The program pairs by it and asks nothing more; the tests read this computer's own files through it, with requests outstanding together |
+| `Remote.zig` | a device reached as a client: core's `ninep.link.Client` (16 files, 8 requests) over one stream. Its opening pairs by a code or resumes by a key. The program pairs by it and asks nothing more |
 | `Outward.zig` | the one thing this computer asks of another device, in one connection: to pair by the code it shows. How long it waits is [below](#calling-a-device). A failure is given in words |
 | `Server.zig` | one accepted connection: core's `ninep.link.Server` over one stream, a task of its own, one lock a connection. A host that answers later does its work in tasks and calls `complete` |
 | `Converted.zig` | the served folders' audio in a deck's page form: which files are served converted, each one's size before a sample is made, the conversion, and the converted tracks held ([Converted files](#converted-files)) |
@@ -23,7 +23,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | `Discovery.zig` | core's `discovery` machine driven on one interface: the socket, the interface check, the answer's hold, retry |
 | `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, discovery's standing, the devices heard, a play that could not be kept, lines of the log that are no play |
 | `Log.zig` | whole lines from concurrent tasks: [the trace](#the-trace) |
-| `testing.zig` | the tests' own: a controller's side of a pairing, a sink that keeps every report, and a file opened, read whole or closed over a `Remote` |
+| `testing.zig` | the tests' own: a controller's side of a pairing, a sink that keeps every report, and a client that asks for files, over `Remote` |
 | `platforms/posix/Network.zig` | what `std.Io` does not carry: the multicast socket's options, a datagram's interface and destination, an accepted socket's keep-alive, signals |
 | `platforms/posix/Interfaces.zig` | a snapshot of the local interfaces, and the choice of one by name |
 
@@ -42,7 +42,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | Listening | TCP, on every interface, at the port the application keeps: 5640 until set, 0 for any free one |
 | A port another server listens on is refused, and said | the listener is the platform's (`platforms/posix/Network.zig`): `SO_REUSEADDR`, so a restart finds its port free at once, and never `SO_REUSEPORT`, which would let two servers share the port and the system deal connections between them. `std.Io`'s own reuse option sets both |
 | Connections | eight at once, each a task; a ninth is closed as it is accepted. `device` says how many are free |
-| A connection's limits | message size up to 128 KiB (a controller asks 64 KiB); 32 fids; 8 requests answered later at once; 64 nodes. A request given up keeps none of the 8: its task has one of 8 places more until the disk lets it go, and a wait for a conversion ends at once. With all 16 held the next request that needs one is refused `busy`. A place's buffer is 128 KiB, 2 MiB a connection |
+| A connection's limits | message size up to 64 KiB (`Wire.msize`), which is what a controller asks; 32 fids; 8 requests answered later at once; 64 nodes. A request given up keeps none of the 8: its task has one of 8 places more until the disk lets it go, and a wait for a conversion ends at once. With all 16 held the next request that needs one is refused `busy`. A place's buffer is 64 KiB, 1 MiB a connection |
 | The disk is never waited on while a request is answered | a walk's stats, a stat, an open, a read and a play are each a task; the request is answered when its task ends, in whatever order they end |
 | A file served as it is is read at the offset asked, through the handle its open made | nothing of it is held in memory. A converted file is held whole ([Converted files](#converted-files)) |
 | `/`, `device`, `ctl`, `lib/`, the library and `audio/` are core's | their names, qids, stats, walks and listings are `ninep.tree`'s (`../zlktr-core/docs/spec/tree.md`, The fixed places, defined once). Here are what is below `audio/` and the `device` record. A read of `/`, `lib/` or the library with no room for its next entry is refused `malformed`, and so is one from an offset that is neither an entry's start nor the end. With no root served `audio/` is empty |
@@ -57,7 +57,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | A version | a file's qid version is its modification time in seconds, so a changed file is a new version. A converted file's is its source's |
 | A library's name | its uid, sixteen hex digits, drawn once and kept ([app.md](app.md#what-is-kept-between-runs)): the same across restarts, and whatever folders are served |
 | Roots come and go while connections are served | `audio/` lists the roots served, by name and with no disk asked, so a volume that does not answer holds up no listing of the others. A root removed, or whose folder went, is `no_such_file` to a walk, a stat and an open from then on; a file or folder of it that is open is read on through its handle, and its folder is closed when the last of them is |
-| An opening | 5 s from the accept to the proof of a key (`Outward.open_ms`, the limit on a device called too, and the deck's own on its opening). A connection that has proved none by then is closed: it held one of the eight places, and a Mac awake. One that has is held for as long as its peer keeps it |
+| An opening | 5 s from the accept to the proof of a key (`Outward.open_ms`, the limit on a device called too, and the deck's own on its opening). A connection that has proved none by then is closed, whatever it goes on sending and whether or not it reads what it is answered: it held one of the eight places, and a Mac awake. One that has is held for as long as its peer keeps it |
 | A vanished peer | keep-alive probes after 10 s idle, every 5 s, three times: let go in about 25 s |
 | Sealed | every connection, from `Tattach` on, by core's link. There is no unsealed mode |
 
@@ -161,7 +161,7 @@ conversion is front to back.
 |---|---|
 | One connection a pairing | made and closed. Its life until the session is open is core's `ninep.reach` (`../zlktr-core/docs/spec/ninep.md`, Reaching a peer): the deadline, who answered, the first reason it is over |
 | The connect and the opening | 5 s together (`Outward.open_ms`), a choice. Past it the call fails with "the device did not open a session within 5 s", and a pairing given up so is over: the next is taken |
-| Who answers | a pairing names no device: it takes who holds the code |
+| Who answers | the device asked for, by the uid it was heard under. Another that answers at its address fails the pairing, whatever code it shows |
 | The application stops | a call is canceled wherever it waits, and does not wait its limit out |
 | A send under a limit | is of 2 KiB at most: the limit is on the wait for room, and a larger send could wait past it |
 
@@ -184,7 +184,7 @@ its own.
 | Announced | `_zlktr._tcp`, with PTR, SRV, TXT (`uid`, `kind=desktop`, `name`) and A together, as a controller's decoder requires; twice at start, a second apart. A goodbye (TTL 0) is sent before the socket closes, best effort |
 | Heard | other devices' announcements and answers, kept by core's machine (eight devices); a question a minute |
 | Answers | held at least 50 ms after the question, at most one a second |
-| One interface, by name | the socket joins 224.0.0.251:5353 on it and shares the port with the system's responder. Its address may change; another interface is never followed. Which one is the person's choice from the networks found, or the application's at a first start with exactly one ([app.md](app.md)) |
+| One interface, by name | the socket joins 224.0.0.251:5353 on it and shares the port with the system's responder. Its address may change; another interface is never followed. Of several addresses the first is announced, and kept to while it is there. Which one is the person's choice from the networks found, or the application's at a first start with exactly one ([app.md](app.md)) |
 | A datagram is taken only from that interface | by its ingress index, and addressed to the group or to the interface's own address. Truncated datagrams, and ones whose interface is unknown, are dropped |
 | The interface is checked at most a second apart | a change withdraws the announcement where it can, closes the socket, joins again and announces the new address under the same uid and port |
 | A failed attempt | closes its socket and is tried again after 1, 2, 4, 8, 16, then 30 s; the delay resets after a minute announced |

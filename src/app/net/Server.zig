@@ -1,7 +1,7 @@
 //! One accepted connection of a 9P server: zlktr-core's server link over a TCP stream, the
-//! same for this computer's server and the tests' controller. The connection's task receives; a host that answers
-//! a request later does its work in tasks of its own and calls `complete`; whoever makes a
-//! reply ready sends it. One lock a connection holds the link: nothing a connection waits
+//! same for this computer's server and the tests' controller. The connection's task receives;
+//! a host that answers a request later does its work in tasks of its own and calls `complete`;
+//! whoever makes a reply ready sends it. One lock a connection holds the link: nothing a connection waits
 //! for (its socket, a host's disk) is waited for by another connection.
 //!
 //! A host is called with the lock held, from `step` inside `run` and inside `complete`. It
@@ -14,10 +14,10 @@ const Log = @import("Log.zig");
 
 const ninep = core.ninep;
 
-pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity, comptime msize: u32) type {
+pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity) type {
     return struct {
         const Self = @This();
-        pub const Link = ninep.link.Server(Host, capacity, msize);
+        pub const Link = ninep.link.Server(Host, capacity, Wire.msize);
 
         io: Io,
         stream: Io.net.Stream,
@@ -32,6 +32,9 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         waited_us: i64,
         asked_us: i64,
         held_us: i64,
+        /// How long the far end has to prove the key it holds: until it has, its connection holds
+        /// a place that a device with a key may want.
+        opening: Io.Timeout,
         mutex: Io.Mutex,
         /// A reply was sent or a request completed: there may be room to receive again.
         freed: Io.Condition,
@@ -40,7 +43,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         link: Link,
 
         /// In place: the value holds the link's buffers and is made where it stays.
-        pub fn init(self: *Self, io: Io, stream: Io.net.Stream, host: *Host, trace: ?*Log) void {
+        pub fn init(self: *Self, io: Io, stream: Io.net.Stream, host: *Host, opening: Io.Timeout, trace: ?*Log) void {
             self.io = io;
             self.stream = stream;
             self.host = host;
@@ -50,6 +53,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             self.waited_us = 0;
             self.asked_us = 0;
             self.held_us = 0;
+            self.opening = opening;
             self.mutex = .init;
             self.freed = .init;
             self.over = false;
@@ -57,12 +61,11 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
         }
 
         /// The connection's task: bytes received and handed to the link until the socket
-        /// ends, the far end sends what is no 9P or is late with its opening, or the task is canceled. On return every
-        /// fid is clunked and every request the host held forgotten; the host's own tasks
-        /// may still be finishing, and the stream is the caller's to close after them. `opening`
-        /// is how long the far end has to prove the key it holds: until it has, its connection
-        /// holds a place that a device with a key may want.
-        pub fn run(self: *Self, opening: Io.Timeout) void {
+        /// ends, the far end sends what is no 9P or is late with its opening, or the task is
+        /// canceled. On return every fid is clunked and every request the host held forgotten;
+        /// the host's own tasks may still be finishing, and the stream is the caller's to close
+        /// after them.
+        pub fn run(self: *Self) void {
             while (true) {
                 self.mutex.lockUncancelable(self.io);
                 var space = self.link.space();
@@ -72,11 +75,11 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                     space = self.link.space();
                 }
                 const stop = self.over;
-                const limit = if (self.link.sealed == null) opening else .none;
+                const by = self.limit();
                 self.mutex.unlock(self.io);
                 if (stop) break;
                 const asked_us = self.now();
-                const n = Wire.read(self.io, self.stream, space, limit) catch break;
+                const n = Wire.read(self.io, self.stream, space, by) catch break;
                 // before the lock, which a reply being sent holds
                 const arrived_us = self.now();
                 self.mutex.lockUncancelable(self.io);
@@ -90,6 +93,12 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
             self.over = true;
             self.link.closed(self.host);
             self.mutex.unlock(self.io);
+        }
+
+        /// How long the socket is waited for, with the lock held: no longer limited once the far
+        /// end has proved its key, whose confirmation is the first reply sent so.
+        fn limit(self: *const Self) Io.Timeout {
+            return if (self.link.sealed == null) self.opening else .none;
         }
 
         pub fn lock(self: *Self) void {
@@ -136,7 +145,7 @@ pub fn Connection(comptime Host: type, comptime capacity: ninep.server.Capacity,
                 // a sealed reply's type is not to be seen
                 const reply = if (sealed and !clear) "sealed" else typeOf(bytes);
                 const began_us = self.now();
-                Wire.writeAll(self.io, self.stream, bytes, .none) catch |e| {
+                Wire.writeAll(self.io, self.stream, bytes, self.limit()) catch |e| {
                     self.say("{d} us -> {s}, {d} bytes, not taken after {d} us: {s}", .{ began_us, reply, bytes.len, self.now() - began_us, @errorName(e) });
                     return self.end();
                 };

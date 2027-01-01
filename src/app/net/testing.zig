@@ -1,6 +1,5 @@
-//! What the tests of the network need and the program does not: a sink that keeps every
-//! report, a controller's side of a pairing, and a file opened, read whole or closed over a
-//! `Remote`. Imported by tests alone.
+//! What the tests of the network need and the program does not: a client that asks for files, a
+//! sink that keeps every report, and a controller's side of a pairing. Imported by tests alone.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
@@ -9,21 +8,103 @@ const Server = @import("Server.zig");
 const Report = @import("Report.zig");
 const Discovery = @import("Discovery.zig");
 const Converted = @import("Converted.zig");
+const Wire = @import("Wire.zig");
 
 const ninep = core.ninep;
 const p = ninep.protocol;
 const Uid = core.ids.Uid;
 
-pub fn openPath(remote: *Remote, path: []const u8) Remote.Error!ninep.client.Opened {
+pub fn now(io: Io) core.units.MonoNs {
+    return .from(@intCast(@max(Io.Clock.awake.now(io).nanoseconds, 0)));
+}
+
+/// A connection accepted, for a server with no platform to set its options.
+pub fn asItIs(_: Io.net.Stream) void {}
+
+pub fn connect(io: Io, port: u16) !Io.net.Stream {
+    return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
+}
+
+/// The program's client as a deck uses its own: a session opened, then requests, several
+/// outstanding together or one at a time.
+pub const Client = struct {
+    far: Remote,
+    /// Once it is opened.
+    session: ninep.opening.Session = undefined,
+    /// The last refusal: the device's word, or null for one this build does not know.
+    refused: ?core.Refusal = null,
+
+    pub const Error = Remote.Error || error{
+        /// The device refused the request: `refused` says how.
+        Refused,
+        /// No room for another request or file.
+        Full,
+        OutOfMemory,
+    };
+
+    /// Connected to a port of this computer's, with nothing said yet.
+    pub fn init(io: Io, port: u16) !Client {
+        const stream = try connect(io, port);
+        errdefer stream.close(io);
+        return .{ .far = try .init(io, std.testing.allocator, stream) };
+    }
+
+    pub fn deinit(self: *Client) void {
+        self.far.deinit();
+    }
+
+    pub fn open(self: *Client, ours: Uid, proof: ninep.opening.Proof) Error!void {
+        self.session = try self.far.open(ours, proof, @splat(0x55));
+    }
+
+    /// A session resumed by the key both hold, as a deck comes back.
+    pub fn resumed(io: Io, port: u16, ours: Uid, key: *const ninep.pairing.Key) !Client {
+        var self: Client = try .init(io, port);
+        errdefer self.deinit();
+        try self.open(ours, .{ .session = key });
+        return self;
+    }
+
+    /// One request, and its result waited for.
+    pub fn request(self: *Client, asked: ninep.client.Request) Error!ninep.client.Done {
+        const token = switch (self.far.link.submit(asked)) {
+            .token => |t| t,
+            .full => return error.Full,
+            .refused => |why| {
+                self.refused = why;
+                return error.Refused;
+            },
+            .ended => return error.Ended,
+        };
+        while (true) {
+            const done = try self.next();
+            if (done.token.slot != token.slot or done.token.generation != token.generation) continue;
+            if (done.done != .refused) return done.done;
+            self.refused = done.done.refused;
+            return error.Refused;
+        }
+    }
+
+    /// The next result of a request: bytes are sent and received until there is one.
+    pub fn next(self: *Client) Error!@FieldType(Remote.Link.Event, "done") {
+        while (true) switch (try self.far.step()) {
+            .done => |done| return done,
+            .ended => |why| return self.far.over(why),
+            .none, .opened => {},
+        };
+    }
+};
+
+pub fn openPath(remote: *Client, path: []const u8) Client.Error!ninep.client.Opened {
     return (try remote.request(.{ .open = .{ .path = path, .access = .read } })).opened;
 }
 
 /// A file's bytes, or a directory's entries (`core.listing`), whole: read from its start
 /// until a read gives nothing. The caller frees them.
-pub fn readAll(remote: *Remote, file: ninep.client.File, gpa: std.mem.Allocator) Remote.Error![]u8 {
+pub fn readAll(remote: *Client, file: ninep.client.File, gpa: std.mem.Allocator) Client.Error![]u8 {
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(gpa);
-    const piece = 64 * 1024;
+    const piece = Wire.msize;
     while (true) {
         try bytes.ensureUnusedCapacity(gpa, piece);
         const into = bytes.unusedCapacitySlice()[0..piece];
@@ -35,13 +116,13 @@ pub fn readAll(remote: *Remote, file: ninep.client.File, gpa: std.mem.Allocator)
 }
 
 /// A file of `remote`'s closed, and the answer waited for.
-pub fn close(remote: *Remote, file: ninep.client.File) Remote.Error!void {
+pub fn close(remote: *Client, file: ninep.client.File) Client.Error!void {
     _ = try remote.request(.{ .close = file });
 }
 
 /// The bytes at a path on `remote`, whole, its file closed again. The caller frees them with
 /// the test's allocator.
-pub fn readPath(remote: *Remote, path: []const u8) Remote.Error![]u8 {
+pub fn readPath(remote: *Client, path: []const u8) Client.Error![]u8 {
     const gpa = std.testing.allocator;
     const opened = try openPath(remote, path);
     const bytes = readAll(remote, opened.file, gpa) catch |e| {
@@ -121,9 +202,8 @@ pub const Recorder = struct {
 };
 
 /// A controller's side of one connection.
-pub const controller_msize: u32 = 64 * 1024;
 const capacity: ninep.server.Capacity = .{ .fids = 32, .pending = 3 };
-pub const Conn = Server.Connection(Host, capacity, controller_msize);
+pub const Conn = Server.Connection(Host, capacity);
 
 /// A controller's 9P server as far as pairing goes: it shows a code, keeps the key an
 /// accepted one gives and lets the client attach. Nothing is asked of a controller past that.
@@ -178,7 +258,7 @@ pub const Host = struct {
     pub fn pairing(self: *Host, client: Uid) server.Pairing {
         var random: [48]u8 = undefined;
         self.io.random(&random);
-        return self.pairs.forServer(self.uid, client, .from(@intCast(@max(Io.Clock.awake.now(self.io).nanoseconds, 0))), random);
+        return self.pairs.forServer(self.uid, client, now(self.io), random);
     }
 
     pub fn judged(self: *Host, j: server.Judged) bool {
@@ -194,8 +274,8 @@ pub fn serveOne(io: Io, listener: *Io.net.Server, host: *Host) !void {
     defer std.testing.allocator.destroy(conn);
     const stream = try listener.accept(io);
     defer stream.close(io);
-    conn.init(io, stream, host, null);
-    conn.run(.none);
+    conn.init(io, stream, host, .none, null);
+    conn.run();
 }
 
 /// A 16-bit stereo WAV at `rate` of `frames` frames, a sawtooth left and half its negative

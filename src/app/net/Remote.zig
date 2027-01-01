@@ -1,24 +1,19 @@
 //! A device reached as a client: zlktr-core's client link over one TCP stream, driven by
-//! the task that calls it. The opening, the requests and their results are the link's; this
-//! file moves the stream's bytes and waits for what the caller asked.
-//!
-//! Several requests may be outstanding: `submit` them on `link` and take `next` until each
-//! is done. `request` is the one-at-a-time form.
+//! the task that calls it. The opening is the link's; this file moves the stream's bytes. The
+//! program opens a session to pair and asks nothing more, so the requests are the tests' own
+//! (`testing.Client`).
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
 const Wire = @import("Wire.zig");
 
 const ninep = core.ninep;
-const client = ninep.client;
 const opening = ninep.opening;
 const Uid = core.ids.Uid;
 
 const Remote = @This();
 
-/// The most asked for, and the size of the link's buffers: what any device may agree to.
-pub const msize: u32 = core.constants.ninep.msize_asked;
-pub const Link = ninep.link.Client(.{ .files = 16, .requests = 8 }, msize);
+pub const Link = ninep.link.Client(.{ .files = 16, .requests = 8 }, Wire.msize);
 
 io: Io,
 gpa: std.mem.Allocator,
@@ -30,17 +25,10 @@ ended: ?ninep.link.Ended = null,
 /// The deadline of every byte sent or received. Past it the call gives `Late`, and the
 /// connection is good for nothing but `deinit`.
 limit: Io.Timeout = .none,
-/// The last refusal: the device's word, or null for one this build does not know.
-refused: ?core.Refusal = null,
 
 pub const Error = Wire.Error || error{
-    /// The device refused the request: `refused` says how.
-    Refused,
     /// The session is over: `ended` says why.
     Ended,
-    /// No room for another request or file.
-    Full,
-    OutOfMemory,
 };
 
 /// Takes a connected stream, which `deinit` closes.
@@ -55,10 +43,10 @@ pub fn deinit(self: *Remote) void {
     self.gpa.destroy(self.link);
 }
 
-/// The session's opening: the version, pairing by a code or a resume by a key, the attach.
-/// `asked` is the message size asked for, at most `msize`.
-pub fn open(self: *Remote, ours: Uid, aname: []const u8, proof: opening.Proof, random: [32]u8, asked: u32) Error!opening.Session {
-    self.link.begin(ours, aname, proof, random, asked);
+/// The session's opening: the version, pairing by a code or a resume by a key, the attach to
+/// the device's own tree.
+pub fn open(self: *Remote, ours: Uid, proof: opening.Proof, random: [32]u8) Error!opening.Session {
+    self.link.begin(ours, "", proof, random, Wire.msize);
     while (true) switch (try self.step()) {
         .opened => |session| return session,
         .ended => |why| return self.over(why),
@@ -66,44 +54,9 @@ pub fn open(self: *Remote, ours: Uid, aname: []const u8, proof: opening.Proof, r
     };
 }
 
-/// One request, and its result waited for.
-pub fn request(self: *Remote, asked: client.Request) Error!client.Done {
-    const token = switch (self.link.submit(asked)) {
-        .token => |t| t,
-        .full => return error.Full,
-        .refused => |why| {
-            self.refused = why;
-            return error.Refused;
-        },
-        .ended => return error.Ended,
-    };
-    while (true) switch (try self.next()) {
-        .done => |d| if (d.token.slot == token.slot and d.token.generation == token.generation) {
-            if (d.done == .refused) {
-                self.refused = d.done.refused;
-                return error.Refused;
-            }
-            return d.done;
-        },
-        .opened, .none => {},
-        .ended => unreachable, // `next` gives it as an error
-    };
-}
-
-/// What happened next on the session: a request's result. Bytes are sent and received
-/// until something has.
-pub fn next(self: *Remote) Error!Link.Event {
-    while (true) switch (try self.step()) {
-        .none => {},
-        .ended => |why| return self.over(why),
-        .opened => |o| return .{ .opened = o },
-        .done => |d| return .{ .done = d },
-    };
-}
-
 /// Everything due is sent; then what the link has to say, or, with nothing said, some
 /// bytes are received first.
-fn step(self: *Remote) Wire.Error!Link.Event {
+pub fn step(self: *Remote) Wire.Error!Link.Event {
     while (self.link.pending()) |bytes| {
         Wire.writeAll(self.io, self.stream, bytes, self.limit) catch |e| {
             if (e != error.Closed) return e;
@@ -125,7 +78,8 @@ fn step(self: *Remote) Wire.Error!Link.Event {
     return .none;
 }
 
-fn over(self: *Remote, why: ninep.link.Ended) error{Ended} {
+/// The session is over: why is kept.
+pub fn over(self: *Remote, why: ninep.link.Ended) error{Ended} {
     self.ended = why;
     return error.Ended;
 }

@@ -1,7 +1,8 @@
 //! What the application keeps between runs, in one text file in the directory its host
 //! gives: this computer's uid, its name, the port, the folders served and the interface
-//! announced (docs/spec/app.md, What is kept between runs). The file's form is Core's (`config_file.Lines`): one `key = value` a line,
-//! `#` at a line's start a comment. A pairing key is never kept.
+//! announced (docs/spec/app.md, What is kept between runs). The file's form is Core's
+//! (`config_file.Lines`): one `key = value` a line, `#` at a line's start a comment. A
+//! pairing key is never kept.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");

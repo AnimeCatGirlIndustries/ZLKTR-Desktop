@@ -183,7 +183,7 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
         if (state.this.read(&this)) |generation| {
             seen.this = generation;
             try out.print("this uid={s} name=\"{s}\" port={d} interface={s} address={d}.{d}.{d}.{d} discovery={s} pairing={s}\n", .{
-                &State.uidText(this.uid),                                        this.name.slice(), this.port,
+                &this.uid.text(),                                                this.name.slice(), this.port,
                 if (this.interface.len != 0) this.interface.slice() else "none", this.address[0],   this.address[1],
                 this.address[2],                                                 this.address[3],   @tagName(this.discovery),
                 yes(this.pairing),
@@ -204,7 +204,7 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
             seen.roots = read.generation;
             try out.print("roots {d}\n", .{read.len});
             for (roots[0..read.len]) |*r| {
-                try out.print("root {s} name=\"{s}\" standing={t} files={d} scanning={s} folder=\"{s}\"\n", .{ &State.uidText(r.uid), r.name.slice(), r.standing, r.files, yes(r.scanning), r.folder.slice() });
+                try out.print("root {s} name=\"{s}\" standing={t} files={d} scanning={s} folder=\"{s}\"\n", .{ &r.uid.text(), r.name.slice(), r.standing, r.files, yes(r.scanning), r.folder.slice() });
             }
         } else self.woken.set(self.io);
     }
@@ -233,9 +233,9 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
             try out.print("devices {d}\n", .{read.len});
             for (devices[0..read.len]) |d| {
                 try out.print("device {s} kind={s} name=\"{s}\" address={d}.{d}.{d}.{d}:{d} heard={s} paired={s}\n", .{
-                    &State.uidText(d.uid), @tagName(d.kind), d.name.slice(),
-                    d.address[0],          d.address[1],     d.address[2],
-                    d.address[3],          d.port,           yes(d.heard),
+                    &d.uid.text(), @tagName(d.kind), d.name.slice(),
+                    d.address[0],  d.address[1],     d.address[2],
+                    d.address[3],  d.port,           yes(d.heard),
                     yes(d.paired),
                 });
             }
