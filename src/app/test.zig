@@ -475,26 +475,47 @@ test "settings with no uid are left as they are, and how to get out of it is sai
     try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
 }
 
-test "settings with a wrong line are used but for it, and left as they are: the line is named for as long as it is wrong, and no network is chosen" {
+test "settings with wrong lines keep what the others set and go on being kept: each is named, and is a comment in the next that are kept" {
     const io = testing.io;
     var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = oneNetwork, .listen = null });
     defer shell.close();
-    // the wrong line may be the choice of a network, off among them
-    const settings = "uid = 0123456789abcdef\nname = Studio Mac\nport = 0\ninterfce =\n";
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    try music.tmp.dir.createDirPath(io, "Old");
+    try music.tmp.dir.createDirPath(io, "New");
+    const folder = try music.real(io);
+    // as a file is after an update that took a setting away; the other may be the choice of a
+    // network, off among them
+    var settings_buffer: [2048]u8 = undefined;
+    const settings = try std.fmt.bufPrint(&settings_buffer, "uid = 0123456789abcdef\nlibrary = 000000000000011b\nname = Studio Mac\nport = 0\nshare = /Music\ninterfce =\nroot.00000000000000b0 = {s}/Old\n", .{folder});
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
     try shell.start();
-    try shell.hear("settings: line 4 of desktop.conf names a setting this program does not have");
+    try shell.hear("settings: line 5 of desktop.conf names a setting this program does not have");
+    try shell.hear("settings: line 6 of desktop.conf names a setting this program does not have");
     try shell.hear("listening on port");
-    try shell.post("name Another");
-    try shell.hear("settings not kept: line 4 of desktop.conf");
-    try shell.hear("name is \"Another\"");
-    const this = shell.read("this");
-    try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), this.uid);
-    try testing.expect(std.mem.startsWith(u8, this.unkept.slice(), "line 4 of desktop.conf"));
+    try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), shell.read("this").uid);
+    try testing.expectEqual(0, shell.read("this").unkept.len);
     try testing.expect(!try shell.has("the one network"));
-    shell.stop();
-    var buffer: [256]u8 = undefined;
+    // a start alone writes nothing over them
+    var buffer: [4096]u8 = undefined;
     try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
+
+    var path_buffer: [1100]u8 = undefined;
+    _ = try shell.add(try std.fmt.bufPrint(&path_buffer, "{s}/New", .{folder}));
+    shell.stop();
+    shell.said.clearRetainingCapacity();
+    shell.last_event = 0;
+    try shell.start();
+    try shell.hear("listening on port");
+    try testing.expect(!try shell.has("settings:"));
+    var into: [State.roots_most]State.Root = undefined;
+    const roots = shell.roots(&into);
+    try testing.expectEqual(2, roots.len);
+    try testing.expectEqualStrings("Old", roots[0].name.slice());
+    try testing.expectEqualStrings("New", roots[1].name.slice());
+    shell.stop();
+    const after = try shell.data.dir.readFile(io, Store.file_name, &buffer);
+    try testing.expect(std.mem.endsWith(u8, after, "# share = /Music\n# interfce =\n"));
 }
 
 var listen_reached: Io.Event = .unset;

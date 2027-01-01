@@ -136,12 +136,12 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(Files.windowStart(showing: 4980..<5010, of: 5000, asked: 4880), 4880)
     }
 
-    func testAWrongLineOfTheSettingsIsShownForAsLongAsItIsThere() async throws {
-        try "uid = 00000000000000d0\nport = 0\ninterface =\nnonsense\n".write(to: data.appending(path: "desktop.conf"), atomically: true, encoding: .utf8)
+    func testWhyNothingIsKeptIsShown() async throws {
+        try "port = 0\ninterface =\n".write(to: data.appending(path: "desktop.conf"), atomically: true, encoding: .utf8)
         let engine = Engine()
         XCTAssertNil(engine.open(data: data, loopback: true))
         defer { engine.close() }
-        try await until("the line named") { engine.this.unkept.hasPrefix("line 4 of desktop.conf is no setting") }
+        try await until("why") { engine.this.unkept.hasPrefix("desktop.conf has no uid line") }
     }
 
     func testALineThatIsNoCommandIsShownWithWhy() {

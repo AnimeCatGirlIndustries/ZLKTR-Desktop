@@ -123,9 +123,11 @@ gathering: std.atomic.Value(bool) = .init(false),
 
 kept: Store.Kept,
 /// Why nothing is kept in this run, in words, as published: the settings that are there were
-/// not read, or have a wrong line, and a save would lose what they say. Empty while what is
+/// not read, and a save would lose what they say. Empty while what is
 /// set is kept.
 unkept: State.Unkept = .{},
+/// The settings had a wrong line at this start, which may have been the choice of a network.
+wrong_line: bool = false,
 shared: Serve.Shared,
 files: Files,
 listener: ?Io.net.Server = null,
@@ -179,8 +181,8 @@ published: struct {
 
 /// In place. Reads what was kept between runs, and draws this computer's uid and its library's at the first.
 /// Settings that are there and cannot be read are left as they are: this run has a uid of
-/// its own and the defaults, and keeps nothing. Those with a wrong line are used but for that
-/// line, and left as they are too.
+/// its own and the defaults, and keeps nothing. A wrong line is said and not used, and the
+/// others are.
 pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Options) void {
     self.* = .{
         .io = io,
@@ -195,7 +197,10 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     self.mailbox = .init(&self.mailbox_buffer);
     if (Store.load(io, host.data)) |loaded| {
         self.kept = loaded.kept;
-        if (loaded.wrong) |wrong| self.keepsNothing("line {d} of " ++ Store.file_name ++ " {s}. The other lines are used, and nothing is kept until a start finds no line wrong", .{ wrong.line, wrong.why.words() });
+        self.wrong_line = loaded.wrong_len != 0;
+        const named = loaded.named();
+        for (named) |wrong| self.say("settings: line {d} of " ++ Store.file_name ++ " {s}. It is not used, and the next settings kept have it as a comment", .{ wrong.line, wrong.why.words() });
+        if (loaded.wrong_len > named.len) self.say("settings: {d} more lines of " ++ Store.file_name ++ " are wrong", .{loaded.wrong_len - named.len});
     } else |e| if (e == error.NoUid)
         self.keepsNothing(Store.file_name ++ " has no uid line, or a wrong one: this run is another device, and keeps nothing. Write uid = and this computer's 16 digits in it, or delete it to begin as a new device", .{})
     else
@@ -239,7 +244,7 @@ pub fn run(self: *App) Io.Cancelable!void {
     // Nobody has yet said where discovery runs: with one network to be found on, it is
     // that one, and it is kept as the choice. With several, a person chooses. Settings not
     // read, or a wrong line, may hold a choice, off among them, so nothing is chosen over them.
-    if (self.unkept.len == 0 and !self.kept.interface_chosen and self.networks_len == 1) {
+    if (self.unkept.len == 0 and !self.wrong_line and !self.kept.interface_chosen and self.networks_len == 1) {
         self.kept.interface = self.networks[0].name;
         self.kept.interface_chosen = true;
         self.keep();

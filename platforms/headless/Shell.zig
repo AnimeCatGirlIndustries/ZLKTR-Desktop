@@ -257,13 +257,12 @@ test "why nothing is kept is written after this computer's line, and nothing of 
     const t = std.testing;
     const io = t.io;
     for ([_]struct { []const u8, ?[]const u8 }{
-        .{ "", null },
-        .{ "nonsense\n", "unkept line 3 of desktop.conf is no setting." },
+        .{ "uid = 00000000000000d0\nport = 0\nnonsense\n", null },
+        .{ "port = 0\n", "unkept desktop.conf has no uid line" },
     }) |case| {
         var data = t.tmpDir(.{});
         defer data.cleanup();
-        var buffer: [64]u8 = undefined;
-        try data.dir.writeFile(io, .{ .sub_path = "desktop.conf", .data = try std.fmt.bufPrint(&buffer, "uid = 00000000000000d0\nport = 0\n{s}", .{case[0]}) });
+        try data.dir.writeFile(io, .{ .sub_path = "desktop.conf", .data = case[0] });
         var shell: Shell = .{ .io = io, .data = data.dir };
         const application = try t.allocator.create(app.App);
         defer t.allocator.destroy(application);
@@ -274,7 +273,7 @@ test "why nothing is kept is written after this computer's line, and nothing of 
         var out: app.net.Log = .{ .io = io, .writer = &writer };
         try shell.write(application, &out);
         const written = writer.buffered();
-        const this = std.mem.indexOf(u8, written, "this uid=00000000000000d0 ").?;
+        const this = std.mem.indexOf(u8, written, "this uid=").?;
         const after = written[std.mem.indexOfScalarPos(u8, written, this, '\n').? + 1 ..];
         if (case[1]) |line| try t.expect(std.mem.startsWith(u8, after, line)) else try t.expect(std.mem.indexOf(u8, written, "unkept") == null);
     }

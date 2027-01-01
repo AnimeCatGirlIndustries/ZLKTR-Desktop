@@ -101,7 +101,7 @@ is then missing.
 | `serving FOLDER as lib/LIBRARY/audio/ROOT`; `ROOT is not there (WHY), and is looked for until it is: FOLDER` | a root found, at a start, at `add` or when it is back; one that is not there, once until it is |
 | `scanned ROOT: N audio files met, M read`, or `scan stopped, ROOT: ...`; `N could not be read in ROOT, the first PATH`; `N left out in ROOT: ...` | a scan over. One another took the place of, and one of a root removed, says nothing |
 | `cannot add: WHY, FOLDER`; `removed ROOT: FOLDER` | `add`, `remove` |
-| `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
+| `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`, for the first eight, then `settings: N more lines of desktop.conf are wrong`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
 | `attached, sealed: UID` | a client attached, by the key it holds; every attached connection is sealed |
@@ -133,12 +133,19 @@ No file is a first run: the defaults, and a uid drawn. The application starts wi
 | The file | This run |
 |---|---|
 | is there and was not read: the system refuses the read, it is longer than 16 KiB, it is a link whose target is not there now, or it has no `uid` line or none that is right, as an empty file has | the defaults and a uid of its own, so it is another device to those it was paired with |
-| has a wrong line: no setting, a setting this program does not have, a value its setting does not take, a setting given a second time (a root's folder or name among them), or a root whose folder is another's, lies in one or holds one, as its path is written | what the other lines set. The first wrong line is named by its number and why |
+| has a wrong line: no setting, a setting this program does not have, a value its setting does not take, a setting given a second time (a root's folder or name among them), or a root whose folder is another's, lies in one or holds one, as its path is written | what the other lines set, and it goes on keeping what is set. Each of the first eight is named by its number and why, and the rest are counted |
 
-Either way the file is left as it is, since a save would lose what it says. The run keeps
-nothing, says so at each command that would have been kept, chooses no network by itself,
-and has the reason in `this` for as long as it lasts, which the window shows. The next start
-that reads the file whole and finds no line wrong keeps again, as the same device.
+A file not read is left as it is, since a save would lose what it says. The run keeps nothing,
+says so at each command that would have been kept, chooses no network by itself, and has the
+reason in `this` for as long as it lasts, which the window shows. The next start that reads the
+file keeps again, as the same device.
+
+A file with a wrong line is written over at the next change, and no start writes it for that
+alone. The save puts the settings first, then the person's comments and each wrong line as a
+comment, in the order they were: nothing a person wrote is lost, a wrong line is there to be
+corrected, and the next start does not name it again. Where they no longer fit in 16 KiB nothing
+is saved, which is said (`TooLong`). A start that met a wrong line chooses no network by itself:
+the line may have been that choice.
 
 A file with no `uid` is mended by writing `uid = ` and this computer's sixteen digits into it,
 which each device it was paired with knows it by. Where they are lost, delete the file: the
@@ -164,7 +171,7 @@ application does not choose again.
 | `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `add`, `remove`; a refusal in words, a folder inside a root's among them; the same uid, name, library and roots at a second run |
 | a folder that goes is away until it is back, with others served beside it, and is the same root then | a folder renamed and renamed back, with the look's interval short; looks while the process may have no handle; the one away removed, and the other served still. No volume is unplugged |
 | settings with no uid are left as they are, and how to get out of it is said whole | the words, uncut, said and in `this`; the file byte for byte the same |
-| settings with a wrong line are used but for it, and left as they are: the line is named for as long as it is wrong, and no network is chosen | the uid, the name and the port of the other lines; the file byte for byte the same after a name was set; the reason in `this` |
+| settings with wrong lines keep what the others set and go on being kept: each is named, and is a comment in the next that are kept | a setting this program no longer has and a misspelt one; the file untouched by the start; a folder added beside the one there, and both at the next start, which names no line |
 | settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough, and the library drawn then for a file that names none |
 | told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
 | commands posted before a stop are carried out, though the stop meets the mailbox while another task has it | a name posted before a stop is in the file |
@@ -179,7 +186,7 @@ application does not choose again.
 | `Files.zig`: the order by each column; a file known at its version; what a whole scan lets go of, and a scan that is not its root's last; the order and the paths after 4,000 random changes | the table alone |
 | `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
 | `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
-| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing, the first is named with why, and the others are used; folders are kept as long as they fit the file, and one that does not is not taken | the store |
+| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing and is named with why, the others are used, and a save keeps it as a comment; folders are kept as long as they fit the file, and one that does not is not taken | the store |
 | `roots.zig`: a root is called by its folder, or as near as a deck's list can show, and no two alike; one folder lies in another by whole names | the names, and what does not nest |
 | `value.zig`: a folder is one that a line of the settings gives back the same; a number is digits alone, within its type | the rules the commands and the store share |
 

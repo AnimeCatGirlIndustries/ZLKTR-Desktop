@@ -48,6 +48,21 @@ pub const Kept = struct {
     /// The most memory converted tracks are held in, in MiB. Written to the file only when
     /// it is not the default.
     converted_mib: u32 = default_converted_mib,
+    /// The file's comments and its wrong lines, each a comment, as a save writes them after the
+    /// settings: what a person wrote there is theirs to read and correct.
+    aside: Aside = .{},
+
+    /// A wrong line of one character becomes one of three, so a whole file of them fits.
+    const Aside = struct {
+        len: usize = 0,
+        bytes: [2 * bytes_most + 3]u8 = @splat(0),
+
+        /// A comment as it stands, or a wrong line made one.
+        fn take(self: *Aside, line: []const u8) void {
+            const mark: []const u8 = if (line[0] == '#') "" else "# ";
+            self.len += (std.fmt.bufPrint(self.bytes[self.len..], "{s}{s}\n", .{ mark, line }) catch unreachable).len;
+        }
+    };
 
     pub fn list(self: *const Kept) []const Root {
         return self.roots[0..self.roots_len];
@@ -103,8 +118,16 @@ pub const LoadError = Io.Dir.ReadFileError || error{
 
 pub const Loaded = struct {
     kept: Kept = .{},
-    /// The first line that is wrong. What the others set is in `kept`.
-    wrong: ?Wrong = null,
+    /// The first of the lines that are wrong, in order, and how many there are in all. What
+    /// the others set is in `kept`, and so is their text.
+    wrong: [named_most]Wrong = undefined,
+    wrong_len: usize = 0,
+
+    pub const named_most = 8;
+
+    pub fn named(self: *const Loaded) []const Wrong {
+        return self.wrong[0..@min(self.wrong_len, named_most)];
+    }
 };
 
 pub const Wrong = struct {
@@ -132,8 +155,8 @@ pub const Wrong = struct {
 /// What the file holds. No file is a first run: every value at its default, and no uid. A
 /// file that is there and cannot be read whole, or does not say whose it is, is an error,
 /// never defaults: what it holds is still this computer's, and whoever saved over it would
-/// lose it. A file with a wrong line gives what its other lines set, and names that line:
-/// whoever saved over it would lose what the line was meant to say.
+/// lose it. A file with wrong lines gives what its other lines set, names those, and has their
+/// text for the next save to keep.
 pub fn load(io: Io, dir: Io.Dir) LoadError!Loaded {
     var buffer: [bytes_most + 1]u8 = undefined;
     const bytes = dir.readFile(io, file_name, &buffer) catch |e| {
@@ -160,11 +183,28 @@ fn parse(bytes: []const u8) Loaded {
     var loaded: Loaded = .{};
     var given: Given = .{};
     var lines: core.config_file.Lines = .init(bytes);
+    // the same lines as they are written, comments among them
+    var texts = std.mem.splitScalar(u8, bytes, '\n');
+    var read: usize = 0;
     while (lines.next()) |line| {
+        comments(&loaded.kept, &texts, lines.number - 1 - read);
+        const text = texts.next().?;
+        read = lines.number;
         const why = set(&loaded.kept, &given, line) orelse continue;
-        if (loaded.wrong == null) loaded.wrong = .{ .line = lines.number, .why = why };
+        loaded.kept.aside.take(std.mem.trim(u8, text, " \t\r"));
+        if (loaded.wrong_len < Loaded.named_most) loaded.wrong[loaded.wrong_len] = .{ .line = lines.number, .why = why };
+        loaded.wrong_len += 1;
     }
+    comments(&loaded.kept, &texts, std.math.maxInt(usize));
     return loaded;
+}
+
+/// The next `most` lines, which are comments or blank.
+fn comments(kept: *Kept, texts: *std.mem.SplitIterator(u8, .scalar), most: usize) void {
+    for (0..most) |_| {
+        const text = std.mem.trim(u8, texts.next() orelse return, " \t\r");
+        if (text.len != 0) kept.aside.take(text);
+    }
 }
 
 /// One line's value into `kept`, or why the line is wrong: it then changes nothing.
@@ -220,7 +260,8 @@ fn setRootName(kept: *Kept, given: *Given, uid: core.ids.Uid, text: []const u8) 
     return null;
 }
 
-/// Null when it is more than the file may hold, which only the roots can make it.
+/// Null when it is more than the file may hold, which the roots, the comments and the wrong
+/// lines can make it.
 fn format(kept: *const Kept, buffer: *[bytes_most]u8) ?[]const u8 {
     var w: Io.Writer = .fixed(buffer);
     write(kept, &w) catch return null;
@@ -237,6 +278,7 @@ fn write(kept: *const Kept, w: *Io.Writer) Io.Writer.Error!void {
         const uid = root.uid.text();
         try w.print("root.{s} = {s}\nname.{s} = {s}\n", .{ &uid, root.path.slice(), &uid, root.name.slice() });
     }
+    try w.writeAll(kept.aside.bytes[0..kept.aside.len]);
 }
 
 /// The file written whole beside itself, then put in its place: a reader finds the old
@@ -280,7 +322,7 @@ test "what is saved is what is loaded" {
     kept.remove(0);
     try save(t.io, tmp.dir, &kept);
     const loaded = try load(t.io, tmp.dir);
-    try t.expect(loaded.wrong == null);
+    try t.expectEqual(0, loaded.wrong_len);
     const again = loaded.kept;
     try t.expectEqual(kept.uid, again.uid);
     try t.expectEqualStrings("Studio Mac", again.name.slice());
@@ -331,7 +373,7 @@ test "a file that is there and cannot be read whole is an error, not a first run
     try t.expectError(error.TargetMissing, load(t.io, tmp.dir));
 }
 
-test "a wrong line changes nothing, the first is named with why, and the others are used" {
+test "a wrong line changes nothing and is named with why, the others are used, and a save keeps it as a comment" {
     const t = std.testing;
     const Case = struct { line: []const u8, why: ?Wrong.Why };
     for ([_]Case{
@@ -361,28 +403,48 @@ test "a wrong line changes nothing, the first is named with why, and the others 
         errdefer std.debug.print("line: {s}\n", .{case.line});
         var buffer: [2048]u8 = undefined;
         const loaded = parse(try std.fmt.bufPrint(&buffer, "uid = 00000000000000A7\nroot.00000000000000b0 = /Old\n{s}\nmore nonsense\nname = Crate\n", .{case.line}));
-        try t.expectEqual(Wrong{ .line = if (case.why == null) 4 else 3, .why = case.why orelse .not_a_setting }, loaded.wrong.?);
+        const after: Wrong = .{ .line = 4, .why = .not_a_setting };
+        try t.expectEqualDeep(if (case.why) |why| &[_]Wrong{ .{ .line = 3, .why = why }, after } else &[_]Wrong{after}, loaded.named());
         // a name after a wrong one is the first that is given
         var as_it_was: Kept = .{ .uid = .from(0xa7), .name = State.Name.of("Crate").? };
         try t.expect(as_it_was.add(.from(0xb0), State.Path.of("/Old").?));
+        as_it_was.aside = loaded.kept.aside;
         try t.expectEqualDeep(as_it_was, loaded.kept);
+        // saved and read again, each line is there to be corrected and none is wrong, however often
+        var file: [bytes_most]u8 = undefined;
+        var commented: [2048]u8 = undefined;
+        const aside = try std.fmt.bufPrint(&commented, "{s}{s}\n# more nonsense\n", .{ if (case.why == null) "" else "# ", std.mem.trim(u8, case.line, " ") });
+        for (0..2) |_| {
+            const saved = format(&as_it_was, &file).?;
+            try t.expect(std.mem.endsWith(u8, saved, aside));
+            const again = parse(saved);
+            try t.expectEqual(0, again.wrong_len);
+            try t.expectEqualDeep(as_it_was, again.kept);
+        }
     }
     // a name another root has; one that only reads like it stands
     const two = "uid = 00000000000000a7\nroot.00000000000000b0 = /Old\nroot.00000000000000b1 = /New\nname.00000000000000b1 = ";
-    try t.expectEqual(Wrong{ .line = 4, .why = .wrong_value }, parse(two ++ "Old\n").wrong.?);
+    try t.expectEqualDeep(&[_]Wrong{.{ .line = 4, .why = .wrong_value }}, parse(two ++ "Old\n").named());
     const alike = parse(two ++ "old\n");
-    try t.expect(alike.wrong == null);
+    try t.expectEqual(0, alike.wrong_len);
     try t.expectEqualStrings("old", alike.kept.list()[1].name.slice());
     // one name a root: the second is not taken, and the first stands
     const renamed = parse(two ++ "One\nname.00000000000000b1 = Two\n");
-    try t.expectEqual(Wrong{ .line = 5, .why = .given_twice }, renamed.wrong.?);
+    try t.expectEqualDeep(&[_]Wrong{.{ .line = 5, .why = .given_twice }}, renamed.named());
     try t.expectEqualStrings("One", renamed.kept.list()[1].name.slice());
     // spaces about a value are none of it
     try t.expectEqualStrings("/Music", parse("root.00000000000000b0 =  /Music \n").kept.list()[0].path.slice());
     // whose the file is, is what its good line says
     const mended = parse("uid = a7\nuid = 00000000000000a7\n");
-    try t.expectEqual(Wrong{ .line = 1, .why = .wrong_value }, mended.wrong.?);
+    try t.expectEqualDeep(&[_]Wrong{.{ .line = 1, .why = .wrong_value }}, mended.named());
     try t.expectEqual(core.ids.Uid.from(0xa7), mended.kept.uid.?);
+    // more than are named are counted; and when their comments do not fit, no file is made
+    const lines: [(bytes_most - "uid = 00000000000000a7\n".len) / 2][2]u8 = @splat("x\n".*);
+    const many = parse("uid = 00000000000000a7\n" ++ @as(*const [2 * lines.len]u8, @ptrCast(&lines)));
+    try t.expectEqual(lines.len, many.wrong_len);
+    try t.expectEqual(Loaded.named_most, many.named().len);
+    var file: [bytes_most]u8 = undefined;
+    try t.expectEqual(null, format(&many.kept, &file));
 }
 
 test "folders are kept as long as they fit the file, and one that does not is not taken" {
@@ -414,7 +476,7 @@ test "folders are kept as long as they fit the file, and one that does not is no
     kept.interface_chosen = true;
     kept.converted_mib = std.math.maxInt(u32);
     const loaded = parse(format(&kept, &buffer).?);
-    try t.expect(loaded.wrong == null);
+    try t.expectEqual(0, loaded.wrong_len);
     try t.expectEqualDeep(kept, loaded.kept);
 
     // short ones are taken up to the most that are served, and no more are read
@@ -428,5 +490,5 @@ test "folders are kept as long as they fit the file, and one that does not is no
     try t.expectEqualDeep(many, parse(text).kept);
     const one_more = "root.00000000000000ff = /More\n";
     @memcpy(buffer[text.len..][0..one_more.len], one_more);
-    try t.expectEqual(Wrong.Why.wrong_value, parse(buffer[0 .. text.len + one_more.len]).wrong.?.why);
+    try t.expectEqual(Wrong.Why.wrong_value, parse(buffer[0 .. text.len + one_more.len]).named()[0].why);
 }

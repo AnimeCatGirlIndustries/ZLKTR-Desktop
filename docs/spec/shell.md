@@ -126,7 +126,7 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 | Check | Shows |
 |---|---|
 | `platforms/headless/Shell.zig`: a line posts its command, what is published is written as lines, a line that is no command is refused, and the shell stops while its input is open | the headless shell's text in and out over an application on loopback, its input a stream that stays open as a terminal's does |
-| `platforms/headless/Shell.zig`: why nothing is kept is written after this computer's line, and nothing of it while what is set is kept | the `unkept` line, with a wrong line in the settings and with none |
+| `platforms/headless/Shell.zig`: why nothing is kept is written after this computer's line, and nothing of it while what is set is kept | the `unkept` line, with settings that have no uid, and with a wrong line |
 | `platforms/headless/Shell.zig`: a last line that is too long and has no end is refused, and is the end of the input | the input's end inside a line that is too long is read as its end, and not as a failure |
 | `zig build test` compiles the headless program for the host | `src/main.zig` and the shell fit the application |
 | `platforms/macos/Bridge.zig`, on macOS | the library opened, asked, read and closed, and opened again with what it kept; a device's uid crosses as Core's text of it; the header's types match |
