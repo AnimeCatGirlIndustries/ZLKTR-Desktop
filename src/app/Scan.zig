@@ -185,7 +185,7 @@ fn readFile(self: *Scan, dir: Io.Dir, name: []const u8, path: []const u8, before
     if (st.kind != .file or st.inode != before.inode) return error.Unread;
     var source: Source = .{ .scan = self, .file = open };
     const room = &self.work.room;
-    const found = core.import.read(&source, st.size, room, null) catch return if (source.stopped) error.Stopped else self.failed(error.ReadFailed);
+    const found = core.import.read(&source, st.size, room) catch return if (source.stopped) error.Stopped else self.failed(error.ReadFailed);
     self.said.read += 1;
     const kept = self.files.put(self.number, self.root.uid, path, .of(st), factsOf(&found, room)) catch |e| return self.notHeld(e);
     if (!kept) return error.Stopped;
@@ -196,14 +196,12 @@ fn factsOf(found: *const core.import.Read, room: *const core.import.Room) Files.
         .refused => |why| return .{ .refusal = why },
         .audio => |*facts| facts,
     };
-    // the row's uid and when it was added are the library's, which there is none of yet
-    const row = core.import.trackRow(facts, room, .{ .uid = .from(0), .added_ms = null });
     return .{
-        .title = row.title,
-        .artist = row.artist,
-        .album = row.album,
-        .tempo_micro_bpm = row.tempo_micro_bpm,
-        .rating = @backingInt(row.rating),
+        .title = facts.text(room, .title) orelse "",
+        .artist = facts.text(room, .artist) orelse "",
+        .album = facts.text(room, .album) orelse "",
+        .tempo_micro_bpm = facts.tempo(),
+        .rating = facts.rating(),
         .length_ms = facts.frames() * 1000 / facts.rate(),
         .format = facts.container,
         .rate_hz = facts.rate(),

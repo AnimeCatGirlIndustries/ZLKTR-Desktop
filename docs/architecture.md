@@ -10,7 +10,7 @@ library and playback. What is built and what is next is [plan.md](plan.md)'s to 
 | Aim | State |
 |---|---|
 | A controller on the local network pairs with this computer, browses what it serves and plays from it | built, as the folders served, and run on the unit: paired, and files read from this computer |
-| The DJ's library lives on this computer: files found, read, kept in one database, browsed | proposed; Core supplies SQLite creation and opening. Query and reconciliation services remain open |
+| The DJ's library lives on this computer: files found, read, kept in one database, browsed | found, read and listed from memory; the database is proposed |
 | A drive is prepared here and opened by a controller with no further work | proposed |
 | Changes and plays made at a controller come back and merge | proposed |
 | A track is sent to a drive that is in a controller; a track is loaded onto a deck from here | proposed |
@@ -44,13 +44,12 @@ src/main.zig           the headless program's entry: std.Io, the allocator, the 
 src/app                the application: the owner, the network; the library's jobs (with the library)
 src/render             the audio callback's code (with playback)
 ────────────────────── core's modules, by path
-zlktr_library          the library's database (with the library; nothing here imports it yet)
 zlktr_core             types, codecs and machines: no I/O, no clock, no allocation of its own
 ```
 
 | Layer | May import | Knows the platform |
 |---|---|---|
-| `zlktr_core`; `zlktr_library` (with the library) | `std`; the second links SQLite | no |
+| `zlktr_core` | `std` | no |
 | `src/app` | core's modules, `std` | no: through `std.Io` and `Host` only |
 | `src/render` | `zlktr_core` | no, and no `std.Io` |
 | `src/main.zig` | `app`, the headless shell | no |
@@ -63,7 +62,7 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 | 9P | the codec, pairing, the client and server machines, the link and its seal, the pairs table | sockets, a task a connection, the tree's nodes over this computer's files |
 | Discovery | the mDNS codec, the records, the machine that announces, answers and keeps the devices heard | the socket and its join, the interface's facts, retry |
 | A file's audio | the header readers, a track's text from its tags, Serato's data, the audio key, the decoders | opening the file and handing bytes over |
-| The library (proposed; of core's part, open and create are built) | the tables, open and create, the statements, the browse, the write batch, the service; import's mapping from a file's facts to its rows; the scan's reconciliation; the container | the walk of a root, which thread turns each library's service, the jobs and their progress, drives appearing and leaving |
+| The library (proposed, but for the scan and the files table) | the tables, open and create, the statements, the browse, the write batch, the service; import's mapping from a file's facts to its rows; the scan's reconciliation; the container | the walk of a root, which thread turns each library's service, the jobs and their progress, drives appearing and leaving |
 | Sorting text | the sort key | |
 | Playback | the resampler, the decoders, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean, the deck's step, state and commands; the deck's block when it moves | the audio device, the thread it calls on, the loader's reads |
 | The deck's screen | drawing as a list of commands (`draw`) and the screen as data (`scene`) | a display for it, when a deck runs here |

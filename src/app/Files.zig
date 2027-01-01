@@ -57,7 +57,7 @@ pub const Facts = struct {
     tempo_micro_bpm: ?u32 = null,
     rating: u8 = 0,
     length_ms: ?u64 = null,
-    format: ?core.model.enums.Container = null,
+    format: ?core.import.Container = null,
     rate_hz: u32 = 0,
     bits: u8 = 0,
     /// Why no deck plays it; null for one that plays, as far as its header says.
@@ -364,7 +364,7 @@ fn makeKey(self: *Files, row: *Row, root: *const Found) void {
 fn textKey(row: *Row, text: []const u8) void {
     row.none = text.len == 0;
     // a text here is a tag's as Core made it fit to store, or a name the server serves: UTF-8
-    row.key_len = @intCast((core.sortkey.key(text, &core.sortkey.Articles.english, &row.key) catch unreachable).len);
+    row.key_len = @intCast((core.sortkey.key(text, .english, &row.key) catch unreachable).len);
 }
 
 // ---- a row's memory

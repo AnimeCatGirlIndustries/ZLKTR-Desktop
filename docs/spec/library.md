@@ -4,7 +4,7 @@
 shown from memory.** No database or import exists in this repository. What a library is, its tables,
 its keys, its container and how libraries sync are core's
 (`../zlktr-core/docs/spec/tables.md`, `schema.md`, `container.md`, `drive.md`, `sync.md`,
-and `../zlktr-core/docs/library-plan.md` for what is built). This is what the desktop adds
+`library.md` and `../zlktr-core/docs/library-plan.md`, proposals all). This is what the desktop adds
 around them and what it asks core to hold.
 
 ## The split
@@ -12,15 +12,16 @@ around them and what it asks core to hold.
 | Part | Whose | State in core |
 |---|---|---|
 | A file's header, its audio region, its embedded picture | core `audio` | built; stereo 16 and 24-bit WAV and AIFF, FLAC, MP3, counted frame by frame where no encoder tag says its length. Other files are refused by a word |
-| What identifies a file's audio | core `audio_key` | built; an MP3 has none yet |
+| What identifies a file's audio | core `audio_key` | built, for what is not an MP3; the scan does not make one |
 | Serato's grid, cues and loops | core `tags`, `serato` | built |
 | A track's text: title, artist, album, genre, year, label, remixer, producer, comment, the key's text; its tempo, its rating in stars, its count of plays | core `tags.texts` | built, from ID3v2 in a WAV, an AIFF and an MP3, and from a FLAC's comments |
 | Text ordered the same on every device | core `sortkey` | built |
-| From a file's facts to its rows | core `import` | built |
+| A file's facts, read for a list | core `import` | built |
+| From those facts to a library's rows | core `import` | proposed |
 | New, unchanged, changed, moved, missing | core, the scan's reconciliation | planned |
-| The tables; open and create; the statements; the browse; the write batch | core `zlktr_library` | open and create built; the tables proposed and unsettled; the rest planned |
+| The tables; open and create; the statements; the browse; the write batch | core, a module over SQLite | proposed; nothing of it is built |
 | The database as ops handed over and results taken later | core, the service | planned |
-| Migration, compaction, what is worked out from plays, a drive checked | core `library_admin` | planned |
+| Migration, compaction, what is worked out from plays, a drive checked | core, a second module over SQLite | planned |
 | Decoding; a file converted to the engine's rate; the overview and detail waveforms | core `audio.pcm`, `audio.flac`, the module `zlktr_mp3`; `audio.convert`; `audio.waveform` | built |
 | A file served in a deck's page form | core `audio.form_file`, over `audio.form`, `audio.converting` and `audio.form_tags`; the serving and the tracks held are the desktop's ([net.md](net.md#converted-files)) | built |
 | A directory's names, in order and bounded, its pages read from them | core `listing.Window` | built |
@@ -61,7 +62,7 @@ itself into the files table, and decides nothing about rows. Source: `src/app/Sc
 walk a folder ─► for each regular file with a name core reads as audio (`import.isAudioName`)
                    known at its size and time? then nothing more
                    open, and give core a source that reads at an offset
-                   core's `import.read`: header ─► audio region ─► audio key; the texts
+                   core's `import.read`: the header; the tags' texts
                  ─► what the table shows of it, in the table
 ```
 
@@ -77,10 +78,6 @@ walk a folder ─► for each regular file with a name core reads as audio (`imp
 | A file core refuses is in the table | with core's word, so the person sees why a controller will not load it. A tag that does not hold together refuses nothing: the audio stands without its text |
 | A volume mounted at a folder below a root is walked as any folder, as it is served | the root's path alone is asked about at the end, so with that volume unmounted its files are gone from the table at the next scan, and back at the one after its return. Before files have rows in a store, a walk has to tell such a volume from its root's |
 | A scan never runs on the main thread or the owner | what is served is not waited for by it, nor it by what is served |
-
-What import takes later is core's own (`import.trackRow`, `import.fileRow`): the scan reads a file
-by the function that will make its rows, and drops here what the table does not show, the audio
-key among it.
 
 ### Before the database
 
@@ -117,8 +114,8 @@ served at `audio/` itself, a second root would change the path of every track.
 
 | Piece | |
 |---|---|
-| The local library | `library.db` in the application's data directory, opened by core's `openLocal` (write-ahead log) |
-| SQLite | core's module `zlktr_library`, taken from core's package. Wanted with the write-ahead log, which `openLocal` needs, and with threads, which the service's thread needs; the package builds it with both off, and which options it offers a consumer is open in core (`../zlktr-core/docs/library-development.md`, decision 4) |
+| The local library | `library.db` in the application's data directory, opened with a write-ahead log |
+| SQLite | a module of core's package. Wanted with the write-ahead log and with threads, which the service's thread needs; which options it offers a consumer is open in core (`../zlktr-core/docs/library-development.md`, decision 4) |
 | The service | one thread a library open, started by the owner; nothing else calls SQLite. Ops are handed over and results come back as messages |
 | Import | core's function turns what a file said into rows; the owner hands the service a write batch |
 | A scan after the first | core's reconciliation is asked, a file at a time, against the row found for its path |
@@ -180,7 +177,7 @@ a mounted drive and a controller are its two implementations.
 | |
 |---|
 | All of it but the roots, the scan and the files table is unbuilt |
-| Core's tables are unsettled, and every step past open and create waits on them: the questions are the open ones in core's library plan |
+| Core's tables are unsettled, and every step waits on them: the questions are the open ones in core's library plan |
 | An MP3 has no audio key until core defines its region |
 | The track store is a proposal in core; its tables may change shape with it |
 | "Snapshot" also names the portable copy of a library a device serves in core's specs; the two are to be named apart or made one, in core |

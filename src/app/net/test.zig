@@ -857,7 +857,7 @@ test "a second connection is served while the first is open and idle; requests o
     const device = try T.readPath(&idle, "device");
     defer testing.allocator.free(device);
     const said = (try core.model.device.Device.decode(device)).device;
-    try testing.expectEqual(@as(?core.model.enums.DeviceKind, .desktop), said.kind);
+    try testing.expectEqual(@as(?core.model.device.DeviceKind, .desktop), said.kind);
     try testing.expectEqualStrings("zlktr", said.program);
     // this connection is one of the eight: the record says what is left now
     try testing.expect(said.connections_free < Serve.connections_most);
@@ -977,6 +977,13 @@ fn mp3Of(list: *std.ArrayList(u8), count: u32) !void {
     for (0..count) |_| try list.appendSlice(a, &frame);
 }
 
+/// The tempo a deck reads of `file`.
+fn tempoOf(file: []const u8) !?u32 {
+    const source: core.tags.Bytes = .{ .bytes = file };
+    var where: core.tags.Where = .{};
+    return core.tags.tempoAt(source, where.step(source, file.len).at);
+}
+
 /// The page-form file core makes of `source`, a file whose version is `version`: every part
 /// by core's own functions, the file held whole. What a served file is held against.
 fn pageForm(source: []const u8, version: u32, out: *std.ArrayList(u8)) !void {
@@ -1094,7 +1101,7 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     try testing.expectEqual(@as(u64, 60_000), mark.source_frames);
     try testing.expectEqual(@as(u64, 55_125), mark.frames);
     try testing.expectEqual(listed.version, mark.source_version);
-    try testing.expectEqual(@as(?u32, 126_000_000), try core.tags.tempo(core.tags.Bytes{ .bytes = got }));
+    try testing.expectEqual(@as(?u32, 126_000_000), try tempoOf(got));
     var cover: [16]u8 = undefined;
     var find: core.audio.picture.Find = .of(try core.audio.parse(core.tags.Bytes{ .bytes = got }, got.len));
     try testing.expectEqual(core.audio.picture.Result{ .jpeg = 9 }, find.step(core.tags.Bytes{ .bytes = got }, got.len, &cover));
@@ -1171,7 +1178,7 @@ test "an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps plac
         try pageForm(source.bytes, listed.version, &expected);
         try testing.expectEqual(@as(u64, expected.items.len), listed.bytes);
         try testing.expectEqualSlices(u8, expected.items, got);
-        try testing.expectEqual(@as(?u32, 126_000_000), try core.tags.tempo(core.tags.Bytes{ .bytes = got }));
+        try testing.expectEqual(@as(?u32, 126_000_000), try tempoOf(got));
         var cover: [16]u8 = undefined;
         var find: core.audio.picture.Find = .of(try core.audio.parse(core.tags.Bytes{ .bytes = got }, got.len));
         try testing.expectEqual(core.audio.picture.Result{ .jpeg = 9 }, find.step(core.tags.Bytes{ .bytes = got }, got.len, &cover));

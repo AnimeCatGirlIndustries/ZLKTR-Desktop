@@ -40,8 +40,8 @@ fn isAlike(a: []const u8, b: []const u8) bool {
     if (std.ascii.eqlIgnoreCase(a, b)) return true;
     const sortkey = core.sortkey;
     var rooms: [2][sortkey.max_bytes]u8 = undefined;
-    const one = sortkey.key(a, &sortkey.Articles.none, &rooms[0]) catch return false;
-    const other = sortkey.key(b, &sortkey.Articles.none, &rooms[1]) catch return false;
+    const one = sortkey.key(a, .none, &rooms[0]) catch return false;
+    const other = sortkey.key(b, .none, &rooms[1]) catch return false;
     // cut before a character that did not fit, so within four bytes of the most
     return one.len <= sortkey.max_bytes - 4 and std.mem.eql(u8, one, other);
 }
