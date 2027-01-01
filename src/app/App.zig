@@ -124,7 +124,7 @@ gathering: std.atomic.Value(bool) = .init(false),
 kept: Store.Kept,
 /// Why what is set is not kept, in words, as published; empty while it is.
 unkept: State.Unkept = .{},
-/// Nothing is saved in this run: the settings that are there were not read, and a save would
+/// This run may save. False where the settings that are there were not read, since a save would
 /// lose what they say.
 saves: bool = true,
 shared: Serve.Shared,
@@ -201,6 +201,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
         const named = loaded.named();
         for (named) |wrong| self.say("settings: line {d} of " ++ Store.file_name ++ " {s}. It is not used, and the next settings kept have it as a comment", .{ wrong.line, wrong.why.words() });
         if (loaded.wrong_len > named.len) self.say("settings: wrong lines of " ++ Store.file_name ++ " not named here: {d}", .{loaded.wrong_len - named.len});
+        if (loaded.discovery_off) self.say("settings: " ++ Store.file_name ++ " has a wrong line and none for interface, so discovery is off until a network is chosen: no device finds this computer", .{});
     } else |e| if (e == error.NoUid)
         self.keepsNothing(Store.file_name ++ " has no uid line, or a wrong one: this run is another device, and keeps nothing. Write uid = and this computer's 16 digits in it, or delete it to begin as a new device", .{})
     else

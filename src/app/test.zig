@@ -475,7 +475,7 @@ test "settings with no uid are left as they are, and how to get out of it is sai
     try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
 }
 
-test "a wrong library line is not written over by a start: corrected, the library is the same" {
+test "a wrong library line is not written over by a start, which says that discovery is off for it; corrected, the library is the one it names" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);
     defer shell.close();
@@ -483,10 +483,19 @@ test "a wrong library line is not written over by a start: corrected, the librar
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
     try shell.start();
     try shell.hear("settings: line 2 of desktop.conf has a value its setting does not take");
+    try shell.hear("settings: desktop.conf has a wrong line and none for interface, so discovery is off until a network is chosen");
     try shell.hear("listening on port");
     shell.stop();
     var buffer: [4096]u8 = undefined;
     try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
+
+    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = "uid = 0123456789abcdef\nlibrary = 000000000000011b\nport = 0\n" });
+    shell.said.clearRetainingCapacity();
+    shell.last_event = 0;
+    try shell.start();
+    try shell.hear("listening on port");
+    try testing.expectEqualStrings("000000000000011b", &shell.read("share").library);
+    try testing.expect(!try shell.has("discovery is off until"));
 }
 
 test "a save that fails is said and published until one succeeds, and a folder its file has no room for is refused in those words" {

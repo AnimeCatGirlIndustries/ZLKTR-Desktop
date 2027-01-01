@@ -113,7 +113,7 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 
 | Part | Shows | Posts |
 |---|---|---|
-| Settings | nothing, or why what is set is not kept in this run ([app.md](app.md#what-is-kept-between-runs)) | |
+| Settings | nothing, or why what is set is not kept ([app.md](app.md#what-is-kept-between-runs)) | |
 | Name | this computer's name | `name` |
 | Folders | each folder added: the name it is served under, its path, "Not connected" while it is away, how many audio files are known of it, and "Scanning" while it is | `add`, through the system's folder panel; `remove`, for the folder's row |
 | Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, and connections | `announce`, with the name chosen or alone |

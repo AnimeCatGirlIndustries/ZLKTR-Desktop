@@ -26,7 +26,7 @@ struct This: Equatable {
     var interface = ""
     var address = ""
     var discovery = Discovery.off
-    /// Why nothing set is kept in this run; empty while it is.
+    /// Why what is set is not kept; empty while it is.
     var unkept = ""
     /// A pairing with another device is under way.
     var pairing = false

@@ -52,11 +52,12 @@ pub const Kept = struct {
     /// settings: what a person wrote there is theirs to read and correct.
     aside: Aside = .{},
 
-    /// A wrong line grows by two bytes, and with its line's end is two or more, or is the last:
-    /// so a whole file of them fits in twice its size.
+    /// A wrong line grows by the two bytes of its mark, and with its line's end is two bytes or
+    /// more; the last may have no line end, and is given one. So a whole file of them fits in
+    /// twice its size and a byte.
     const Aside = struct {
         len: usize = 0,
-        bytes: [2 * bytes_most]u8 = @splat(0),
+        bytes: [2 * bytes_most + 1]u8 = @splat(0),
 
         /// A comment as it stands, or a wrong line made one.
         fn take(self: *Aside, line: []const u8) void {
@@ -123,6 +124,8 @@ pub const Loaded = struct {
     /// the others set is in `kept`, and so is their text.
     wrong: [named_most]Wrong = undefined,
     wrong_len: usize = 0,
+    /// A line was wrong and none was `interface`: where discovery runs is not known, so it is off.
+    discovery_off: bool = false,
 
     pub const named_most = 8;
 
@@ -199,7 +202,8 @@ fn parse(bytes: []const u8) Loaded {
     comments(&loaded.kept, &texts, std.math.maxInt(usize));
     // a wrong line may have been where discovery runs, or that it does not: it is off, and
     // kept so, until a person says
-    if (loaded.wrong_len != 0) loaded.kept.interface_chosen = true;
+    loaded.discovery_off = loaded.wrong_len != 0 and !loaded.kept.interface_chosen;
+    if (loaded.discovery_off) loaded.kept.interface_chosen = true;
     return loaded;
 }
 
@@ -464,8 +468,9 @@ test "a wrong line has the number a person's editor gives it, among comments, bl
     try t.expectEqual(Loaded.named_most, many.named().len);
     try t.expectEqual(9, many.named()[7].line);
 
-    // the most that are kept aside: a whole file of the shortest
-    const pairs: [bytes_most / 2][2]u8 = @splat("x\n".*);
+    // the most that are kept aside: a whole file of the shortest, the last with no line end
+    var pairs: [bytes_most / 2][2]u8 = @splat("x\n".*);
+    pairs[pairs.len - 1] = "xx".*;
     const most = parse(std.mem.sliceAsBytes(&pairs));
     try t.expectEqual(most.kept.aside.bytes.len, most.kept.aside.len);
     try t.expectEqual(pairs.len, most.wrong_len);
