@@ -41,7 +41,7 @@ whole and for both architectures. The tests are of the debug build either way.
 Origin runs the format check, the build and the tests on every pushed branch and
 tag, on macOS and on Linux with the headless shell, against the Core commit
 `build.zig.zon` names ([workflow](.github/workflows/ci.yml)). What
-no test shows is said in each spec ([net.md](docs/spec/net.md#tests)).
+no test shows is said in the specs ([net.md](docs/spec/net.md#tests)) and in the [development guide](docs/plan.md).
 
 The program a person uses is installed by the umbrella's `tools/desktop`, from the commit its
 main pins: no build of a working tree is anyone's installed program.

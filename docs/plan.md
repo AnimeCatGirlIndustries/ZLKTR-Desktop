@@ -33,7 +33,7 @@ nothing watches a folder for changes between scans.
 | Play counts shown | The stored library | A file's count is its tag's and the log's plays together |
 | Removable drives | Stable library format and safe writes | A controller opens a synced drive after clean eject |
 | Remote drives | Device tree operations and conflict policy | Sync through a controller, preserve plays and distinguish interrupted transfers |
-| Playback | Core's playback, which Core owns for every program (`../zlktr-core/docs/spec/realtime.md`), and an output device | Audition a track without interruption while scan and sync jobs run |
+| Playback | Core's playback, which is Core's to specify for every program, and an output device | Audition a track without interruption while scan and sync jobs run |
 | Deck view | Playback and Core's deck model and drawing commands | Compare the same inputs and frames with the emulator |
 
 Signing can proceed alongside. The stored library waits for
@@ -41,7 +41,7 @@ the questions in Core's `docs/spec/library.md`, at the commit `build.zig.zon` na
 
 ## Open integration checks
 
-- No test hears the `is no longer heard` line, and the headless `device` line's uid is unpinned.
+- No test pins the uid of the headless `device` line.
 - No volume was unplugged under a served root: a test renames the folder. A folder served is
   held open, so the system may refuse to eject its disk until it is removed.
 - The longest path is served to Core's client on both systems: 1,023 bytes below the root on

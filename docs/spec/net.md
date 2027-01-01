@@ -161,7 +161,7 @@ conversion is front to back.
 |---|---|
 | One connection a pairing | made and closed. Its life until the session is open is core's `ninep.reach` (`../zlktr-core/docs/spec/ninep.md`, Reaching a peer): the deadline, who answered, the first reason it is over |
 | The connect and the opening | 5 s together (`Outward.open_ms`), a choice. Past it the call fails with "the device did not open a session within 5 s", and a pairing given up so is over: the next is taken |
-| Who answers | the device asked for, by the uid it was heard under. Another that answers at its address fails the pairing, whatever code it shows |
+| Who answers | the device asked for, by the uid it was heard under. Another that answers at its address fails the pairing, whatever code it shows. That is seen once the opening is over: where the code typed was the other's own, it has spent the code and holds a key this computer does not, and its connections here are refused `not_paired` until it is paired with |
 | The application stops | a call is canceled wherever it waits, and does not wait its limit out |
 | A send under a limit | is of 2 KiB at most: the limit is on the wait for room, and a larger send could wait past it |
 
@@ -227,6 +227,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | |
 |---|
+| Refusing another device before it is given proof of its code: its uid is in the challenge, which Core's opening reads, and the opening takes no uid to expect |
 | Of the application against the unit, two loads are measured ([the development guide](../plan.md#open-integration-checks)). A sitting that captures the events, the controller's log and what was heard is still to be made |
 | A folder swapped for a link below a root is followed; an open beneath the root that follows nothing would close it |
 | An interface that goes down and up with the same address between two checks is missed; a route-event source would see it |
