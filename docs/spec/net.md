@@ -73,9 +73,9 @@ accepted in:
 |---|---|
 | `<-`, its time | when this program had the bytes that made the message whole |
 | `waited for` | how long it was waiting for them. Near 0, they may have come earlier: a receive is not begun while a reply is being sent, past the one that was waiting when the sending began, so the time is the latest the message can have come |
-| `taken up after` | how long it then waited for the connection: for a reply being sent |
+| `taken up after` | how long it then waited for the connection: for replies being made and sent, and requests before it being taken up |
 | `->`, its time | when the sending of the reply began |
-| `held up for` | how long the reply, its bytes read, had waited for the connection: for the replies before it to be sent |
+| `held up for` | how long the reply, its bytes read, had waited for the connection: for the replies before it to be made and sent |
 | `made in` | how long it was copied and sealed; for one answered at once, all of its answering |
 | `in the socket after` | how long until the system had taken all of it: the time of a copy while there is room, and of the wire and the device's reading when there is none. Its last byte is not on the wire yet |
 | `not taken` | the sending failed; the connection ends. One that is still being sent has no line yet |
@@ -83,12 +83,14 @@ accepted in:
 
 With one request outstanding, from its arrival to its reply's sending is this computer's part,
 and from the reply in the socket to the next request is the wire, the way back and the device's
-turn. With several, `taken up after`, `held up for` and `in the socket after` are waits for the
-wire and the device and no work of this computer's, and the next request may have been sent
-before the reply. A sealed reply says neither its type nor its request: replies go out in the
-order they were made, which need not be the requests'. The lines are in the order they were written, so one may have an
-earlier time than the line above it. Writing them takes time with the connection held, more on
-a slow standard error. What ends a connection has no line.
+turn. With several, `taken up after` and `held up for` are waits for the connection while
+earlier requests are taken up and earlier replies are made and sent: how much of that was this
+computer's is on those replies' own lines, by `made in`, and how much the socket's by `in the
+socket after`. Add those up, and the waits to neither side. The next request may then have been
+sent before the reply. A sealed reply says neither its type nor its request: replies go out in
+the order they were made, which need not be the requests'. The lines are in the order they were
+written, so one may have an earlier time than the line above it. Writing them takes time with
+the connection held, more on a slow standard error. What ends a connection has no line.
 
 ## Converted files
 
