@@ -157,12 +157,12 @@ struct DevicesView: View {
                 Text("Devices").font(.headline)
                 Spacer()
                 Button("Pair…") { pairingWith = selectedDevice }
-                    .disabled(selectedDevice?.address == nil || engine.this.pairing)
+                    .disabled(selectedDevice == nil || engine.this.pairing)
             }
             Table(engine.devices, selection: $selected) {
                 TableColumn("Device") { Text($0.name.isEmpty ? $0.uid : $0.name) }
                 TableColumn("Kind", value: \.kind).width(80)
-                TableColumn("Address") { Text($0.address ?? "") }
+                TableColumn("Address", value: \.address)
                 TableColumn("Heard") { Text($0.heard ? "yes" : "no") }.width(60)
                 TableColumn("Paired") { Text($0.paired ? "yes" : "no") }.width(60)
             }

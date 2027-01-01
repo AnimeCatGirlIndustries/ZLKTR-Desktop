@@ -1,11 +1,9 @@
 # The library on the desktop
 
 **Proposed, but for [Roots](#roots), which are served, and [the scan](#the-scan), whose files are
-shown from memory.** No database or import exists in this repository. What a library is, its tables,
-its keys, its container and how libraries sync are core's
-(`../zlktr-core/docs/spec/tables.md`, `schema.md`, `container.md`, `drive.md`, `sync.md`,
-`library.md` and `../zlktr-core/docs/library-plan.md`, proposals all). This is what the desktop adds
-around them and what it asks core to hold.
+shown from memory.** No database exists in this repository, and every step of one waits for the
+questions in core's `../zlktr-core/docs/spec/library.md`, which says what a library is to be, what
+the owner has answered and the order of work. This is what the desktop adds around it.
 
 ## The split
 
@@ -17,27 +15,8 @@ around them and what it asks core to hold.
 | A track's text: title, artist, album, genre, year, label, remixer, producer, comment, the key's text; its tempo, its rating in stars, its count of plays | core `tags.texts` | built, from ID3v2 in a WAV, an AIFF and an MP3, and from a FLAC's comments |
 | Text ordered the same on every device | core `sortkey` | built |
 | A file's facts, read for a list | core `import` | built |
-| From those facts to a library's rows | core `import` | proposed |
-| New, unchanged, changed, moved, missing | core, the scan's reconciliation | planned |
-| The tables; open and create; the statements; the browse; the write batch | core, a module over SQLite | proposed; nothing of it is built |
-| The database as ops handed over and results taken later | core, the service | planned |
-| Migration, compaction, what is worked out from plays, a drive checked | core, a second module over SQLite | planned |
-| Decoding; a file converted to the engine's rate; the overview and detail waveforms | core `audio.pcm`, `audio.flac`, the module `zlktr_mp3`; `audio.convert`; `audio.waveform` | built |
-| A file served in a deck's page form | core `audio.form_file`, over `audio.form`, `audio.converting` and `audio.form_tags`; the serving and the tracks held are the desktop's ([net.md](net.md#converted-files)) | built |
-| A directory's names, in order and bounded, its pages read from them | core `listing.Window` | built |
-| The tracks as columns | core, the track store | proposed |
-| Walking a root; reading a file's bytes; which thread turns a service; jobs and their progress; drives arriving and leaving; folder access | the desktop | this document |
-
-## The library's form
-
-| Part | Held in | State |
-|---|---|---|
-| Library data: lists, history, sessions, plays, filters | SQLite, one file a library | core's tables, unsettled |
-| Track data | a columnar store that lists refer to by track, read over 9P as any file is | proposed in core (`../zlktr-core/docs/spec/store.md`): an Arrow file held as an entry of core's container. Nothing of it is built |
-
-What follows is written against core's tables as they stand. Where track data moves out of
-SQLite, import still makes it and the service still pages it; what changes is where a row
-of the tracks table comes from, which is core's side of the ops below.
+| The rest of a library | core's `library.md` and what it names | proposed |
+| Walking a root; reading a file's bytes; drives arriving and leaving; folder access | the desktop | this document |
 
 ## Roots
 
@@ -93,8 +72,7 @@ file with no title goes by its name, and a text is kept to the 128 bytes that ar
 | At most 200,000 files | what is past it is not opened, and is said. Files whose folder has another name are let go only at the scan's end, so with near as many held as may be, the next scan takes those that had no room. A file takes about 370 bytes in all, by the process's memory before and after 50,000 of them |
 | A root removed takes its files; one that is away keeps them | |
 
-Nothing is stored, and no row of any table is made: the tables are unsettled in core, and nothing
-here is built on them. A start reads every file again.
+Nothing is stored. A start reads every file again.
 
 Measured on one computer with 50,000 generated files of a few hundred bytes on an external disk,
 a release build with safety: the first scan 10 s, one that reads every file again from the
@@ -110,80 +88,33 @@ deck lists that tree as it is: after the library and `audio`, a row a root, by i
 the music in it. One root is one such row, never passed over by this computer: were its files
 served at `audio/` itself, a second root would change the path of every track.
 
-### With the database
+## Drives (proposed)
 
 | Piece | |
 |---|---|
-| The local library | `library.db` in the application's data directory, opened with a write-ahead log |
-| SQLite | a module of core's package. Wanted with the write-ahead log and with threads, which the service's thread needs; which options it offers a consumer is open in core (`../zlktr-core/docs/library-development.md`, decision 4) |
-| The service | one thread a library open, started by the owner; nothing else calls SQLite. Ops are handed over and results come back as messages |
-| Import | core's function turns what a file said into rows; the owner hands the service a write batch |
-| A scan after the first | core's reconciliation is asked, a file at a time, against the row found for its path |
-| The table a window shows | pages of core's capped copy, read by the ops below |
-
-## Ops asked of the service
-
-The desktop's draft, recorded in core's library plan as a proposal; none is fixed until
-`zlktr-xz` has read it and core's tables are settled.
-
-| Op | Binds | Gives back | Needed by | Bounded |
-|---|---|---|---|---|
-| `facts` | | the library's uid, kind, rev and schema version | both | yes |
-| `page` | a view (the library, or a list's uid); a sort column; a cursor `(value, id)` or an end; forward or back; up to a cap of rows | a capped copy of the browse columns, and the cursor past the last row | both | yes |
-| `find` | a view; a sort; typed text | the cursor of the first row whose sort key begins with it | both | yes |
-| `track` | a track's uid | the row whole, its files, points and grid | both | yes, by the tables' caps |
-| `lists` | a parent list or the top; a cursor; up to a cap | a capped copy of list rows | both | yes |
-| `overviews` | up to a screenful of tracks | where each track's overview lies in its pack; the packs are then read by the asker | both | yes |
-| `files` | a root; a cursor by path; up to a cap | path, size, time and audio key of each file row | a scan | yes |
-| `write` | a batch of rows | the rev it made, and the tables and lists it touched | both | yes, by the batch's cap |
-| `changed` | a rev | the library's rev now, and the tables and lists touched since | both | yes |
-
-Two things only a window needs are not ops of the shared service. They are the desktop's
-own statements, proposed in core's second module over SQLite, with their plans tested as
-every statement's is, and never called on the main thread:
-
-| Statement | Binds | Gives back | Cost |
-|---|---|---|---|
-| `seek` | a view; a sort; a row's ordinal | the cursor at that ordinal, for a jump of the scroll bar | walks the index to the ordinal |
-| `count` | a view | the rows the view shows, for the scroll bar's length | walks the index |
-
-Text search across every field is likewise the desktop's own: an index in a file of its
-own.
-
-## Drives
-
-| Piece | |
-|---|---|
-| Arriving and leaving | `Host.volumes` tells the owner; a volume with `.zlktr/library.db` is a library, opened with a rollback journal, never the write-ahead log, with a service thread of its own |
-| Preparing | the desktop creates the library at core's schema version, writes each audio file whole by core's rule for a file on a drive, then its rows, then its assets into core's container |
+| Arriving and leaving | `Host.volumes` tells the owner. What makes a volume a library is core's `drive.md` |
+| Preparing | each audio file by core's rule for a file added to a drive, and then what names it |
 | File names | written to a drive exactly as read |
 | The platform's litter | passed over by the scan; a prepared drive is marked not to be indexed ([macos.md](macos.md)) |
-| Ejecting | every service on the drive closed and its files synced before the platform is asked to unmount |
-| Migration | a drive is migrated up only by a desktop holding it, never down; a higher major version is refused by core's word |
+| Ejecting | everything open on the drive closed and synced before the platform is asked to unmount |
 
-## Sync, the deck view and the snapshot
+## A list put on a drive, and what comes back (proposed)
 
 | Piece | |
 |---|---|
-| Syncing a list to a drive | copies its tracks and their rows. It is one operation with one set of rules and one result, whether the drive is mounted on this computer or is in a controller on the network. Only the transport differs: file calls and the drive's own service here, 9P there. The mounted path is many times faster |
-| The deck view | what this computer serves a controller to browse is the lists marked for decks, not the whole library: a controller holds a remote library in a fixed reservation smaller than a large library |
-| A snapshot | what is taken from a drive in a controller so that nothing on it is lost: its plays and sessions as rows merged into the local library, a consistent copy of its `library.db`, its `deck.conf`, and a listing of audio the local library lacks. A controller's diagnostic files are not in it |
-
-The sync is written once against a destination that takes whole files and row batches;
-a mounted drive and a controller are its two implementations.
+| A list put on a drive | copies its tracks and what the library says of them: one operation with one result, whether the drive is mounted here or is in a controller on the network. The mounted path is many times faster |
+| What a controller browses of this computer | the lists marked for decks, not the whole library |
+| What is taken back from a drive | its plays and sessions, a consistent copy of its `library.db`, its `deck.conf`, and a listing of audio this computer lacks. A controller's diagnostic files are not in it |
 
 ## Open
 
 | |
 |---|
 | All of it but the roots, the scan and the files table is unbuilt |
-| Core's tables are unsettled, and every step waits on them: the questions are the open ones in core's library plan |
 | An MP3 has no audio key until core defines its region |
-| The track store is a proposal in core; its tables may change shape with it |
-| "Snapshot" also names the portable copy of a library a device serves in core's specs; the two are to be named apart or made one, in core |
 | Whether a file core refuses (mono, 32-bit, float, M4A) is listed in a library at all |
 | Musical key: core asks the desktop to propose the stored cases |
-| The merge rules of a sync, tags as a DJ's own labels, and how a session with no date is dated are proposals nobody has confirmed (core's O8) |
 | Watching a root for changes between scans |
 | A sandboxed application needs a stored permission a root; whether to sandbox is open ([macos.md](macos.md)) |
+| A window's scroll bar needs how many rows a list has and a row by its place. Core's proposed queries give neither: they go from a key, with no offset and no total (`tree.md`, `schema.md`) |
 | Analysis (tempo, grid, key) exists nowhere |

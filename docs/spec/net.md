@@ -189,7 +189,7 @@ its own.
 | The interface is checked at most a second apart | a change withdraws the announcement where it can, closes the socket, joins again and announces the new address under the same uid and port |
 | A failed attempt | closes its socket and is tried again after 1, 2, 4, 8, 16, then 30 s; the delay resets after a minute announced |
 | Discovery never disturbs serving | the listener, connections, the uid and the keys kept outlive every discovery failure |
-| IPv4 only | as a controller announces and connects today |
+| IPv4 only | as core's `discovery.md` has it |
 
 ## Tests
 
@@ -214,7 +214,7 @@ tracks ([the development guide](../plan.md#open-integration-checks)).
 
 | Change | |
 |---|---|
-| What is served is the library | `lib/<uid>/` gains what core's `tree.md` gives a library when core has it; what a controller browses is the deck view ([library.md](library.md)) |
+| What is served is the library | `lib/<uid>/` gains what core's `tree.md` gives a library when core has it; what a controller browses is the lists marked for decks ([library.md](library.md#a-list-put-on-a-drive-and-what-comes-back-proposed)) |
 | A track is loaded onto a controller's deck from here | by writing to the controller's `/dev`-like tree, which exposes its decks and controls as files. Allowed for a paired controller, refused by the controller on a locked or heard deck, and a setting here turns it off |
 
 Agreed with core and `zlktr-xz`, built when the controller's side is:

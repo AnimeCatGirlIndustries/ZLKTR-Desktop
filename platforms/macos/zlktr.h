@@ -97,8 +97,8 @@ typedef struct {
     uint16_t kind_len;
     char name[ZL_NAME_MOST];
     uint16_t name_len;
-    uint8_t address[4];
-    uint16_t port; /* 0 when it is not known where the device is */
+    uint8_t address[4]; /* where discovery last heard it, with its port */
+    uint16_t port;
     bool heard;
     bool paired;
 } ZlDevice;

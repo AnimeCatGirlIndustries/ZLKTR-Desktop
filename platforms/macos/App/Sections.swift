@@ -149,8 +149,8 @@ struct Device: Equatable, Identifiable {
     var uid: String
     var kind: String
     var name: String
-    /// Where it is reached; nil when that is not known.
-    var address: String?
+    /// Where discovery last heard it, with its port.
+    var address: String
     var heard: Bool
     var paired: Bool
 
@@ -160,7 +160,7 @@ struct Device: Equatable, Identifiable {
         uid = text(c.uid, ZL_UID_DIGITS)
         kind = text(c.kind, c.kind_len)
         name = text(c.name, c.name_len)
-        address = c.port == 0 ? nil : "\(ZLKTR.address(c.address)):\(c.port)"
+        address = "\(ZLKTR.address(c.address)):\(c.port)"
         heard = c.heard
         paired = c.paired
     }

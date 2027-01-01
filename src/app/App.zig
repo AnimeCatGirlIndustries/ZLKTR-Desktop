@@ -68,11 +68,11 @@ const Message = union(enum) {
 /// A device the owner knows of: one discovery heard. One paired with stays when it is no longer heard.
 const Known = struct {
     uid: Uid,
-    kind: core.discovery.Kind = .other,
-    name: State.Name = .{},
-    address: ?[4]u8 = null,
-    port: u16 = 0,
-    heard: bool = false,
+    kind: core.discovery.Kind,
+    name: State.Name,
+    address: [4]u8,
+    port: u16,
+    heard: bool,
 };
 
 /// What the owner is at that may take as long as something outside takes: said when a stop
@@ -794,19 +794,18 @@ fn devicesAre(self: *App, table: *const Report.Devices) void {
     };
     for (table) |entry| if (entry) |peer| {
         const slot = self.slotFor(peer.uid) orelse continue;
-        const was_heard = if (slot.*) |k| k.heard and k.address != null else false;
+        const was_heard = if (slot.*) |k| k.heard else false;
         slot.* = .{
             .uid = peer.uid,
             .kind = peer.kind,
             .name = State.Name.of(peer.nameText()).?,
-            .address = peer.address4,
+            .address = peer.address,
             .port = peer.port,
             .heard = true,
         };
         if (!was_heard) {
-            if (peer.address4) |a| {
-                self.say("heard {s} \"{s}\" {s} at {d}.{d}.{d}.{d}:{d}", .{ @tagName(peer.kind), peer.nameText(), &peer.uid.text(), a[0], a[1], a[2], a[3], peer.port });
-            } else self.say("heard {s} \"{s}\" {s}, with no IPv4 address", .{ @tagName(peer.kind), peer.nameText(), &peer.uid.text() });
+            const a = peer.address;
+            self.say("heard {s} \"{s}\" {s} at {d}.{d}.{d}.{d}:{d}", .{ @tagName(peer.kind), peer.nameText(), &peer.uid.text(), a[0], a[1], a[2], a[3], peer.port });
         }
     };
     self.forgetUnreachable();
@@ -830,7 +829,7 @@ fn forgetUnreachable(self: *App) void {
 /// Where a device is reached: where discovery last heard it.
 fn where(self: *App, uid: Uid) ?Io.net.IpAddress {
     for (self.known) |slot| if (slot) |k| if (k.uid == uid) {
-        return .{ .ip4 = .{ .bytes = k.address orelse return null, .port = k.port } };
+        return .{ .ip4 = .{ .bytes = k.address, .port = k.port } };
     };
     return null;
 }
@@ -912,8 +911,8 @@ fn publish(self: *App) void {
             .uid = k.uid,
             .kind = k.kind,
             .name = k.name,
-            .address = k.address orelse @splat(0),
-            .port = if (k.address != null) k.port else 0,
+            .address = k.address,
+            .port = k.port,
             .heard = k.heard,
             .paired = self.shared.keyFor(k.uid) != null,
         };

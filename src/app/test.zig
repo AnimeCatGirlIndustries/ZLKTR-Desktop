@@ -153,7 +153,7 @@ const Shell = struct {
     /// A controller heard on this computer at a port, as discovery tells of one.
     fn hearController(self: *Shell, port: u16) !void {
         var table: Report.Devices = @splat(null);
-        table[0] = .{ .uid = controller_uid, .kind = .deck, .address4 = .{ 127, 0, 0, 1 }, .port = port, .until_ns = 0 };
+        table[0] = .{ .uid = controller_uid, .kind = .deck, .address = .{ 127, 0, 0, 1 }, .port = port, .until_ns = 0 };
         self.app.shared.sink.tell(.{ .devices = table });
         try self.hear("heard deck \"\" 00000000000012ab at 127.0.0.1:");
     }
@@ -794,7 +794,7 @@ const Air = struct {
     fn quiet() !void {
         // Its uid and port are not the application's, so that one taken for the other shows.
         deck = try .init(.{ .uid = controller_uid, .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = 5641 });
-        deck.addressesAre(.{ .v4 = .{ 192, 0, 2, 30 } }, 0);
+        deck.addressIs(.{ 192, 0, 2, 30 }, 0);
     }
 
     /// The test's `Io`, with a datagram sent heard by the deck instead.

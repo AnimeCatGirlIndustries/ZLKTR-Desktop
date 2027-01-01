@@ -3,7 +3,8 @@
 Built: the application's owner with its commands, published state and events
 ([spec/app.md](spec/app.md)), the network ([spec/net.md](spec/net.md)), and two shells
 ([spec/shell.md](spec/shell.md)): the macOS window and the headless one; of the library, the
-scan and the table of files. **Proposed**: the rest of the library, and playback. What is built and what is next is [plan.md](plan.md)'s to say.
+scan and the table of files. **Proposed**: the rest of the library, and playback. What is built
+and what is next is [plan.md](plan.md)'s to say.
 
 ## What the application is for
 
@@ -41,7 +42,7 @@ platforms/posix        socket options and interface facts std.Io does not carry
 ────────────────────── shell contract: post a command, be woken, read a section
 src/main.zig           the headless program's entry: std.Io, the allocator, the App, the shell
 src/app                the application: the owner, the network, the scan and the files table
-────────────────────── core's modules, by path
+────────────────────── core's package, by commit and hash
 zlktr_core             types, codecs and machines: no I/O, no clock, no allocation of its own
 ```
 
@@ -59,10 +60,10 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 | 9P | the codec, pairing, the client and server machines, the link and its seal, the pairs table | sockets, a task a connection, the tree's nodes over this computer's files |
 | Discovery | the mDNS codec, the records, the machine that announces, answers and keeps the devices heard | the socket and its join, the interface's facts, retry |
 | A file's audio | the header readers, a track's text from its tags, Serato's data, the audio key, the decoders | opening the file and handing bytes over |
-| The library (proposed, but for the scan and the files table) | the tables, open and create, the statements, the browse, the write batch, the service; import's mapping from a file's facts to its rows; the scan's reconciliation; the container | the walk of a root, which thread turns each library's service, the jobs and their progress, drives appearing and leaving |
+| The library | a file's facts read for a list; the rest is proposed in its `docs/spec/library.md` | the scan and the files table; drives appearing and leaving, proposed |
 | Sorting text | the sort key | |
 | Playback | the resampler, the decoders, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean, the deck's step, state and commands | nothing yet: playback is Core's to specify for every program |
-| The deck's screen | drawing as a list of commands (`draw`) and the screen as data (`scene`) | a display for it, when a deck runs here |
+| The deck's screen | drawing as a list of commands (`draw`) and the screen as data (`scene`) | nothing yet |
 | What a person sees | | every window |
 
 Core's state for each row is in `../zlktr-core/docs/plan.md`; what the desktop waits on is

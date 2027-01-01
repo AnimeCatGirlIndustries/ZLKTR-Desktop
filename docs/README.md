@@ -11,11 +11,11 @@ library and drive sync.
 | The application: its owner, the commands a shell posts, the state it reads | [spec/app.md](spec/app.md) |
 | A shell: the contract every platform meets, the macOS shell, the headless shell | [spec/shell.md](spec/shell.md) |
 | The network: serving, discovery, pairing, connections | [spec/net.md](spec/net.md) |
-| The library on the desktop: roots, the scan, what is asked of core, drives | [spec/library.md](spec/library.md) |
+| The library on the desktop: roots, the scan, the files table, drives | [spec/library.md](spec/library.md) |
 | macOS: the bundle, the build, permissions, signing, file names | [spec/macos.md](spec/macos.md) |
 
-The shared specifications (the tables, the record layouts, the device tree, 9P, pairing,
-discovery, the container, sync) are `../zlktr-core/docs/spec/`. Nothing here repeats them.
+The shared specifications (the library, the device tree, 9P, pairing, discovery) are
+`../zlktr-core/docs/spec/`. Nothing here repeats them.
 
 ## Words
 

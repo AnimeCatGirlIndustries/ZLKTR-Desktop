@@ -1,7 +1,7 @@
 //! This computer serving folders of audio to controllers over 9P, and taking
 //! the plays they report (docs/spec/net.md). No file served is written.
 //!
-//!     /device                         core's Device record: uid, kind, name, program
+//!     /device                         core's Device record: uid, kind, name, program, connections free
 //!     /ctl                            core's commands, written: a play (`Plays.zig`)
 //!     /lib/<library>/audio/           this computer's one library: a folder a root served
 //!     /lib/<library>/audio/<root>/<path>  the root's files and folders
@@ -247,8 +247,7 @@ pub const Shared = struct {
     }
 
     /// The tree's `device` file: core's `Device` record, made when asked so that it says
-    /// the connections this server would take now (docs/spec/tree.md, `device`). The tree
-    /// versions nothing yet and takes no rows, as the deck's says.
+    /// the connections this server would take now (docs/spec/tree.md, `device`).
     fn device(self: *Shared, buffer: []u8) []const u8 {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
@@ -257,11 +256,6 @@ pub const Shared = struct {
             .kind = .desktop,
             .name = self.name_bytes[0..self.name_len],
             .program = "zlktr",
-            .tree_version = 0,
-            .schema_version = 0,
-            .batch_rows = 0,
-            .changes_rows = 0,
-            .write_ahead_ms = 0,
             .connections_free = @intCast(connections_most -| self.live),
         };
         return d.encode(buffer) catch unreachable; // `device_most` holds a name of 32 bytes and the program

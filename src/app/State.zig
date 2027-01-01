@@ -106,7 +106,7 @@ pub const Device = struct {
     uid: core.ids.Uid = .from(0),
     kind: core.discovery.Kind = .other,
     name: Name = .{},
-    /// Where it is reached, when known: port 0 when not.
+    /// Where discovery last heard it.
     address: [4]u8 = @splat(0),
     port: u16 = 0,
     /// Its announcement stands now.

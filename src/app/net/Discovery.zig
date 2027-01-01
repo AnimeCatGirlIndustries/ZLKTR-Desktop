@@ -3,9 +3,8 @@
 //! here, what is the desktop's: the socket and its join, the interface and its address,
 //! the check of a datagram's interface, the delay before an answer, and the retry after a
 //! failed attempt. What happens is reported (`Report.zig`), never printed. A multicast
-//! failure must not discard the 9P listener,
-//! identity, retained keys or an active stream. IPv4 only for now: the deck announces and
-//! listens over IPv4 alone today (zlktr-core docs/spec/discovery.md).
+//! failure must not discard the 9P listener, identity, retained keys or an active stream.
+//! IPv4 only, as zlktr-core's docs/spec/discovery.md has it.
 const std = @import("std");
 const Io = std.Io;
 const Report = @import("Report.zig");
@@ -147,10 +146,10 @@ fn attempt(io: Io, machine: *Machine, preferred: *?[4]u8, network: anytype, sink
     stage.* = .opening;
     const socket = try network.open(io, selected);
     defer network.close(io, socket);
-    machine.addressesAre(.{ .v4 = selected.address }, machineNs(network.now(io)));
+    machine.addressIs(selected.address, machineNs(network.now(io)));
     // The devices heard belong to this link: let go when the attempt ends, after the goodbye.
     defer {
-        machine.addressesAre(.{}, machineNs(network.now(io)));
+        machine.addressIs(null, machineNs(network.now(io)));
         if (machine.changed()) publish(machine, sink);
     }
     var out: [mdns.datagram_most]u8 = undefined;
@@ -493,7 +492,7 @@ test "a deck's question is answered after the hold, and a deck's announcement is
     const io = t.io;
     // a port that is not this computer's own, so that one taken for the other shows
     var deck = try Machine.init(.{ .uid = .from(0x77), .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = 5641 });
-    deck.addressesAre(.{ .v4 = .{ 192, 0, 2, 30 } }, 0);
+    deck.addressIs(.{ 192, 0, 2, 30 }, 0);
     var machine = try Machine.init(test_announced);
     var said: Recorder = .{};
     var fake: Fake = .{ .deck = &deck };
@@ -503,6 +502,6 @@ test "a deck's question is answered after the hold, and a deck's announcement is
     const heard = said.device(.from(0x77)).?;
     try t.expectEqual(core.discovery.Kind.deck, heard.kind);
     try t.expectEqualStrings("XZ", heard.nameText());
-    try t.expectEqual([4]u8{ 192, 0, 2, 30 }, heard.address4.?);
+    try t.expectEqual([4]u8{ 192, 0, 2, 30 }, heard.address);
     try t.expectEqual(@as(u16, 5641), heard.port);
 }
