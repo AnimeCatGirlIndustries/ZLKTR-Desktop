@@ -1771,6 +1771,41 @@ test "a folder that the system gives no handle for is refused, and opens once th
     }
 }
 
+test "as many requests as a connection holds are taken while as many given up still have their tasks" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    const conn = try gpa.create(Serve.Host.Conn);
+    defer gpa.destroy(conn);
+    const host = try gpa.create(Serve.Host);
+    defer gpa.destroy(host);
+    const scratch = try gpa.alloc(u8, Serve.Host.scratch_bytes);
+    defer gpa.free(scratch);
+    conn.init(io, undefined, host, null);
+    host.init(&folder.shared, conn, scratch);
+    defer host.deinit();
+    var qids: [ninep.protocol.max_walk_names]ninep.protocol.Qid = undefined;
+    const none: ninep.server.Token = .{ .slot = 0, .generation = 0 };
+    const peer: ninep.server.Peer = .{ .client = .from(1), .proved = .code, .binding = @splat(0) };
+    const library = host.attach(&folder.shared.library_text, peer, none).done.node;
+    const audio = host.walk(library, library, &.{ "audio", "Music" }, &qids, none).done.node;
+
+    // no task ends while the lock is held
+    const held = 8;
+    var taken: usize = 0;
+    conn.lock();
+    for (0..2 * held) |i| {
+        const token: ninep.server.Token = .{ .slot = @intCast(i % held), .generation = @intCast(i / held) };
+        taken += @intFromBool(host.walk(library, audio, &.{"song.wav"}, &qids, token) == .pending);
+        if (i < held) host.forget(token);
+    }
+    conn.unlock();
+    try host.workers.await(io);
+    try testing.expectEqual(2 * held, taken);
+}
+
 test "two opens of one fid outstanding together leave it one: what the later to finish made is let go, of a converted file and of a folder" {
     const io = testing.io;
     const gpa = testing.allocator;
