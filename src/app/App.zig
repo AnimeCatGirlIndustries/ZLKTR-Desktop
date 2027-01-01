@@ -496,7 +496,7 @@ fn openToAdd(self: *App, path: State.Path) Io.Cancelable!void {
 
 fn notAdded(self: *App, why: anyerror, path: *const State.Path) void {
     var line: Line = .{};
-    line.len = @intCast(State.words(&line.bytes, "cannot add: {s}, {s}", .{ @errorName(why), path.slice() }).len);
+    State.write(&line, "cannot add: {s}, {s}", .{ @errorName(why), path.slice() });
     _ = self.hand(.{ .adding = .{ .refused = line } });
 }
 
@@ -715,7 +715,7 @@ fn quietServing(self: *App) void {
 /// The settings that are there are not to be saved over in this run: why, said and published.
 fn keepsNothing(self: *App, comptime format: []const u8, args: anytype) void {
     self.saves = false;
-    self.unkept.len = @intCast(State.words(&self.unkept.bytes, format, args).len);
+    State.write(&self.unkept, format, args);
     self.say("settings: {s}", .{self.unkept.slice()});
 }
 
@@ -723,9 +723,9 @@ fn keep(self: *App) void {
     if (!self.saves) return self.say("settings not kept: {s}", .{self.unkept.slice()});
     const before = self.at(.keeping_settings);
     defer _ = self.at(before);
-    self.unkept.len = 0;
+    self.unkept = .{};
     Store.save(self.io, self.host.data, &self.kept) catch |e| {
-        self.unkept.len = @intCast(State.words(&self.unkept.bytes, Store.file_name ++ " was not written: {s}. What is set since is lost when this run ends", .{if (e == error.TooLong) "it would be longer than 16 KiB, its comments and wrong lines counted" else @errorName(e)}).len);
+        State.write(&self.unkept, Store.file_name ++ " was not written: {s}. What is set since is lost when this run ends", .{if (e == error.TooLong) "it would be longer than 16 KiB, its comments and wrong lines counted" else @errorName(e)});
         self.say("settings not kept: {s}", .{self.unkept.slice()});
     };
 }
@@ -738,7 +738,7 @@ fn pair(self: *App, uid: Uid, address: Io.net.IpAddress, code: @FieldType(@Field
         error.Canceled => return error.Canceled,
         error.Failed => {
             var line: Line = .{};
-            line.len = @intCast(State.words(&line.bytes, "pairing failed: {s}", .{why}).len);
+            State.write(&line, "pairing failed: {s}", .{why});
             _ = self.hand(.{ .pairing_over = .{ .failed = line } });
             return;
         },

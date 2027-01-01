@@ -66,14 +66,14 @@ pub const Place = struct {
     dir: Io.Dir,
     rel: []const u8,
 
-    /// What tells one place from another, as one text: the uid's text, then the path.
-    fn name(self: Place, buffer: *[name_most]u8) []const u8 {
-        buffer[0..core.ids.Uid.text_bytes].* = self.root.text();
-        @memcpy(buffer[core.ids.Uid.text_bytes..][0..self.rel.len], self.rel);
-        return buffer[0 .. core.ids.Uid.text_bytes + self.rel.len];
+    /// What tells one place from another, as one text: the root's uid's, then the path.
+    pub fn nameOf(buffer: *[name_most]u8, root: core.ids.Uid, rel: []const u8) []const u8 {
+        buffer[0..core.ids.Uid.text_bytes].* = root.text();
+        @memcpy(buffer[core.ids.Uid.text_bytes..][0..rel.len], rel);
+        return buffer[0 .. core.ids.Uid.text_bytes + rel.len];
     }
 
-    const name_most = core.ids.Uid.text_bytes + core.constants.files.path_bytes;
+    pub const name_most = core.ids.Uid.text_bytes + core.constants.files.path_bytes;
 };
 
 /// A converted file before it is made: its size, and what is written of it.
@@ -113,7 +113,7 @@ pub fn versionOf(st: Io.File.Stat) u32 {
 pub fn plan(self: *Cache, place: Place, st: Io.File.Stat, opened: ?Io.File) error{OutOfMemory}!?Plan {
     const key: Key = .of(st);
     var buffer: [Place.name_most]u8 = undefined;
-    const named = place.name(&buffer);
+    const named = Place.nameOf(&buffer, place.root, place.rel);
     {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
@@ -194,9 +194,10 @@ fn planOf(self: *Cache, file: Io.File, st: Io.File.Stat) error{ OutOfMemory, Rea
 /// One converted file, whole or being made.
 pub const Track = struct {
     cache: *Cache,
-    /// Its place (`Place.name`), and the source's facts it was made of.
+    /// Its place (`Place.nameOf`).
     name: []u8,
     key: Key,
+    /// The source's at the open that made it, and what a stat of the open file gives.
     facts: Io.File.Stat,
     plan: Plan,
     /// The file's bytes, all of its size: made from the front, `made` of them so far.
@@ -208,11 +209,6 @@ pub const Track = struct {
     used: u64,
     /// The source, until the conversion ends.
     file: ?Io.File,
-
-    /// The source's facts at the open that made it: a stat of the open file gives these.
-    pub fn stat(self: *const Track) Io.File.Stat {
-        return self.facts;
-    }
 
     pub fn size(self: *const Track) u64 {
         return self.bytes.len;
@@ -248,7 +244,7 @@ pub const Track = struct {
 pub fn open(self: *Cache, place: Place, st: Io.File.Stat, planned: Plan, file: Io.File) ?*Track {
     const key: Key = .of(st);
     var buffer: [Place.name_most]u8 = undefined;
-    const named = place.name(&buffer);
+    const named = Place.nameOf(&buffer, place.root, place.rel);
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     self.tick += 1;

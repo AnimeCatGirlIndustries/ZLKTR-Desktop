@@ -140,6 +140,24 @@ pub fn words(buffer: []u8, comptime format: []const u8, args: anytype) []const u
     return buffer[0 .. at + cut_mark.len];
 }
 
+/// The same as a text held in a value, in place of what it held.
+pub fn write(text: anytype, comptime format: []const u8, args: anytype) void {
+    text.* = .{};
+    const len = words(&text.bytes, format, args).len;
+    @memset(text.bytes[len..], 0);
+    text.len = @intCast(len);
+}
+
+test "a text written over a longer one, or cut, equals one written anew" {
+    const t = std.testing;
+    var text: Text(10) = .{};
+    write(&text, "{s}", .{"a longer"});
+    write(&text, "{s}", .{"short"});
+    try t.expectEqual(Text(10).of("short").?, text);
+    write(&text, "{s}", .{"012345é789a"});
+    try t.expectEqual(Text(10).of("012345…").?, text);
+}
+
 test "words longer than their room end in a mark, cut between characters" {
     const t = std.testing;
     var room: [10]u8 = undefined;

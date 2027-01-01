@@ -7,6 +7,7 @@
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
+const Place = @import("net/Converted.zig").Place;
 const State = @import("State.zig");
 
 const Files = @This();
@@ -76,7 +77,7 @@ const Row = struct {
     /// `makeKey`: rows are in the order of these, then of their names.
     key: [key_most]u8 = undefined,
     key_len: u8 = 0,
-    /// The root's uid as text and then the path below the root: its name in `by_path`. The
+    /// The root's uid as text and then the path below the root: its name in `by_path` (`Place.nameOf`). The
     /// texts of `facts` lie after it.
     name: []const u8,
     bytes: []u8,
@@ -96,9 +97,6 @@ const Row = struct {
 };
 
 const key_most = core.sortkey.max_bytes;
-/// What is kept of a text: as much as is shown.
-const text_most = State.Files.Shown.max;
-const name_most = Uid.text_bytes + core.constants.files.path_bytes;
 
 pub fn init(io: Io, gpa: std.mem.Allocator) Files {
     return .{ .io = io, .gpa = gpa };
@@ -110,7 +108,8 @@ pub fn deinit(self: *Files) void {
     self.by_path.deinit(self.gpa);
 }
 
-/// A scan of a root begins, in place of any under way: its number, from 1. The files known of the root stay as they are.
+/// A scan of a root begins, in place of any under way: its number, from 1. The files known of
+/// the root stay as they are.
 pub fn begin(self: *Files, uid: Uid, name: State.RootName) u32 {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
@@ -159,37 +158,15 @@ pub fn met(self: *Files, scan: u32, uid: Uid, path: []const u8, version: Version
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     _ = self.current(scan, uid) orelse return null;
-    var buffer: [name_most]u8 = undefined;
-    const row = self.by_path.get(nameOf(&buffer, uid, path)) orelse return if (self.order.items.len >= self.most) .no_room else .new;
+    var buffer: [Place.name_most]u8 = undefined;
+    const row = self.by_path.get(Place.nameOf(&buffer, uid, path)) orelse return if (self.order.items.len >= self.most) .no_room else .new;
     row.scan = scan;
     return if (row.version != null and std.meta.eql(row.version.?, version)) .known else .new;
 }
 
-/// A file as it was read, in place of what was known at its path. False when the scan is no
-/// longer the root's.
-pub fn put(self: *Files, scan: u32, uid: Uid, path: []const u8, version: Version, facts: Facts) error{ OutOfMemory, Full }!bool {
-    return self.keep(scan, uid, path, version, facts);
-}
-
-/// A file that could not be read: what was known at its path stays, with the word for it.
-pub fn unread(self: *Files, scan: u32, uid: Uid, path: []const u8) error{ OutOfMemory, Full }!bool {
-    {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        _ = self.current(scan, uid) orelse return false;
-        var buffer: [name_most]u8 = undefined;
-        if (self.by_path.get(nameOf(&buffer, uid, path))) |row| {
-            row.scan = scan;
-            row.version = null;
-            row.facts.refusal = .read_failed;
-            self.changes += 1;
-            return true;
-        }
-    }
-    return self.keep(scan, uid, path, null, .{ .refusal = .read_failed });
-}
-
-fn keep(self: *Files, scan: u32, uid: Uid, path: []const u8, version: ?Version, facts: Facts) error{ OutOfMemory, Full }!bool {
+/// A file as it was read, in place of what was known at its path, or of no version when it could
+/// not be. False when the scan is no longer the root's.
+pub fn put(self: *Files, scan: u32, uid: Uid, path: []const u8, version: ?Version, facts: Facts) error{ OutOfMemory, Full }!bool {
     const row = try self.create(uid, path, version, facts);
     errdefer self.destroy(row);
     row.scan = scan;
@@ -213,6 +190,24 @@ fn keep(self: *Files, scan: u32, uid: Uid, path: []const u8, version: ?Version, 
     self.by_path.putAssumeCapacityNoClobber(row.name, row);
     self.changes += 1;
     return true;
+}
+
+/// A file that could not be read: what was known at its path stays, with the word for it.
+pub fn unread(self: *Files, scan: u32, uid: Uid, path: []const u8) error{ OutOfMemory, Full }!bool {
+    {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        _ = self.current(scan, uid) orelse return false;
+        var buffer: [Place.name_most]u8 = undefined;
+        if (self.by_path.get(Place.nameOf(&buffer, uid, path))) |row| {
+            row.scan = scan;
+            row.version = null;
+            row.facts.refusal = .read_failed;
+            self.changes += 1;
+            return true;
+        }
+    }
+    return self.put(scan, uid, path, null, .{ .refusal = .read_failed });
 }
 
 /// A scan met every name of its root but what lies below the folders of `unread_folders`: a file
@@ -271,19 +266,15 @@ fn show(self: *Files, row: *const Row, into: *State.File) void {
         .bits = facts.bits,
         .rating = facts.rating,
     };
-    set(&into.title, "{s}", .{if (facts.title.len != 0) facts.title else file});
-    set(&into.artist, "{s}", .{facts.artist});
-    set(&into.album, "{s}", .{facts.album});
-    set(&into.file, "{s}", .{file});
+    State.write(&into.title, "{s}", .{if (facts.title.len != 0) facts.title else file});
+    State.write(&into.artist, "{s}", .{facts.artist});
+    State.write(&into.album, "{s}", .{facts.album});
+    State.write(&into.file, "{s}", .{file});
     const root = self.found(row.root).?;
     const folder = std.fs.path.dirnamePosix(row.path()) orelse "";
-    set(&into.folder, "{s}{s}{s}", .{ root.name.slice(), if (folder.len != 0) "/" else "", folder });
-    if (facts.format) |format| set(&into.format, "{s}", .{@tagName(format)});
-    if (facts.refusal) |refusal| set(&into.refusal, "{s}", .{@tagName(refusal)});
-}
-
-fn set(text: anytype, comptime format: []const u8, args: anytype) void {
-    text.len = @intCast(State.words(&text.bytes, format, args).len);
+    State.write(&into.folder, "{s}{s}{s}", .{ root.name.slice(), if (folder.len != 0) "/" else "", folder });
+    if (facts.format) |format| State.write(&into.format, "{s}", .{@tagName(format)});
+    if (facts.refusal) |refusal| State.write(&into.refusal, "{s}", .{@tagName(refusal)});
 }
 
 // ---- with the lock held
@@ -369,26 +360,22 @@ fn textKey(row: *Row, text: []const u8) void {
 
 // ---- a row's memory
 
-fn nameOf(buffer: *[name_most]u8, uid: Uid, path: []const u8) []const u8 {
-    buffer[0..Uid.text_bytes].* = uid.text();
-    @memcpy(buffer[Uid.text_bytes..][0..path.len], path);
-    return buffer[0 .. Uid.text_bytes + path.len];
-}
-
 fn create(self: *Files, uid: Uid, path: []const u8, version: ?Version, facts: Facts) error{OutOfMemory}!*Row {
-    var cut: [3][text_most]u8 = undefined;
+    // what is kept of a text is as much as is shown
+    var cut: [3]State.Files.Shown = undefined;
     var texts: [3][]const u8 = .{ facts.title, facts.artist, facts.album };
     var total = Uid.text_bytes + path.len;
     for (&texts, &cut) |*text, *room| {
-        text.* = State.words(room, "{s}", .{text.*});
+        State.write(room, "{s}", .{text.*});
+        text.* = room.slice();
         total += text.len;
     }
     const row = try self.gpa.create(Row);
     errdefer self.gpa.destroy(row);
     const bytes = try self.gpa.alloc(u8, total);
-    var name: [name_most]u8 = undefined;
+    var name: [Place.name_most]u8 = undefined;
     var at: usize = 0;
-    const parts: [4][]const u8 = .{ nameOf(&name, uid, path), texts[0], texts[1], texts[2] };
+    const parts: [4][]const u8 = .{ Place.nameOf(&name, uid, path), texts[0], texts[1], texts[2] };
     var held: [4][]const u8 = undefined;
     for (parts, &held) |part, *into| {
         @memcpy(bytes[at..][0..part.len], part);

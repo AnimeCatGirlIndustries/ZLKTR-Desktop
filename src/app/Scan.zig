@@ -236,7 +236,7 @@ fn folderUnread(self: *Scan, path: []const u8) error{OutOfMemory}!void {
 }
 
 fn sayUnread(self: *Scan, path: []const u8) void {
-    if (self.said.unread == 0) self.said.first_unread.len = @intCast(State.words(&self.said.first_unread.bytes, "{s}", .{path}).len);
+    if (self.said.unread == 0) State.write(&self.said.first_unread, "{s}", .{path});
     self.said.unread += 1;
 }
 
