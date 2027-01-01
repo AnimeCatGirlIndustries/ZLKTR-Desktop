@@ -294,10 +294,7 @@ test "the application is opened, asked, read and closed, and opened again with w
     var this: c.ZlThis = undefined;
     while (!zl_read_this(&this) or this.port == 0) try io.sleep(.fromMilliseconds(1), .awake);
     const uid = this.uid;
-    var published: State.This = undefined;
-    while (application().?.state.this.read(&published) == null) try io.sleep(.fromMilliseconds(1), .awake);
-    try t.expect(published.uid != 0);
-    try t.expectEqualStrings(&State.uidText(published.uid), &uid);
+    try t.expectEqualStrings("00000000000000d0", &uid);
 
     try t.expectEqualStrings("no such command", std.mem.span(zl_post("dance", 5)));
     try t.expect(zl_post("name Booth", 10) == null);

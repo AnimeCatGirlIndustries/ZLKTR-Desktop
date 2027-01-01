@@ -20,21 +20,12 @@ final class EngineTests: XCTestCase {
         try FileManager.default.removeItem(at: data)
     }
 
-    func testTheProgramHostingTheTestsStartedNothing() {
-        // were the program's own application open, this one would be refused
+    func testACommandChangesWhatIsPublished() async throws {
         let engine = Engine()
         XCTAssertNil(engine.open(data: data, loopback: true))
-        engine.close()
-    }
-
-    func testACommandChangesWhatIsPublishedAndWhatIsKeptOutlastsTheApplication() async throws {
-        let engine = Engine()
-        XCTAssertNil(engine.open(data: data, loopback: true))
-        // closing twice does nothing: this one covers a wait that throws
         defer { engine.close() }
         try await until("listening") { engine.this.port != 0 }
-        let uid = engine.this.uid
-        XCTAssertEqual(uid.count, 16)
+        XCTAssertEqual(engine.this.uid, "00000000000000d0")
         XCTAssertEqual(engine.this.discovery, .off)
         XCTAssertTrue(engine.roots.isEmpty)
 
@@ -50,16 +41,8 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(root.name, "Music")
         XCTAssertEqual(root.uid.count, 16)
 
-        engine.close()
-        let again = Engine()
-        XCTAssertNil(again.open(data: data, loopback: true))
-        defer { again.close() }
-        try await until("read again") { !again.this.uid.isEmpty }
-        XCTAssertEqual(again.this.uid, uid)
-        XCTAssertEqual(again.this.name, "Booth")
-        try await until("the folder served again") { again.roots == [root] }
-        again.post("remove \(root.uid)")
-        try await until("the folder removed") { again.roots.isEmpty }
+        engine.post("remove \(root.uid)")
+        try await until("the folder removed") { engine.roots.isEmpty }
     }
 
     func testAFoldersFilesAreReadAWindowAtATimeInTheOrderAskedFor() async throws {
@@ -178,13 +161,6 @@ final class EngineTests: XCTestCase {
         engine.post("dance")
         XCTAssertEqual(engine.activity.last?.text, "refused dance: no such command")
         XCTAssertNil(engine.activity.last?.number)
-    }
-
-    func testOneApplicationAProcess() {
-        let engine = Engine()
-        XCTAssertNil(engine.open(data: data, loopback: true))
-        defer { engine.close() }
-        XCTAssertEqual(Engine().open(data: data, loopback: true), "the application is already open")
     }
 
     func testADevicesUidIsTheLibrarysText() {

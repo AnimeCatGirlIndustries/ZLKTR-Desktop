@@ -417,13 +417,6 @@ test "a wrong line changes nothing and is named with why, the others are used, a
     const mended = parse("uid = a7\nuid = 00000000000000a7\n");
     try t.expectEqualDeep(&[_]Wrong{.{ .line = 1, .why = .wrong_value }}, mended.named());
     try t.expectEqual(core.ids.Uid.from(0xa7), mended.kept.uid.?);
-    // more than are named are counted; and when their comments do not fit, no file is made
-    const lines: [(bytes_most - "uid = 00000000000000a7\n".len) / 2][2]u8 = @splat("x\n".*);
-    const many = parse("uid = 00000000000000a7\n" ++ @as(*const [2 * lines.len]u8, @ptrCast(&lines)));
-    try t.expectEqual(lines.len, many.wrong_len);
-    try t.expectEqual(Loaded.named_most, many.named().len);
-    var file: [bytes_most]u8 = undefined;
-    try t.expectEqual(null, format(&many.kept, &file));
 }
 
 test "a wrong line has the number a person's editor gives it, among comments, blank lines and either line's end; past eight they are counted" {
@@ -441,9 +434,13 @@ test "a wrong line has the number a person's editor gives it, among comments, bl
     // the most that are kept aside: a whole file of the shortest, the last with no line end
     var pairs: [bytes_most / 2][2]u8 = @splat("x\n".*);
     pairs[pairs.len - 1] = "xx".*;
-    const most = parse(std.mem.sliceAsBytes(&pairs));
+    var most = parse(std.mem.sliceAsBytes(&pairs));
     try t.expectEqual(most.kept.aside.bytes.len, most.kept.aside.len);
     try t.expectEqual(pairs.len, most.wrong_len);
+    // with a uid to keep beside them they do not fit, and no file is made
+    most.kept.uid = .from(0xa7);
+    var file: [bytes_most]u8 = undefined;
+    try t.expectEqual(null, format(&most.kept, &file));
 }
 
 test "folders are kept as long as they fit the file, and one that does not is not taken" {

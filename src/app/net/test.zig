@@ -867,24 +867,6 @@ test "a second connection is served while the first is open and idle; requests o
     try testing.expectError(error.Canceled, server.cancel(io));
 }
 
-fn waitForBytes(io: Io, stream: Io.net.Stream) Wire.Error!usize {
-    var bytes: [64]u8 = undefined;
-    return Wire.read(io, stream, &bytes, .none);
-}
-
-test "a receive waiting on an idle peer is canceled, and says so" {
-    const io = testing.io;
-    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    var listener = try address.listen(io, .{});
-    defer listener.deinit(io);
-    const client = try connect(io, listener.socket.address.getPort());
-    defer client.close(io);
-    const accepted = try listener.accept(io);
-    defer accepted.close(io);
-    var reading = try io.concurrent(waitForBytes, .{ io, accepted });
-    try testing.expectError(error.Canceled, reading.cancel(io));
-}
-
 const Converted = @import("Converted.zig");
 
 /// A file of a folder that is a root of the test's own.

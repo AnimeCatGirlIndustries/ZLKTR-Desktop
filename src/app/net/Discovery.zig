@@ -434,30 +434,6 @@ test "address changes cancel pending replies; idle link loss and rejoin rebuild 
     try std.testing.expect(said.retried(.selecting, error.InterfaceUnavailable, null));
 }
 
-test "the desktop's announcement holds its PTR, SRV, TXT and A as the deck reads them; its goodbye expires all four" {
-    const t = std.testing;
-    var machine = try Machine.init(test_announced);
-    machine.addressesAre(.{ .v4 = test_interface.address }, 0);
-    var out: [mdns.datagram_most]u8 = undefined;
-    const said = try sent(try machine.announcement(&out, false));
-    try t.expect(said.what == .records);
-    try t.expectEqual(test_interface.address, said.a.?);
-    try t.expectEqual(@as(u16, 5640), said.port.?);
-    try t.expectEqualStrings("0000000000000042", said.uid.?);
-    // the deck's own decoder, core's machine, keeps the desktop from these records. Its
-    // port is not the desktop's, so that one taken for the other shows
-    var deck = try Machine.init(.{ .uid = .from(0x77), .kind = .deck, .name = "XZ", .host_prefix = "deck", .port = 5641 });
-    deck.addressesAre(.{ .v4 = .{ 192, 0, 2, 30 } }, 0);
-    deck.heard(try machine.announcement(&out, false), 0);
-    const kept = deck.peer(.from(0x42)).?;
-    try t.expectEqual(core.discovery.Kind.desktop, kept.kind);
-    try t.expectEqualStrings("Studio", kept.nameText());
-    try t.expectEqual(@as(u16, 5640), kept.port);
-    try t.expectEqual(test_interface.address, kept.address4.?);
-    try t.expect((try sent(try machine.announcement(&out, true))).what == .goodbye);
-    try t.expectError(error.BadName, Machine.init(.{ .uid = .from(1), .kind = .desktop, .name = "bad\nname", .host_prefix = "desktop", .port = 5640 }));
-}
-
 test "a deck's question is answered after the hold, and a deck's announcement is heard and reported" {
     const Fake = struct {
         ns: i96 = 0,

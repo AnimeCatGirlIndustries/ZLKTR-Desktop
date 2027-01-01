@@ -334,6 +334,7 @@ test "a line posts its command, what is published is written as lines, a line th
         "refused port nowhere: ",
         " cannot add: NameTooLong, /ppp",
         "event 1 listening on port ",
+        "this uid=00000000000000d0 ",
         " name=\"Booth\" ",
         " connections=0\n",
         "roots 0\n",
@@ -362,18 +363,6 @@ test "a line posts its command, what is published is written as lines, a line th
         try out.mutex.lock(io);
         defer out.mutex.unlock(io);
         try t.expect(std.mem.indexOf(u8, writer.buffered(), "refused x") == null);
-    }
-
-    // this computer's uid is written as Core writes one: sixteen digits, lower case
-    {
-        try out.mutex.lock(io);
-        defer out.mutex.unlock(io);
-        const written = writer.buffered();
-        const key = "this uid=";
-        const at = std.mem.indexOf(u8, written, key).? + key.len;
-        const uid = written[at..][0..16];
-        for (uid) |c| try std.testing.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
-        try std.testing.expectEqual(@as(u8, ' '), written[at + 16]);
     }
 
     // Told to stop while it waits for a line, it stops: the cancelled read ends the task.

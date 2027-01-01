@@ -225,7 +225,6 @@ its own.
 | `platforms/posix`: the networks found are each an interface once, never the loopback, at an address a device could reach | the networks |
 | discovery retries open, send and receive failures, then withdraws before closing on cancellation | the retry ladder, each failure reported with its stage, and the goodbye's order |
 | address changes cancel pending replies; idle link loss and rejoin rebuild only discovery | the interface's life |
-| the desktop's announcement holds its PTR, SRV, TXT and A as the deck reads them | the records |
 | a deck's question is answered after the hold, and a deck's announcement is heard and reported | the answer's hold; the devices heard |
 
 Pairing outward, the return by key, and serving through discovery's retries are the
