@@ -40,9 +40,6 @@ pub const Kept = struct {
     /// The first `roots_len`.
     roots: [State.roots_most]Root = @splat(.{ .uid = .from(0), .path = .{}, .name = .{} }),
     roots_len: usize = 0,
-    /// The one folder shared, as an earlier version of the application kept it: whoever loads
-    /// it makes it a root.
-    share: ?State.Path = null,
     /// Where discovery runs; none when it is off.
     interface: ?State.Interface = null,
     /// A person, or the first run, has said where discovery runs or that it does not:
@@ -150,7 +147,7 @@ pub fn load(io: Io, dir: Io.Dir) LoadError!Loaded {
     return if (loaded.kept.uid == null) error.NoUid else loaded;
 }
 
-const Key = enum { uid, library, name, port, share, interface, converted_mib };
+const Key = enum { uid, library, name, port, interface, converted_mib };
 
 /// The settings a file has given so far.
 const Given = struct {
@@ -187,7 +184,6 @@ fn set(kept: *Kept, given: *Given, line: core.config_file.Lines.Line) ?Wrong.Why
         .library => kept.library = core.ids.Uid.parse(text) orelse return .wrong_value,
         .name => kept.name = value.name(text) orelse return .wrong_value,
         .port => kept.port = value.port(text) orelse return .wrong_value,
-        .share => kept.share = if (text.len == 0) null else value.folder(text) catch return .wrong_value,
         // the key alone says discovery was chosen off
         .interface => {
             kept.interface = if (text.len == 0) null else value.interface(text) orelse return .wrong_value;
@@ -211,8 +207,8 @@ fn setRoot(kept: *Kept, _: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.W
     return null;
 }
 
-/// `name.UID = NAME`, after the root's own line: what it is served as. It was given by the rule
-/// of its day (`roots.nameFor`) and stands: only the same bytes as another's are refused.
+/// `name.UID = NAME`, after the root's own line: what it is served as. It is taken as it stands,
+/// one only alike another's too: the same bytes as another's are refused.
 fn setRootName(kept: *Kept, given: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
     const root = kept.find(uid) orelse return .unknown;
     const named = &given.names[root - &kept.roots[0]];
@@ -280,7 +276,7 @@ test "what is saved is what is loaded" {
         .converted_mib = 512,
     };
     // two folders of one name; and the first of them removed leaves the second's as it was
-    for ([_][]const u8{ "/Old", "/Music/C# = 2026", "/More/C# = 2026" }, 1..) |path, uid| try t.expect(kept.add(.from(uid), State.Path.of(path).?));
+    for ([_][]const u8{ "/Old", "/Music/C# = 2026", "/More/C# = 2026", "/Música/Ångström 音楽", "/a\rb", "/#", "/=" }, 1..) |path, uid| try t.expect(kept.add(.from(uid), State.Path.of(path).?));
     kept.remove(0);
     try save(t.io, tmp.dir, &kept);
     const loaded = try load(t.io, tmp.dir);
@@ -349,7 +345,7 @@ test "a wrong line changes nothing, the first is named with why, and the others 
         .{ .line = "port = many", .why = .wrong_value },
         .{ .line = "port = 5640 # the usual one", .why = .wrong_value },
         .{ .line = "interface = longer than any name", .why = .wrong_value },
-        .{ .line = "share = " ++ @as([State.Path.max + 1]u8, @splat('p')), .why = .wrong_value },
+        .{ .line = "root.00000000000000b1 = /" ++ @as([State.Path.max]u8, @splat('p')), .why = .wrong_value },
         .{ .line = "converted_mib = lots", .why = .wrong_value },
         .{ .line = "uid = 00000000000000a7", .why = .given_twice },
         .{ .line = "library = a7", .why = .wrong_value },
@@ -364,14 +360,14 @@ test "a wrong line changes nothing, the first is named with why, and the others 
     }) |case| {
         errdefer std.debug.print("line: {s}\n", .{case.line});
         var buffer: [2048]u8 = undefined;
-        const loaded = parse(try std.fmt.bufPrint(&buffer, "uid = 00000000000000A7\nroot.00000000000000b0 = /Old\n{s}\nmore nonsense\nshare = /Music\n", .{case.line}));
+        const loaded = parse(try std.fmt.bufPrint(&buffer, "uid = 00000000000000A7\nroot.00000000000000b0 = /Old\n{s}\nmore nonsense\nname = Crate\n", .{case.line}));
         try t.expectEqual(Wrong{ .line = if (case.why == null) 4 else 3, .why = case.why orelse .not_a_setting }, loaded.wrong.?);
-        // a share after a wrong one is the first that is given
-        var as_it_was: Kept = .{ .uid = .from(0xa7), .share = State.Path.of("/Music").? };
+        // a name after a wrong one is the first that is given
+        var as_it_was: Kept = .{ .uid = .from(0xa7), .name = State.Name.of("Crate").? };
         try t.expect(as_it_was.add(.from(0xb0), State.Path.of("/Old").?));
         try t.expectEqualDeep(as_it_was, loaded.kept);
     }
-    // a name another root has; one that only reads like it stands, given by an earlier rule
+    // a name another root has; one that only reads like it stands
     const two = "uid = 00000000000000a7\nroot.00000000000000b0 = /Old\nroot.00000000000000b1 = /New\nname.00000000000000b1 = ";
     try t.expectEqual(Wrong{ .line = 4, .why = .wrong_value }, parse(two ++ "Old\n").wrong.?);
     const alike = parse(two ++ "old\n");
@@ -385,39 +381,6 @@ test "a wrong line changes nothing, the first is named with why, and the others 
     const mended = parse("uid = a7\nuid = 00000000000000a7\n");
     try t.expectEqual(Wrong{ .line = 1, .why = .wrong_value }, mended.wrong.?);
     try t.expectEqual(core.ids.Uid.from(0xa7), mended.kept.uid.?);
-}
-
-test "a file the application wrote before its settings were read by Core's form reads the same" {
-    const t = std.testing;
-    const head = "uid = 00000000000000a7\nname = Studio Mac\nport = 5640\nshare = ";
-    // its writer took any path without a space, a tab or a carriage return at an end
-    for ([_][]const u8{ "/Volumes/Crate/My Music", "/Music/C# = 2026 #1", "/Música/Ångström 音楽", "/a\rb", "/#", "/=" }) |path| {
-        for ([_][]const u8{ "", "en0" }) |interface| {
-            errdefer std.debug.print("share: {s}\n", .{path});
-            var buffer: [256]u8 = undefined;
-            const written = try std.fmt.bufPrint(&buffer, head ++ "{s}\ninterface = {s}\n", .{ path, interface });
-            const loaded = parse(written);
-            try t.expect(loaded.wrong == null);
-            try t.expectEqualDeep(Kept{
-                .uid = .from(0xa7),
-                .name = State.Name.of("Studio Mac").?,
-                .share = State.Path.of(path).?,
-                .interface = if (interface.len == 0) null else State.Interface.of(interface).?,
-                .interface_chosen = true,
-            }, loaded.kept);
-        }
-    }
-    // a path with a line's end in it was cut short by that reader, with nothing said, and is
-    // cut the same here. The rest of it is a line of its own: named where it is a wrong one,
-    // and passed over, as by that reader, where it is blank or a comment
-    const cut = parse(head ++ "/Music/two\nlines\ninterface =\n");
-    try t.expectEqual(Wrong{ .line = 5, .why = .not_a_setting }, cut.wrong.?);
-    try t.expectEqual(core.ids.Uid.from(0xa7), cut.kept.uid.?);
-    const passed = parse(head ++ "/Music/two\n#lines\ninterface =\n");
-    try t.expect(passed.wrong == null);
-    try t.expectEqualStrings("/Music/two", passed.kept.share.?.slice());
-    // written with a space at an end by hand, it is the folder it was for that reader
-    try t.expectEqualStrings("/Music", parse("share = /Music \n").kept.share.?.slice());
 }
 
 test "folders are kept as long as they fit the file, and one that does not is not taken" {

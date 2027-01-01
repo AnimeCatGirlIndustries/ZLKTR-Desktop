@@ -253,48 +253,6 @@ test "commands change what is published, and what is kept outlasts the applicati
     try testing.expectEqualStrings("Sets 2", kept.roots[0].name.slice());
 }
 
-test "the folder an earlier version shared is served as a root, and kept as one from then on" {
-    const io = testing.io;
-    var shell = try Shell.make(io, quiet);
-    defer shell.close();
-    var music = Music.make();
-    defer music.tmp.cleanup();
-    const folder = try music.real(io);
-    var settings: [1200]u8 = undefined;
-    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = try std.fmt.bufPrint(&settings, "uid = 0123456789abcdef\nname = Studio Mac\nport = 0\nshare = {s}\ninterface =\n", .{folder}) });
-    try shell.start();
-    var line_buffer: [1200]u8 = undefined;
-    try shell.hear(try std.fmt.bufPrint(&line_buffer, "serving {s} as lib/", .{folder}));
-    var into: [State.roots_most]State.Root = undefined;
-    const root = shell.roots(&into)[0];
-    try testing.expectEqual(0x0123_4567_89ab_cdef, shell.read("this").uid);
-    const library = shell.read("share").library;
-    shell.stop();
-    const loaded = try Store.load(io, shell.data.dir);
-    try testing.expect(loaded.wrong == null and loaded.kept.share == null);
-    try testing.expectEqual(root.uid, loaded.kept.roots[0].uid.value());
-    // and the library is one of its own, drawn then and kept
-    try testing.expectEqualSlices(u8, &library, &loaded.kept.library.?.text());
-    try testing.expect(loaded.kept.library.?.value() != 0x0123_4567_89ab_cdef);
-    try testing.expectEqualStrings(folder, loaded.kept.roots[0].path.slice());
-}
-
-test "a folder an earlier version shared that is a root already, or in one, is not added, and the settings stay ones that are read" {
-    const io = testing.io;
-    for ([_][]const u8{ "/none/a", "/none/a/in", "/none" }) |shared| {
-        var shell = try Shell.make(io, quiet);
-        defer shell.close();
-        var settings: [256]u8 = undefined;
-        try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = try std.fmt.bufPrint(&settings, "uid = 0123456789abcdef\nport = 0\nshare = {s}\nroot.00000000000000b0 = /none/a\n", .{shared}) });
-        try shell.start();
-        try shell.hear("cannot add: it is a, or one of the two is in the other: ");
-        shell.stop();
-        const loaded = try Store.load(io, shell.data.dir);
-        try testing.expect(loaded.wrong == null and loaded.kept.share == null);
-        try testing.expectEqual(1, loaded.kept.roots_len);
-    }
-}
-
 test "a folder that goes is away until it is back, with others served beside it, and is the same root then" {
     const io = testing.io;
     var shell = try Shell.make(io, quiet);
@@ -489,6 +447,12 @@ test "settings that are there and cannot be read are left as they are: a run wit
     try testing.expectEqual(@as(u64, 0x0123_4567_89ab_cdef), shell.read("this").uid);
     try testing.expectEqualStrings("Studio Mac", shell.read("this").name.slice());
     try testing.expectEqual(0, shell.read("this").unkept.len);
+    // the file names no library: one is drawn, its own and not the computer's, and kept
+    const library = shell.read("share").library;
+    shell.stop();
+    const kept = (try Store.load(io, shell.data.dir)).kept;
+    try testing.expectEqualSlices(u8, &library, &kept.library.?.text());
+    try testing.expect(kept.library.?.value() != 0x0123_4567_89ab_cdef);
 }
 
 test "settings with no uid are left as they are, and how to get out of it is said whole" {

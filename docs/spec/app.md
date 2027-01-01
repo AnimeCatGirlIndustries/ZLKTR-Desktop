@@ -159,12 +159,8 @@ which each device it was paired with knows it by. Where they are lost, delete th
 next start is a first run, and this computer is a new device to every other.
 
 A root's two lines are `root.UID = FOLDER` and `name.UID = NAME`, the name it is served under.
-The uid is drawn at `add` and the root's for good; a kept name is taken as it stands, whatever
-the rule that gives one says of it later. A root with no name's line is named as if it were
-added at that start. A `share = FOLDER` line, which an earlier version
-wrote for the one folder it served, is read as a root added: it is kept as one at that start,
-and the line is not written again. An earlier version does not know the root lines: it names
-the first as wrong and leaves the file as it is.
+The uid is drawn at `add` and the root's for good; a kept name is taken as it stands, one only
+alike another's too. A root with no name's line is named as if it were added at that start.
 
 Until the file holds an `interface` line nobody has chosen where discovery runs. At a
 start in that state, with exactly one network found, the application runs discovery on it
@@ -179,11 +175,10 @@ application does not choose again.
 | Test | Shows |
 |---|---|
 | `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `add`, `remove`; a refusal in words, a folder inside a root's among them; the same uid, name, library and roots at a second run |
-| the folder an earlier version shared is served as a root, and kept as one from then on | a `share` line in the file at a start, and the file after it |
 | a folder that goes is away until it is back, with others served beside it, and is the same root then | a folder renamed and renamed back, with the look's interval short; looks while the process may have no handle; the one away removed, and the other served still. No volume is unplugged |
 | settings with no uid are left as they are, and how to get out of it is said whole | the words, uncut, said and in `this`; the file byte for byte the same |
 | settings with a wrong line are used but for it, and left as they are: the line is named for as long as it is wrong, and no network is chosen | the uid, the name and the port of the other lines; the file byte for byte the same after a name was set; the reason in `this` |
-| settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough |
+| settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough, and the library drawn then for a file that names none |
 | told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
 | commands posted before a stop are carried out, though the stop meets the mailbox while another task has it | a name posted before a stop is in the file |
 | a stop waits so long and no longer for what does not answer, and says what that was | with a listener that is not made standing for what does not answer; no test has a volume that does not, and none runs what a shell does then: the status 1 and its line, and `zl_close` returning with the application left |
@@ -198,7 +193,7 @@ application does not choose again.
 | `Files.zig`: the order by each column; a file known at its version; what a whole scan lets go of, and a scan that is not its root's last; the order and the paths after 4,000 random changes | the table alone |
 | `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
 | `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
-| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing, the first is named with why, and the others are used; a file the application wrote before its settings were read by Core's form reads the same; folders are kept as long as they fit the file, and one that does not is not taken | the store |
+| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing, the first is named with why, and the others are used; folders are kept as long as they fit the file, and one that does not is not taken | the store |
 | `roots.zig`: a root is called by its folder, or as near as a deck's list can show, and no two alike; one folder lies in another by whole names | the names, and what does not nest |
 | `value.zig`: a folder is one that a line of the settings gives back the same; a number is digits alone, within its type | the rules the commands and the store share |
 
