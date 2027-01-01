@@ -278,7 +278,7 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 | More than one interface at once; probing and conflict; known-answer suppression; unicast replies |
 | The `/dev`-like tree's files, and whether this computer serves the same shape: core's `tree.md`, with `zlktr-xz` |
 | This computer serves no `ctl`, so a play made from what it serves is not kept: core's rule is that a holder with no `ctl` is a play forgotten. Whether a play is kept before the library has a database, when keeping it means rewriting a tag in the person's audio file, is undecided |
-| A disk that does not answer keeps the task of a request given up: a client that gives up more than eight so meets `busy` until the disk answers. A folder's read given up keeps the folder until it ends, and the folder's next read is refused `busy` until then |
+| A disk that does not answer keeps the task of a request given up: once 16 are held, given up and live together, the next is refused `busy` until the disk answers. A folder's read given up keeps the folder until it ends, and the folder's next read is refused `busy` until then |
 | A file's read is not held to a deadline here, and a read of a converted file waits for its conversion. A controller drops a connection whose read takes too long, so audio a controller has loaded may need reading ahead |
 | Converted files, not tested: of two opens of one fid outstanding together, the refusal of the later (`busy`) and a file served as it is. Not measured: a load on the unit |
 | A source changed with its inode, size and modification time all as they were is not seen: its kept size is used, and its conversion fails or is of both files until the path's size is read again |

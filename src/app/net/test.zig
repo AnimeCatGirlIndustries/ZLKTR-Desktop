@@ -1462,7 +1462,7 @@ test "one file's reads are answered while another's wait for its conversion; rea
     try readsAnswered(&remote, 6, piece);
     for (4..10) |i| try testing.expectEqualSlices(u8, expected[i * piece ..][0..piece], &room[i]);
 
-    // the two wait no longer, though nothing more is made: their fid closed, nothing holds it
+    // the two wait no longer, though nothing more is made: their fid closed, only the other holds it
     try T.close(&remote, slow);
     while (true) : (try io.sleep(.fromMilliseconds(1), .awake)) {
         cache.mutex.lockUncancelable(io);
