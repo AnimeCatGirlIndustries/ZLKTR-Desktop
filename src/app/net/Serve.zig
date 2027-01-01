@@ -43,6 +43,9 @@ pub const msize: u32 = 128 * 1024;
 /// A connection's fids, and the requests answered later at once: more than a deck keeps
 /// outstanding, so none of its is refused for room.
 const capacity: server.Capacity = .{ .fids = 32, .pending = 8 };
+/// A connection's tasks at once: one a request, and as many again for requests given up, each
+/// of which keeps its task until the disk or the conversion lets it go.
+const jobs_most = 2 * @as(usize, capacity.pending);
 /// Nodes one connection may hold: walked or opened files.
 const slots = 64;
 /// The longest path below a root that is served: what this system opens in one call (its
@@ -425,18 +428,20 @@ pub const Host = struct {
             open: struct { file: ?Io.File = null, track: ?*Converted.Track = null, folder: ?*Folder = null, qid: ?p.Qid = null, refused: core.Refusal = .read_failed },
             read: struct { offset: u64, into: []u8, n: ?u32 = null, refused: core.Refusal = .read_failed },
         } = undefined,
+        /// Nobody waits for its read: the converted files' lock holds it.
+        given_up: bool = false,
     };
 
     /// A job's piece of the scratch: a read's bytes before they are the reply's, or a
     /// walk's paths.
     pub const piece_bytes = @max(msize, p.max_walk_names * path_max);
-    pub const scratch_bytes = @as(usize, capacity.pending) * piece_bytes;
+    pub const scratch_bytes = jobs_most * piece_bytes;
 
     shared: *Shared,
     conn: *Conn,
     workers: Io.Group,
     table: [slots]Slot,
-    jobs: [capacity.pending]Job,
+    jobs: [jobs_most]Job,
     scratch: []u8,
 
     /// In place. `scratch` is `scratch_bytes` long.
@@ -693,7 +698,10 @@ pub const Host = struct {
 
     pub fn forget(self: *Host, token: server.Token) void {
         for (&self.jobs) |*j| {
-            if (j.state == .running and j.token.slot == token.slot and j.token.generation == token.generation) j.state = .cancelled;
+            if (j.state == .running and j.token.slot == token.slot and j.token.generation == token.generation) {
+                j.state = .cancelled;
+                if (j.what == .read and self.table[j.slot.?].track != null) self.shared.converted.giveUp(&j.given_up);
+            }
         }
     }
 
@@ -759,7 +767,7 @@ pub const Host = struct {
                         break :failed null;
                     }
                 else if (s.track) |track|
-                    if (track.read(r.offset, scratch[0..want])) |n| @intCast(n) else null
+                    if (track.read(r.offset, scratch[0..want], &job.given_up)) |n| @intCast(n) else null
                 else if (s.file.?.readPositionalAll(io, scratch[0..want], r.offset)) |n| @intCast(n) else |_| null;
             },
         }

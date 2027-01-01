@@ -219,8 +219,9 @@ pub const Track = struct {
 
     /// The file's bytes at `offset` into `into`, as many as it has there up to `into`'s
     /// room, waited for until they are made. None at or past its end; null when the
-    /// conversion failed, whatever it had made, or the wait was canceled.
-    pub fn read(self: *Track, offset: u64, into: []u8) ?usize {
+    /// conversion failed, whatever it had made, the wait was canceled, or whoever asked gave
+    /// it up (`giveUp` of `given_up`).
+    pub fn read(self: *Track, offset: u64, into: []u8, given_up: *const bool) ?usize {
         if (offset >= self.bytes.len) return 0;
         const n: usize = @intCast(@min(into.len, self.bytes.len - offset));
         const c = self.cache;
@@ -230,6 +231,7 @@ pub const Track = struct {
             while (true) {
                 if (self.state == .failed) return null;
                 if (self.made >= offset + n) break;
+                if (given_up.*) return null;
                 c.changed.wait(c.io, &c.mutex) catch return null;
             }
         }
@@ -348,6 +350,14 @@ fn free(self: *Cache, track: *Track) void {
     self.gpa.free(track.bytes);
     self.gpa.free(track.name);
     self.gpa.destroy(track);
+}
+
+/// A read nobody waits for any more: its wait ends now, not when its bytes are made.
+pub fn giveUp(self: *Cache, given_up: *bool) void {
+    self.mutex.lockUncancelable(self.io);
+    given_up.* = true;
+    self.mutex.unlock(self.io);
+    self.changed.broadcast(self.io);
 }
 
 /// The most held from now on; tracks past it go as `open` needs room.

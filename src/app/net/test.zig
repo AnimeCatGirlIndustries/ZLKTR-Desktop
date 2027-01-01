@@ -1303,7 +1303,7 @@ test "a track nobody has open is let go while it is still being made, and a read
     const plan = (try cache.plan(placeIn(tmp.dir, "long.wav"), st, first)).?;
     const track = cache.open(placeIn(tmp.dir, "long.wav"), st, plan, first).?;
     var head: [84]u8 = undefined;
-    try testing.expectEqual(@as(?usize, 84), track.read(0, &head));
+    try testing.expectEqual(@as(?usize, 84), track.read(0, &head, &false));
     // with room for nothing, its close stops the conversion, and its bytes go
     cache.setLimit(0);
     cache.close(track);
@@ -1327,8 +1327,8 @@ test "a track nobody has open is let go while it is still being made, and a read
     const second = try tmp.dir.openFile(io, "long.wav", .{});
     const again = cache.open(placeIn(tmp.dir, "long.wav"), st, plan, second).?;
     var tail: [16]u8 = undefined;
-    try testing.expectEqual(@as(?usize, null), again.read(again.size() - tail.len, &tail));
-    try testing.expectEqual(@as(?usize, null), again.read(0, &head));
+    try testing.expectEqual(@as(?usize, null), again.read(again.size() - tail.len, &tail, &false));
+    try testing.expectEqual(@as(?usize, null), again.read(0, &head, &false));
     try testing.expect(!cache.plans.contains("00000000000000f0long.wav"));
     cache.close(again);
     try testing.expectEqual(@as(u64, 0), cache.heldBytes());
@@ -1379,7 +1379,7 @@ test "a source appended to or written in place between its open and its conversi
         const track = cache.open(placeIn(tmp.dir, "song.wav"), st, planned, file).?;
         const whole = try gpa.alloc(u8, @intCast(track.size()));
         defer gpa.free(whole);
-        const n = track.read(0, whole);
+        const n = track.read(0, whole, &false);
         cache.close(track);
         try cache.workers.await(io);
         try testing.expectEqual(@as(u64, 0), cache.heldBytes());
@@ -1398,12 +1398,79 @@ test "a source appended to or written in place between its open and its conversi
         const facts = try next.stat(io);
         const again = cache.open(placeIn(tmp.dir, "song.wav"), facts, (try cache.plan(placeIn(tmp.dir, "song.wav"), facts, next)).?, next).?;
         defer cache.close(again);
-        const n2 = again.read(0, whole);
+        const n2 = again.read(0, whole, &false);
         var expected: std.ArrayList(u8) = .empty;
         defer expected.deinit(gpa);
         try pageForm(other.items, Converted.versionOf(facts), &expected);
         try testing.expectEqualSlices(u8, expected.items, whole[0..n2.?]);
     }
+}
+
+test "one file's reads are answered while another's wait for its conversion; reads given up leave their places to what is asked next" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(testing.allocator);
+    try T.wavOf(&source, 48_000, 100_000, null);
+    for ([_][]const u8{ "slow.wav", "other.wav" }) |name| try folder.tmp.dir.writeFile(io, .{ .sub_path = name, .data = source.items });
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, .from(0x3333));
+    defer remote.deinit();
+    var audio_buffer: [64]u8 = undefined;
+    const audio = try Folder.audio(&remote, &audio_buffer);
+    var path_buffer: [128]u8 = undefined;
+    const slow = (try remote.openPath(try std.fmt.bufPrint(&path_buffer, "{s}/slow.wav", .{audio}))).file;
+    const whole = try remote.readAll(slow, testing.allocator);
+    defer testing.allocator.free(whole);
+    const other = (try remote.openPath(try std.fmt.bufPrint(&path_buffer, "{s}/other.wav", .{audio}))).file;
+    const expected = try remote.readAll(other, testing.allocator);
+    defer testing.allocator.free(expected);
+
+    // the first is as one whose conversion has made nothing yet
+    const cache = &folder.shared.converted;
+    const held = cache.tracks.items[0];
+    try testing.expect(std.mem.endsWith(u8, held.name, "slow.wav"));
+    const made = held.made;
+    setMade(cache, held, 0);
+    // before the connection ends, whose end waits for its reads
+    defer setMade(cache, held, made);
+
+    const piece = 32 * 1024;
+    const room = try testing.allocator.create([8][piece]u8);
+    defer testing.allocator.destroy(room);
+    var waiting: [4]ninep.client.Token = undefined;
+    for (&waiting, room[0..4], 0..) |*t, *into, i| t.* = remote.link.submit(.{ .read = .{ .file = slow, .offset = i * piece, .into = into } }).token;
+    // four of the other are answered with those four before them
+    for (room[4..], 0..) |*into, i| _ = remote.link.submit(.{ .read = .{ .file = other, .offset = i * piece, .into = into } }).token;
+    for (0..4) |_| try testing.expectEqual(@as(u32, piece), (try remote.next()).done.done.read);
+    for (room[4..], 0..) |*into, i| try testing.expectEqualSlices(u8, expected[i * piece ..][0..piece], into);
+
+    // those four given up, as by a deck whose load ended: as many as a connection holds are asked at once
+    for (waiting) |t| remote.link.late(t);
+    _ = try remote.request(.{ .read = .{ .file = other, .offset = 0, .into = &room[0] } });
+    for (room, 0..) |*into, i| _ = remote.link.submit(.{ .read = .{ .file = other, .offset = i * piece, .into = into } }).token;
+    for (0..8) |_| try testing.expectEqual(@as(u32, piece), (try remote.next()).done.done.read);
+    for (room, 0..) |*into, i| try testing.expectEqualSlices(u8, expected[i * piece ..][0..piece], into);
+
+    // and they wait no longer, though nothing more is made: closed, the file is held by none
+    try T.close(&remote, slow);
+    while (true) : (try io.sleep(.fromMilliseconds(1), .awake)) {
+        cache.mutex.lockUncancelable(io);
+        defer cache.mutex.unlock(io);
+        if (held.opens == 0) break;
+    }
+}
+
+/// A track's conversion put back to where it has made `made` bytes, or on to its end.
+fn setMade(cache: *Converted, track: *Converted.Track, made: u64) void {
+    cache.mutex.lockUncancelable(cache.io);
+    track.made = made;
+    track.state = if (made == track.bytes.len) .whole else .making;
+    cache.mutex.unlock(cache.io);
+    cache.changed.broadcast(cache.io);
 }
 
 test "a source changed part of the way through its conversion is treated as one changed before it: an append and a write in place fail it, one replaced is converted whole" {
@@ -1432,7 +1499,7 @@ test "a source changed part of the way through its conversion is treated as one 
         // and the lock held here, it goes no further than the chunk it is at
         const tenth = track.size() / 10;
         var first: [1]u8 = undefined;
-        const begun = track.read(tenth, &first);
+        const begun = track.read(tenth, &first, &false);
         cache.mutex.lockUncancelable(io);
         const made = track.made;
         const making = track.state == .making;
@@ -1450,7 +1517,7 @@ test "a source changed part of the way through its conversion is treated as one 
         };
         cache.mutex.unlock(io);
         var last: [1]u8 = undefined;
-        const n = track.read(track.size() - 1, &last);
+        const n = track.read(track.size() - 1, &last, &false);
         cache.mutex.lockUncancelable(io);
         const readable = track.made;
         cache.mutex.unlock(io);
