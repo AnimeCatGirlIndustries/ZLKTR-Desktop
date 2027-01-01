@@ -50,11 +50,11 @@ pub const Datagram = struct {
         if (self.truncated or self.control_truncated) return false;
         if ((self.interface_index orelse return false) != selected.index) return false;
         const to = self.destination orelse return false;
-        return std.mem.eql(u8, &to, &mdns.group) or std.mem.eql(u8, &to, &selected.address);
+        return std.mem.eql(u8, &to, &core.constants.mdns.group) or std.mem.eql(u8, &to, &selected.address);
     }
 };
 
-pub const group: Io.net.IpAddress = .{ .ip4 = .{ .bytes = mdns.group, .port = mdns.port } };
+pub const group: Io.net.IpAddress = .{ .ip4 = .{ .bytes = core.constants.mdns.group, .port = core.constants.mdns.port } };
 
 const poll_ns = std.time.ns_per_s;
 /// An answer waits at least this long after the question that asked for it (RFC 6762, 6:
@@ -327,7 +327,7 @@ test "discovery rejects unknown or foreign receive scope and truncated metadata"
     const t = std.testing;
     var packet: Datagram = .{ .data = "query" };
     try t.expect(!packet.onInterface(test_interface));
-    packet.destination = mdns.group;
+    packet.destination = core.constants.mdns.group;
     packet.interface_index = test_interface.index;
     try t.expect(packet.onInterface(test_interface));
     packet.interface_index = 99;
@@ -397,7 +397,7 @@ test "address changes cancel pending replies; idle link loss and rejoin rebuild 
                 self.phase = 1;
                 var w: mdns.Writer(4) = try .init(bytes, 0, 0);
                 try w.question(.{ .name = try .of(&.{ "_zlktr", "_tcp", "local" }), .type = .ptr });
-                return .{ .data = w.finish(), .destination = mdns.group, .interface_index = self.selected[socket].index };
+                return .{ .data = w.finish(), .destination = core.constants.mdns.group, .interface_index = self.selected[socket].index };
             }
             if (socket == 1) {
                 self.phase = 2;
@@ -456,7 +456,7 @@ test "a deck's question is answered after the hold, and a deck's announcement is
         }
         fn receive(self: *@This(), _: Io, _: usize, bytes: []u8, deadline: i96) !?Datagram {
             self.receives += 1;
-            const datagram: Datagram = .{ .data = undefined, .destination = mdns.group, .interface_index = test_interface.index };
+            const datagram: Datagram = .{ .data = undefined, .destination = core.constants.mdns.group, .interface_index = test_interface.index };
             switch (self.receives) {
                 1 => {
                     // a deck asks for the service, 10 ms in
