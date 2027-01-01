@@ -13,7 +13,6 @@ final class Engine {
     private(set) var connections = 0
     private(set) var roots: [Root] = []
     private(set) var files = Files()
-    private(set) var pairing = Pairing()
     private(set) var devices: [Device] = []
     private(set) var networks: [Network] = []
     /// What the application said, and each command it could not take, oldest first.
@@ -67,8 +66,6 @@ final class Engine {
         if zl_read_this(&this) { self.this = This(this) } else { again = true }
         var connections: UInt8 = 0
         if zl_read_connections(&connections) { self.connections = Int(connections) } else { again = true }
-        var pairing = ZlPairing()
-        if zl_read_pairing(&pairing) { self.pairing = Pairing(pairing) } else { again = true }
 
         var roots = [ZlRoot](repeating: ZlRoot(), count: Int(ZL_ROOTS_MOST))
         var count = zl_read_roots(&roots)

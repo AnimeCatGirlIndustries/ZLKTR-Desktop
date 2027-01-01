@@ -1,10 +1,6 @@
 //! What the tests of the network need and the program does not: a sink that keeps every
-//! report, a stand-in for a controller's 9P server, and a file read whole or closed over a
+//! report, a controller's side of a pairing, and a file opened, read whole or closed over a
 //! `Remote`. Imported by tests alone.
-//!
-//! The controller serves what a deck serves: `/device` as core's `Device` record and an
-//! empty `/lib/`, on a deck's terms (64 KiB, 32 fids), over zlktr-core's server link, each
-//! answer the tree's, at once. Sealed from `Tattach` on, as every link is.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
@@ -16,7 +12,26 @@ const Discovery = @import("Discovery.zig");
 const ninep = core.ninep;
 const p = ninep.protocol;
 const Uid = core.ids.Uid;
-const MonoNs = core.units.MonoNs;
+
+pub fn openPath(remote: *Remote, path: []const u8) Remote.Error!ninep.client.Opened {
+    return (try remote.request(.{ .open = .{ .path = path, .access = .read } })).opened;
+}
+
+/// A file's bytes, or a directory's entries (`core.listing`), whole: read from its start
+/// until a read gives nothing. The caller frees them.
+pub fn readAll(remote: *Remote, file: ninep.client.File, gpa: std.mem.Allocator) Remote.Error![]u8 {
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(gpa);
+    const piece = 64 * 1024;
+    while (true) {
+        try bytes.ensureUnusedCapacity(gpa, piece);
+        const into = bytes.unusedCapacitySlice()[0..piece];
+        const n = (try remote.request(.{ .read = .{ .file = file, .offset = bytes.items.len, .into = into } })).read;
+        if (n == 0) break;
+        bytes.items.len += n;
+    }
+    return bytes.toOwnedSlice(gpa);
+}
 
 /// A file of `remote`'s closed, and the answer waited for.
 pub fn close(remote: *Remote, file: ninep.client.File) Remote.Error!void {
@@ -27,8 +42,8 @@ pub fn close(remote: *Remote, file: ninep.client.File) Remote.Error!void {
 /// the test's allocator.
 pub fn readPath(remote: *Remote, path: []const u8) Remote.Error![]u8 {
     const gpa = std.testing.allocator;
-    const opened = try remote.openPath(path);
-    const bytes = remote.readAll(opened.file, gpa) catch |e| {
+    const opened = try openPath(remote, path);
+    const bytes = readAll(remote, opened.file, gpa) catch |e| {
         close(remote, opened.file) catch {};
         return e;
     };
@@ -95,208 +110,68 @@ pub const controller_msize: u32 = 64 * 1024;
 const capacity: ninep.server.Capacity = .{ .fids = 32, .pending = 3 };
 pub const Conn = Server.Connection(Host, capacity, controller_msize);
 
-/// Where a fid is: a place every tree has, or one of the stand-in's own, which its root
-/// does not list.
-const Spot = union(enum) {
-    place: Place,
-    /// A directory whose every child named `d...` is itself, for paths of any length, and
-    /// whose every child named `t...` is `track`. Its entries are one directory of the
-    /// longest name there is.
-    deep,
-    /// A file that holds the `device` file's bytes.
-    track,
-
-    /// The stand-in's own have the top bit set, as a file's under `audio/`: no place's.
-    fn qid(self: Spot) p.Qid {
-        return switch (self) {
-            .place => |place| ninep.tree.qid(place),
-            .deep => .{ .type = p.qid_type.dir, .version = 0, .path = 1 << 63 | 1 },
-            .track => .{ .type = p.qid_type.file, .version = 0, .path = 1 << 63 | 2 },
-        };
-    }
-
-    fn isFile(self: Spot) bool {
-        return self.qid().type == p.qid_type.file;
-    }
-};
-
-/// `lib/` with nothing shared in it.
-const tree: ninep.tree.Tree = .{ .lib = true };
-
+/// A controller's 9P server as far as pairing goes: it shows a code, keeps the key an
+/// accepted one gives and lets the client attach. Nothing is asked of a controller past that.
 pub const Host = struct {
-    pub const Node = Spot;
+    pub const Node = void;
 
     io: Io,
     uid: Uid,
-    /// The `device` file: core's `Device` record, as a deck's.
-    device_record: []const u8,
-    /// Every connection shares this host: pairing's state is held under its lock.
-    mutex: Io.Mutex = .init,
-    /// The code shown and the keys kept, under `mutex`: zlktr-core's table.
+    /// The code shown and the keys kept: zlktr-core's table.
     pairs: ninep.pairs.Pairs(4) = .{},
-    /// Every open is held and never answered.
-    holds: bool = false,
-    /// What each open and each read takes.
-    slow: Io.Duration = .fromMilliseconds(0),
 
-    fn now(self: *Host) MonoNs {
-        const ns = Io.Clock.awake.now(self.io).nanoseconds;
-        return .from(@intCast(@max(ns, 0)));
+    pub fn attach(_: *Host, _: []const u8, _: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
+        return .{ .done = .{ .node = {}, .qid = ninep.tree.qid(.root) } };
     }
 
-    pub fn attach(_: *Host, aname: []const u8, _: Peer, _: Token) Answer(Attached) {
-        if (aname.len != 0) return .{ .refused = .no_such_library };
-        return .{ .done = .{ .node = .{ .place = .root }, .qid = ninep.tree.qid(.root) } };
+    pub fn walk(_: *Host, _: Node, _: Node, _: []const []const u8, _: *[p.max_walk_names]p.Qid, _: server.Token) server.Answer(server.Walked(Node)) {
+        return .{ .refused = .no_such_file };
     }
 
-    /// One name walked: where it leads, or why not.
-    fn step(root: Place, at: Spot, name: []const u8) union(enum) { to: Spot, refused: core.Refusal } {
-        switch (at) {
-            .place => |place| {
-                if (place == .root and std.mem.eql(u8, name, "deep")) return .{ .to = .deep };
-                return switch (tree.step(place, name, root)) {
-                    .place => |to| .{ .to = .{ .place = to } },
-                    .below, .no_such_file => .{ .refused = .no_such_file },
-                    .not_a_directory => .{ .refused = .not_a_directory },
-                };
-            },
-            .deep => {
-                if (std.mem.eql(u8, name, "..")) return .{ .to = .{ .place = .root } };
-                return switch (name[0]) {
-                    'd' => .{ .to = .deep },
-                    't' => .{ .to = .track },
-                    else => .{ .refused = .no_such_file },
-                };
-            },
-            .track => return .{ .refused = .not_a_directory },
-        }
+    pub fn stat(_: *Host, _: Node, _: []u8, _: server.Token) server.Answer(p.Stat) {
+        return .{ .refused = .no_such_file };
     }
 
-    pub fn walk(_: *Host, root: Spot, from: Spot, names: []const []const u8, qids: *[p.max_walk_names]p.Qid, _: Token) Answer(Walked) {
-        var at = from;
-        for (names, 0..) |name, i| {
-            // an attach gives a place alone
-            switch (step(root.place, at, name)) {
-                .to => |to| at = to,
-                .refused => |why| {
-                    if (i == 0) return .{ .refused = why };
-                    return .{ .done = .{ .count = @intCast(i), .node = at } };
-                },
-            }
-            qids[i] = at.qid();
-        }
-        return .{ .done = .{ .count = @intCast(names.len), .node = at } };
+    pub fn open(_: *Host, _: Node, _: u8, _: server.Token) server.Answer(server.Opened(Node)) {
+        return .{ .refused = .no_such_file };
     }
 
-    pub fn stat(self: *Host, node: Spot, text: []u8, _: Token) Answer(p.Stat) {
-        return .{ .done = self.statOf(node, text) orelse return .{ .refused = .out_of_memory } };
-    }
-
-    fn statOf(self: *Host, node: Spot, text: []u8) ?p.Stat {
-        const device_bytes: u32 = @intCast(self.device_record.len);
-        const name: []const u8 = switch (node) {
-            .place => |place| return tree.stat(place, device_bytes, text),
-            .deep => &deep_name,
-            .track => "track",
-        };
-        if (text.len < name.len) return null;
-        @memcpy(text[0..name.len], name);
-        return core.listing.stat(.{ .name = text[0..name.len], .directory = !node.isFile(), .bytes = device_bytes, .version = 0 }, node.qid().path);
-    }
-
-    pub fn open(self: *Host, node: Spot, mode: u8, _: Token) Answer(Opened) {
-        if (self.holds) return .pending;
-        self.io.sleep(self.slow, .awake) catch {};
-        if (!ninep.tree.opensToRead(mode)) return .{ .refused = .read_only };
-        return .{ .done = .{ .node = node, .qid = node.qid(), .iounit = 0 } };
-    }
-
-    pub fn create(_: *Host, _: Spot, _: []const u8, _: u32, _: u8, _: Token) Answer(Opened) {
+    pub fn create(_: *Host, _: Node, _: []const u8, _: u32, _: u8, _: server.Token) server.Answer(server.Opened(Node)) {
         return .{ .refused = .read_only };
     }
 
-    pub fn read(self: *Host, node: Spot, offset: u64, into: []u8, _: Token) Answer(u32) {
-        self.io.sleep(self.slow, .awake) catch {};
-        if (node.isFile()) {
-            if (offset >= self.device_record.len) return .{ .done = 0 };
-            const at: usize = @intCast(offset);
-            const n = @min(into.len, self.device_record.len - at);
-            @memcpy(into[0..n], self.device_record[at..][0..n]);
-            return .{ .done = @intCast(n) };
-        }
-        if (node == .place) {
-            const n = tree.read(node.place, @intCast(self.device_record.len), offset, into) catch return .{ .refused = .malformed };
-            return .{ .done = @intCast(n) };
-        }
-        var text: [deep_name.len]u8 = undefined;
-        var bytes: [core.listing.entryBytes(deep_name.len)]u8 = undefined;
-        const listing = ninep.codec.encodeStat(&bytes, self.statOf(.deep, &text).?) catch unreachable; // `bytes` holds its name's entry
-        const run = ninep.codec.wholeStats(listing, offset, into.len) catch return .{ .refused = .malformed };
-        @memcpy(into[0..run.len], run);
-        return .{ .done = @intCast(run.len) };
+    pub fn read(_: *Host, _: Node, _: u64, _: []u8, _: server.Token) server.Answer(u32) {
+        return .{ .refused = .no_such_file };
     }
 
-    pub fn write(_: *Host, _: Spot, _: u64, _: []const u8, _: Token) Answer(u32) {
+    pub fn write(_: *Host, _: Node, _: u64, _: []const u8, _: server.Token) server.Answer(u32) {
         return .{ .refused = .read_only };
     }
 
-    pub fn remove(_: *Host, _: Spot, _: Token) Answer(void) {
+    pub fn remove(_: *Host, _: Node, _: server.Token) server.Answer(void) {
         return .{ .refused = .read_only };
     }
 
-    /// The tree refuses Twstat: a file is committed by `ctl commit` only.
-    pub fn wstat(_: *Host, _: Spot, _: p.Stat, _: Token) Answer(void) {
+    pub fn wstat(_: *Host, _: Node, _: p.Stat, _: server.Token) server.Answer(void) {
         return .{ .refused = .read_only };
     }
 
-    pub fn clunk(_: *Host, _: Spot) void {}
+    pub fn clunk(_: *Host, _: Node) void {}
 
-    pub fn forget(_: *Host, _: Token) void {}
+    pub fn forget(_: *Host, _: server.Token) void {}
 
-    /// As a deck's: a code is shown only when a person asked (`pairs.pair`), never by a
-    /// `Tauth`.
-    pub fn pairing(self: *Host, client: Uid) ninep.server.Pairing {
+    pub fn pairing(self: *Host, client: Uid) server.Pairing {
         var random: [48]u8 = undefined;
         self.io.random(&random);
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        return self.pairs.forServer(self.uid, client, self.now(), random);
+        return self.pairs.forServer(self.uid, client, .from(@intCast(@max(Io.Clock.awake.now(self.io).nanoseconds, 0))), random);
     }
 
-    /// What a connection's response by the code came to, applied to the code itself under
-    /// the lock every connection shares.
-    pub fn judged(self: *Host, j: ninep.server.Judged) bool {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
+    pub fn judged(self: *Host, j: server.Judged) bool {
         return self.pairs.judged(j);
     }
 };
 
-const Place = ninep.tree.Place;
-const Token = ninep.server.Token;
-const Peer = ninep.server.Peer;
-const Answer = ninep.server.Answer;
-const Attached = ninep.server.Attached(Spot);
-const Walked = ninep.server.Walked(Spot);
-const Opened = ninep.server.Opened(Spot);
-
-const deep_name: [core.constants.files.name_bytes]u8 = @splat('d');
-
-/// What the stand-in says of itself: a deck's kind.
-pub fn device(uid: Uid) core.model.device.Device {
-    return .{
-        .uid = uid,
-        .kind = .xdj_xz,
-        .name = "controller",
-        .program = "test",
-        .tree_version = 0,
-        .schema_version = 0,
-        .batch_rows = 0,
-        .changes_rows = 0,
-        .write_ahead_ms = 0,
-        .connections_free = 1,
-    };
-}
+const server = ninep.server;
 
 /// One connection accepted and served to its end.
 pub fn serveOne(io: Io, listener: *Io.net.Server, host: *Host) !void {

@@ -34,23 +34,11 @@ pub const Command = union(enum) {
     announce: ?State.Interface,
     /// `pair DEVICE DIGITS`: pair with a device as its client, by the code it shows.
     pair: struct { device: Device, code: [code_digits]u8 },
-    /// `show_code`: issue this computer's own code.
-    show_code,
-    /// `hide_code`: withdraw it.
-    hide_code,
-    /// `list DEVICE [PATH]`: a directory of a paired device's tree.
-    list: Read,
-    /// `fetch DEVICE PATH`: a file of a paired device's tree, read whole and checked.
-    fetch: Read,
     /// `trace on` or `trace off`: each 9P message's type, size and times, to the log.
     trace: bool,
 
-    pub const Read = struct { device: Device, path: State.TreePath };
-
-    /// The longest line a command takes, without its newline: a `fetch` from a device named
-    /// by the longest address there is.
-    pub const line_most = "fetch ".len + device_most + " ".len + State.TreePath.max;
-    const device_most = "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255:65535".len;
+    /// The longest line a command takes, without its newline: an `add` of the longest path.
+    pub const line_most = "add ".len + State.Path.max;
 
     /// A device named by its uid (16 hex digits), or by where it is (`ADDRESS:PORT`).
     pub const Device = union(enum) {
@@ -138,16 +126,6 @@ pub const Command = union(enum) {
             for (digits) |c| if (c < '0' or c > '9') return error.Wrong;
             return .{ .pair = .{ .device = Device.parse(target) orelse return error.Wrong, .code = digits[0..code_digits].* } };
         }
-        if (eql(word, "show_code")) return .show_code;
-        if (eql(word, "hide_code")) return .hide_code;
-        if (eql(word, "list") or eql(word, "fetch")) {
-            if (rest.len == 0) return error.Missing;
-            const target, const path = two(rest) orelse .{ rest, "" };
-            const read: Read = .{ .device = Device.parse(target) orelse return error.Wrong, .path = State.TreePath.of(path) orelse return error.TooLong };
-            if (eql(word, "list")) return .{ .list = read };
-            if (path.len == 0) return error.Missing;
-            return .{ .fetch = read };
-        }
         if (eql(word, "trace")) {
             if (eql(rest, "on")) return .{ .trace = true };
             if (eql(rest, "off")) return .{ .trace = false };
@@ -181,8 +159,6 @@ test "each command's line" {
     try t.expectEqual(@as(u16, 5641), (try Command.parse("port 5641")).port);
     try t.expectEqualStrings("en0", (try Command.parse("announce en0")).announce.?.slice());
     try t.expect((try Command.parse("announce")).announce == null);
-    try t.expect(try Command.parse("show_code") == .show_code);
-    try t.expect(try Command.parse("hide_code") == .hide_code);
     try t.expect((try Command.parse("trace on")).trace);
     try t.expect(!(try Command.parse("trace off")).trace);
 
@@ -191,23 +167,13 @@ test "each command's line" {
     try t.expectEqualStrings("004217", &by_uid.code);
     const by_address = (try Command.parse("pair 192.0.2.30:564 123456")).pair;
     try t.expectEqual(@as(u16, 564), by_address.device.address.getPort());
-
-    const listed = (try Command.parse("list 00000000000000a7")).list;
-    try t.expectEqualStrings("", listed.path.slice());
-    const fetched = (try Command.parse("fetch 00000000000000a7 lib/x/audio/a track.wav")).fetch;
-    try t.expectEqualStrings("lib/x/audio/a track.wav", fetched.path.slice());
 }
 
 test "the longest line is a command, and a byte more of path is refused as too long" {
     const t = std.testing;
-    const head = "fetch ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255:65535 ";
-    const line: [Command.line_most + 1]u8 = (head ++ @as([Command.line_most + 1 - head.len]u8, @splat('p'))).*;
-    const longest = (try Command.parse(line[0..Command.line_most])).fetch;
-    try t.expectEqual(core.constants.files.path_bytes, longest.path.slice().len);
-    try t.expectError(error.TooLong, Command.parse(&line));
-    const add = "add /" ++ @as([State.Path.max]u8, @splat('p'));
-    try t.expectEqual(State.Path.max, (try Command.parse(add[0 .. add.len - 1])).add.slice().len);
-    try t.expectError(error.TooLong, Command.parse(add));
+    const line = "add /" ++ @as([State.Path.max]u8, @splat('p'));
+    try t.expectEqual(State.Path.max, (try Command.parse(line[0..Command.line_most])).add.slice().len);
+    try t.expectError(error.TooLong, Command.parse(line));
 }
 
 test "a line that is no command says why" {
@@ -230,7 +196,6 @@ test "a line that is no command says why" {
     try t.expectError(error.Wrong, Command.parse("pair 000000000000000a7 123456"));
     try t.expectEqual(Uid.from(0xa7), (try Command.parse("pair 00000000000000A7 123456")).pair.device.uid);
     try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:0 123456"));
-    try t.expectError(error.Missing, Command.parse("fetch 00000000000000a7"));
     try t.expectError(error.Wrong, Command.parse("port many"));
     try t.expectError(error.Missing, Command.parse("sort"));
     try t.expectError(error.Wrong, Command.parse("sort colour"));

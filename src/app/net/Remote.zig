@@ -130,23 +130,3 @@ fn over(self: *Remote, why: ninep.link.Ended) error{Ended} {
     self.ended = why;
     return error.Ended;
 }
-
-pub fn openPath(self: *Remote, path: []const u8) Error!client.Opened {
-    return (try self.request(.{ .open = .{ .path = path, .access = .read } })).opened;
-}
-
-/// A file's bytes, or a directory's entries (`core.listing`), whole: read from its start
-/// until a read gives nothing. The caller frees them.
-pub fn readAll(self: *Remote, file: client.File, gpa: std.mem.Allocator) Error![]u8 {
-    var bytes: std.ArrayList(u8) = .empty;
-    errdefer bytes.deinit(gpa);
-    const piece = 64 * 1024;
-    while (true) {
-        try bytes.ensureUnusedCapacity(gpa, piece);
-        const into = bytes.unusedCapacitySlice()[0..piece];
-        const n = (try self.request(.{ .read = .{ .file = file, .offset = bytes.items.len, .into = into } })).read;
-        if (n == 0) break;
-        bytes.items.len += n;
-    }
-    return bytes.toOwnedSlice(gpa);
-}

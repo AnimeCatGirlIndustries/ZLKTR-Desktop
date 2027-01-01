@@ -30,7 +30,7 @@ struct ContentView: View {
     }
 }
 
-/// This computer: its name, the folders it serves, where it is announced, its pairing code.
+/// This computer: its name, the folders it serves, where it is announced.
 struct ThisComputerView: View {
     @Environment(Engine.self) private var engine
     @State private var name = ""
@@ -103,23 +103,6 @@ struct ThisComputerView: View {
                 Text(status)
                     .foregroundStyle(.secondary)
             }
-
-            LabeledContent("Pairing code") {
-                HStack {
-                    if let code = engine.pairing.code {
-                        Text(code)
-                            .font(.body.monospacedDigit().weight(.semibold))
-                            .textSelection(.enabled)
-                        Text("\(engine.pairing.secondsLeft) s, \(engine.pairing.triesLeft) tries left")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("None shown")
-                            .foregroundStyle(.secondary)
-                    }
-                    Button("Show Code") { engine.post("show_code") }
-                    Button("Hide") { engine.post("hide_code") }
-                }
-            }
         }
         .formStyle(.grouped)
     }
@@ -174,7 +157,7 @@ struct DevicesView: View {
                 Text("Devices").font(.headline)
                 Spacer()
                 Button("Pair…") { pairingWith = selectedDevice }
-                    .disabled(selectedDevice?.address == nil || engine.pairing.outward)
+                    .disabled(selectedDevice?.address == nil || engine.this.pairing)
             }
             Table(engine.devices, selection: $selected) {
                 TableColumn("Device") { Text($0.name.isEmpty ? $0.uid : $0.name) }

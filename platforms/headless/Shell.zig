@@ -4,7 +4,8 @@
 //! has no flags and decides nothing.
 //!
 //!     event N TEXT           one thing that happened, numbered from 1
-//!     this ...               this computer: uid, name, port, interface, address, discovery
+//!     this ...               this computer: uid, name, port, interface, address, discovery,
+//!                            whether a pairing is under way
 //!     unkept TEXT            why nothing set is kept in this run, after `this`, while so
 //!     share ...              the library's name in the tree, connections
 //!     roots N                then a `root` line each: uid, name, standing, its files found, where it is
@@ -12,7 +13,6 @@
 //!                            shown; then a `file` line each, once `rows` asked for some
 //!     devices N              then a `device` line each: uid, kind, name, address, heard, paired
 //!     networks N             then a `network` line each: the interface's name and its address
-//!     pairing ...            this computer's code while one is shown; an outward pairing
 //!     refused TEXT           a line that was no command, or one the application could not take
 //!
 //! `quit`, or the process told to stop, ends it. The end of the input does not: a script
@@ -42,7 +42,6 @@ const Seen = struct {
     files: u32 = 0,
     devices: u32 = 0,
     networks: u32 = 0,
-    pairing: u32 = 0,
 };
 
 pub const InitError = error{ NoDataDirectory, DataDirectoryUnusable };
@@ -183,10 +182,11 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
         var this: State.This = undefined;
         if (state.this.read(&this)) |generation| {
             seen.this = generation;
-            try out.print("this uid={s} name=\"{s}\" port={d} interface={s} address={d}.{d}.{d}.{d} discovery={s}\n", .{
+            try out.print("this uid={s} name=\"{s}\" port={d} interface={s} address={d}.{d}.{d}.{d} discovery={s} pairing={s}\n", .{
                 &State.uidText(this.uid),                                        this.name.slice(), this.port,
                 if (this.interface.len != 0) this.interface.slice() else "none", this.address[0],   this.address[1],
                 this.address[2],                                                 this.address[3],   @tagName(this.discovery),
+                yes(this.pairing),
             });
             if (this.unkept.len != 0) try out.print("unkept {s}\n", .{this.unkept.slice()});
         } else self.woken.set(self.io);
@@ -249,15 +249,6 @@ fn write(self: *Shell, application: *app.App, out: *app.net.Log) !void {
             for (networks[0..read.len]) |n| {
                 try out.print("network {s} address={d}.{d}.{d}.{d}\n", .{ n.name.slice(), n.address[0], n.address[1], n.address[2], n.address[3] });
             }
-        } else self.woken.set(self.io);
-    }
-    if (state.pairing.generation() != seen.pairing) {
-        var pairing: State.Pairing = undefined;
-        if (state.pairing.read(&pairing)) |generation| {
-            seen.pairing = generation;
-            if (pairing.code) |code| {
-                try out.print("pairing code={s} seconds={d} tries={d} outward={s}\n", .{ &code, pairing.seconds_left, pairing.tries_left, yes(pairing.outward) });
-            } else try out.print("pairing none outward={s}\n", .{yes(pairing.outward)});
         } else self.woken.set(self.io);
     }
 }
@@ -326,7 +317,7 @@ test "a line posts its command, what is published is written as lines, a line th
     defer if (!stopped) {
         _ = talking.cancel(io) catch {};
     };
-    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nadd /Music/A \nadd /Music/not there\r\nshow_code\nsort tempo down\n");
+    try typing.socket.send(io, &listener.socket.address, "name Booth\n\nserve --root x\npair nowhere 123456\nadd /Music/A \nadd /Music/not there\r\nsort tempo down\n");
 
     // a line longer than any command is refused whole: what follows its first bytes is not
     // read as a command, and the next line is
@@ -334,8 +325,7 @@ test "a line posts its command, what is published is written as lines, a line th
     try typing.socket.send(io, &listener.socket.address, &long);
     try typing.socket.send(io, &listener.socket.address, " \nport nowhere\n");
     // and the longest there is reaches the application
-    const fetch = "fetch ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255:65535 ";
-    const longest: [app.Command.line_most]u8 = (fetch ++ @as([app.Command.line_most - fetch.len]u8, @splat('p'))).*;
+    const longest = "add /".* ++ @as([app.Command.line_most - "add /".len]u8, @splat('p'));
     try typing.socket.send(io, &listener.socket.address, &longest);
     try typing.socket.send(io, &listener.socket.address, "\r\n");
     const refused_long = std.fmt.comptimePrint("refused a line longer than the {d} bytes a command may be\n", .{app.Command.line_most});
@@ -343,7 +333,7 @@ test "a line posts its command, what is published is written as lines, a line th
     const wanted = [_][]const u8{
         refused_long,
         "refused port nowhere: ",
-        " fetch refused: that device is not known",
+        " cannot add: NameTooLong, /ppp",
         "event 1 listening on port ",
         " name=\"Booth\" ",
         " connections=0\n",
@@ -355,8 +345,6 @@ test "a line posts its command, what is published is written as lines, a line th
         "refused add /Music/A: a folder whose path begins or ends with a space",
         // a line may end as Windows ends one: its `\r` is none of the folder's path
         " cannot add: FileNotFound, /Music/not there\n",
-        " shown: a minute, 3 tries\n",
-        "pairing code=",
     };
     for (0..500) |_| {
         try out.mutex.lock(io);

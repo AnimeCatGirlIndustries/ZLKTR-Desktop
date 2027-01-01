@@ -168,16 +168,6 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(device.id, device.uid)
     }
 
-    func testShowingACodePublishesIt() async throws {
-        let engine = Engine()
-        XCTAssertNil(engine.open(data: data, loopback: true))
-        defer { engine.close() }
-        engine.post("show_code")
-        try await until("the code shown") { engine.pairing.code?.count == 6 }
-        engine.post("hide_code")
-        try await until("the code withdrawn") { engine.pairing.code == nil }
-    }
-
     /// Waits, letting the main queue run, until `holds`; fails after five seconds.
     private func until(_ what: String, _ holds: () -> Bool) async throws {
         for _ in 0..<1000 {

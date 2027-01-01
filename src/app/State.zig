@@ -13,8 +13,6 @@ pub const Name = Text(core.discovery.name_most);
 pub const Path = Text(1024);
 /// A folder's name under `audio/`.
 pub const RootName = @import("net/Serve.zig").RootName;
-/// A path in another device's tree: as long as any device holds one.
-pub const TreePath = Text(core.constants.files.path_bytes);
 pub const Unkept = Text(200);
 pub const Interface = Text(std.Io.net.Interface.Name.max_len);
 
@@ -42,6 +40,8 @@ pub const This = struct {
     discovery: enum(u8) { off, announced, retrying } = .off,
     /// Why nothing is kept in this run, in words; empty while what is set is kept.
     unkept: Unkept = .{},
+    /// A pairing with another device is under way.
+    pairing: bool = false,
 };
 
 /// What is served, and to how many.
@@ -137,17 +137,6 @@ pub const Network = struct {
 
 pub const networks_most = 8;
 
-pub const Pairing = struct {
-    pub const digits = core.constants.ninep.pairing.code_digits;
-
-    /// This computer's code, as ASCII digits, while one is shown.
-    code: ?[digits]u8 = null,
-    seconds_left: u8 = 0,
-    tries_left: u8 = 0,
-    /// A pairing with another device is under way.
-    outward: bool = false,
-};
-
 const cut_mark = "…";
 
 /// Words written into `buffer`. Longer than it, they end in `…`, cut between characters:
@@ -195,6 +184,5 @@ roots: rt.PublishedList(Root, roots_most) = .{},
 files: rt.Published(Files) = .{},
 devices: rt.PublishedList(Device, devices_most) = .{},
 networks: rt.PublishedList(Network, networks_most) = .{},
-pairing: rt.Published(Pairing) = .{},
 /// The owner pushes; the one shell pops.
 events: Events = .{},

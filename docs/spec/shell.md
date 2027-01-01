@@ -56,14 +56,13 @@ and says as lines on standard output. It has no flags and decides nothing.
 | Line written | |
 |---|---|
 | `event N TEXT` | each event, in order |
-| `this uid=… name="…" port=… interface=… address=… discovery=…` | when the section moves |
+| `this uid=… name="…" port=… interface=… address=… discovery=… pairing=yes\|no` | when the section moves |
 | `unkept TEXT` | after `this`, while nothing set is kept in this run: why |
 | `share library=… connections=…` | |
 | `roots N`, then `root UID name="…" standing=opening\|served\|away files=… scanning=yes\|no folder="…"` each | |
 | `files N sort=… down=yes\|no first=…`, then `file title="…" artist="…" album="…" tempo=… rating=… length_ms=… format=… rate=… bits=… refused=… file="…" folder="…"` each | rows once `rows` asked for some; 0 and `none` where the file does not say |
 | `devices N`, then `device UID kind=… name="…" address=…:… heard=yes\|no paired=yes\|no` each | |
 | `networks N`, then `network NAME address=…` each | |
-| `pairing code=… seconds=… tries=… outward=yes\|no`, or `pairing none outward=…` | |
 | `refused LINE: WHY` | a line that is no command, or one the application could not take |
 
 | Behaviour | |
@@ -118,7 +117,6 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 | Name | this computer's name | `name` |
 | Folders | each folder added: the name it is served under, its path, "Not connected" while it is away, how many audio files are known of it, and "Scanning" while it is | `add`, through the system's folder panel; `remove`, for the folder's row |
 | Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, and connections | `announce`, with the name chosen or alone |
-| Pairing code | this computer's code with its seconds and tries left | `show_code`, `hide_code` |
 | Devices | each device heard or paired: name, kind, address, heard, paired | `pair`, for the row selected, by a sheet that takes the six digits |
 | Tracks | how many files are known, and a table of them: the columns of the files section, and "Not Played" with core's word for a file no controller plays, whose row is grey. The columns' widths and order are kept by the system | `scan`, `rescan`, `stop_scan`; `sort`, by a column's head; `rows`, by scrolling |
 | Activity | the events as they are said, and each command the application could not take; the last 1000 lines | |
@@ -143,7 +141,7 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 | One test draws a part of the window, the table of tracks; for the rest they stop at the `Engine` |
 | The window has no field for the port: it is set in `desktop.conf` |
 | `Host.awake`: nothing holds off idle sleep while a controller plays from this computer |
-| The headless shell has been run as a process on loopback only: two instances paired, listed and fetched from each other. It has not been run against a controller (the window has), and no packet it sent on a network has been seen ([net.md](net.md)) |
+| The headless shell has been run as a process by the umbrella's `tools/test desktop-deck` only, against a deck's own programs. It has not been run against a controller (the window has), and no packet it sent on a network has been seen ([net.md](net.md)) |
 | No test here ends the process by SIGINT or SIGTERM. The umbrella's `tools/test desktop-deck` ends it by SIGTERM, on Linux |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |

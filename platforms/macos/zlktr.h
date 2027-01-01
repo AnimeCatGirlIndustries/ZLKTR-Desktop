@@ -25,7 +25,6 @@
 #define ZL_DEVICES_MOST 16
 #define ZL_NETWORKS_MOST 8
 #define ZL_EVENT_MOST 506
-#define ZL_CODE_DIGITS 6
 #define ZL_SHOWN_MOST 128
 #define ZL_REFUSAL_MOST 24
 #define ZL_FORMAT_MOST 8
@@ -44,6 +43,7 @@ typedef struct {
     uint8_t discovery; /* 0 off, 1 announced, 2 retrying */
     char unkept[ZL_UNKEPT_MOST]; /* why nothing set is kept in this run, in words */
     uint16_t unkept_len;         /* 0 while what is set is kept */
+    bool pairing;                /* a pairing with another device is under way */
 } ZlThis;
 
 /* A folder added. */
@@ -110,14 +110,6 @@ typedef struct {
     uint8_t address[4];
 } ZlNetwork;
 
-typedef struct {
-    bool showing;
-    char code[ZL_CODE_DIGITS];
-    uint8_t seconds_left;
-    uint8_t tries_left;
-    bool outward; /* a pairing with another device is under way */
-} ZlPairing;
-
 /* One thing that happened, in the application's words. */
 typedef struct {
     uint32_t number;
@@ -158,7 +150,6 @@ const char *zl_post(const char *line, size_t len);
 bool zl_read_this(ZlThis *out);
 /* The connections being served. */
 bool zl_read_connections(uint8_t *out);
-bool zl_read_pairing(ZlPairing *out);
 /* The folders added, into out[0..ZL_ROOTS_MOST): how many, or -1 when it met a write. */
 int zl_read_roots(ZlRoot *out);
 /* The files, and those of the window last asked for by `rows` into rows[0..ZL_WINDOW_MOST). */

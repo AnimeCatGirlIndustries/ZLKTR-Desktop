@@ -13,21 +13,13 @@ const testing = std.testing;
 const Io = std.Io;
 const ninep = core.ninep;
 
-const code_random: u64 = 0x0123_4567_89AB_CDEF;
+const code: ninep.pairing.Code = "004217".*;
+/// The key a client and this computer both hold, as after a pairing.
+const key: ninep.pairing.Key = @splat(7);
 const deck_msize = T.controller_msize;
 
 fn connect(io: Io, port: u16) !Io.net.Stream {
     return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
-}
-
-/// A client paired by the code every test server shows, attached to the device's tree.
-fn paired(io: Io, port: u16, me: core.ids.Uid) !Remote {
-    var remote = try Remote.init(io, testing.allocator, try connect(io, port));
-    errdefer remote.deinit();
-    const code = ninep.pairing.codeFrom(code_random);
-    const session = try remote.open(me, "", .{ .code = &code }, @splat(0x55), deck_msize);
-    try testing.expectEqual(@as(u32, deck_msize), session.msize);
-    return remote;
 }
 
 fn names(bytes: []const u8, into: [][]const u8) !usize {
@@ -48,44 +40,6 @@ fn sort(list: [][]const u8) void {
 
 fn now(io: Io) core.units.MonoNs {
     return .from(@intCast(@max(Io.Clock.awake.now(io).nanoseconds, 0)));
-}
-
-test "a client pairs with a controller, attaches, lists the root and reads device" {
-    const io = testing.io;
-    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    var listener = try address.listen(io, .{});
-    defer listener.deinit(io);
-    var record_buffer: [128]u8 = undefined;
-    var host: T.Host = .{ .io = io, .uid = .from(0xC0), .device_record = try T.device(.from(0xC0)).encode(&record_buffer) };
-    host.pairs.pair(code_random, now(io));
-    var server = try io.concurrent(T.serveOne, .{ io, &listener, &host });
-    defer _ = server.cancel(io) catch {};
-
-    var remote = try paired(io, listener.socket.address.getPort(), .from(0x0102_0304_0506_0708));
-    const listing = try T.readPath(&remote, "");
-    defer testing.allocator.free(listing);
-    var found: [4][]const u8 = undefined;
-    try testing.expectEqual(@as(usize, 2), try names(listing, &found));
-    try testing.expectEqualStrings("device", found[0]);
-    try testing.expectEqualStrings("lib", found[1]);
-
-    const device = try T.readPath(&remote, "device");
-    defer testing.allocator.free(device);
-    const said = (try core.model.device.Device.decode(device)).device;
-    try testing.expectEqual(@as(?core.model.enums.DeviceKind, .xdj_xz), said.kind);
-    try testing.expectEqualStrings("controller", said.name);
-
-    // a name the tree does not hold, and a write, are refused and the session goes on
-    try testing.expectError(error.Refused, remote.openPath("nope"));
-    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
-    try testing.expectError(error.Refused, remote.request(.{ .open = .{ .path = "device", .access = .write } }));
-    try testing.expectEqual(@as(?core.Refusal, .read_only), remote.refused);
-    const again = try T.readPath(&remote, "device");
-    defer testing.allocator.free(again);
-    try testing.expectEqualSlices(u8, device, again);
-
-    remote.deinit();
-    try server.await(io);
 }
 
 /// A folder served as the one root, called `Music`, and what its server reported.
@@ -129,10 +83,14 @@ const Folder = struct {
         return self.listener.socket.address.getPort();
     }
 
-    /// A client paired by a code a person asked for: a code is spent by each pairing.
+    /// A client that resumes by the key both hold, as a deck does.
     fn client(self: *Folder, io: Io, me: core.ids.Uid) !Remote {
-        self.shared.showCode(code_random);
-        return paired(io, self.port(), me);
+        self.shared.keepSession(me, &key);
+        var remote = try Remote.init(io, testing.allocator, try connect(io, self.port()));
+        errdefer remote.deinit();
+        const session = try remote.open(me, "", .{ .session = &key }, @splat(0x55), deck_msize);
+        try testing.expectEqual(@as(u32, deck_msize), session.msize);
+        return remote;
     }
 
     /// The root's folder in the tree: `lib/<uid>/audio/Music`.
@@ -150,7 +108,7 @@ fn pattern(i: usize) u8 {
     return @truncate(i *% 2654435761 >> 7);
 }
 
-test "a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused" {
+test "a deck-sized client finds the library, lists audio and reads a track whole; one that gives a code is refused" {
     const io = testing.io;
     var folder: Folder = undefined;
     try folder.make(io);
@@ -167,11 +125,10 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
     defer _ = server.cancel(io) catch {};
 
-    // no code is shown until a person asks: a Tauth does not make one
+    // this computer shows no code, whoever asks
     {
         var stranger = try Remote.init(io, testing.allocator, try connect(io, folder.port()));
         defer stranger.deinit();
-        const code = ninep.pairing.codeFrom(code_random);
         try testing.expectError(error.Ended, stranger.open(.from(0x99), "", .{ .code = &code }, @splat(0x55), deck_msize));
         try testing.expectEqual(ninep.link.Ended{ .opening = .no_code_shown }, stranger.ended.?);
     }
@@ -188,10 +145,10 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
 
     var path_buffer: [128]u8 = undefined;
     const track_path = try std.fmt.bufPrint(&path_buffer, "{s}/track.wav", .{audio});
-    const opened = try remote.openPath(track_path);
+    const opened = try T.openPath(&remote, track_path);
     try testing.expectEqual(@as(u64, track.len), opened.bytes);
     try testing.expect(!opened.directory);
-    const got = try remote.readAll(opened.file, testing.allocator);
+    const got = try T.readAll(&remote, opened.file, testing.allocator);
     defer testing.allocator.free(got);
     try testing.expectEqualSlices(u8, track, got);
     // a read at an offset is the file's bytes there, not a copy's
@@ -207,21 +164,20 @@ test "a deck-sized client pairs, finds the library, lists audio and reads a trac
 
     // a dot name is not served, a file is no directory to walk through, and nothing is written
     var refused_buffer: [128]u8 = undefined;
-    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/.hidden", .{audio})));
+    try testing.expectError(error.Refused, T.openPath(&remote, try std.fmt.bufPrint(&refused_buffer, "{s}/.hidden", .{audio})));
     try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
-    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/track.wav/x", .{audio})));
-    try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&refused_buffer, "{s}/gone.wav", .{audio})));
+    try testing.expectError(error.Refused, T.openPath(&remote, try std.fmt.bufPrint(&refused_buffer, "{s}/track.wav/x", .{audio})));
+    try testing.expectError(error.Refused, T.openPath(&remote, try std.fmt.bufPrint(&refused_buffer, "{s}/gone.wav", .{audio})));
     try testing.expectError(error.Refused, remote.request(.{ .open = .{ .path = track_path, .access = .write } }));
     try testing.expectEqual(@as(?core.Refusal, .read_only), remote.refused);
 
     remote.deinit();
     try testing.expectError(error.Canceled, server.cancel(io));
-    // what happened was reported: both connections, and the one that attached, by the code
+    // what happened was reported: both connections, and the one that attached
     var attached: usize = 0;
     for (folder.said.reports[0..folder.said.count]) |r| switch (r) {
-        .attached => |a| {
-            try testing.expectEqual(core.ids.Uid.from(0x1213_1415_1617_1819), a.client);
-            try testing.expect(a.proved == .code);
+        .attached => |client| {
+            try testing.expectEqual(core.ids.Uid.from(0x1213_1415_1617_1819), client);
             attached += 1;
         },
         else => {},
@@ -249,8 +205,7 @@ const Volume = struct {
         errdefer testing.allocator.destroy(self);
         self.* = .{ .io = io, .stream = try connect(io, port) };
         errdefer self.stream.close(io);
-        const code = ninep.pairing.codeFrom(code_random);
-        self.peer.begin(me, .{ .code = &code }, @splat(0x55), deck_msize);
+        self.peer.begin(me, .{ .session = &key }, @splat(0x55), deck_msize);
         try testing.expectEqual(core.ids.Uid.from(0xD0), (try self.next()).opened);
         return self;
     }
@@ -340,7 +295,7 @@ test "a deck's file ops, by Core's session as a volume, are answered by this ser
 
     var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
     defer _ = server.cancel(io) catch {};
-    folder.shared.showCode(code_random);
+    folder.shared.keepSession(.from(0x1213_1415_1617_1819), &key);
     const volume = try Volume.make(io, folder.port(), .from(0x1213_1415_1617_1819));
     defer volume.destroy();
 
@@ -498,7 +453,7 @@ test "a directory of the tree's own read with no room for its next entry is refu
         .{ .path = library, .first = "audio" },
         .{ .path = audio[0 .. audio.len - "/Music".len], .first = "Music" },
     }) |case| {
-        const opened = try remote.openPath(case.path);
+        const opened = try T.openPath(&remote, case.path);
         var into: [128]u8 = undefined;
         const one = core.listing.entryBytes(case.first.len);
         try testing.expectError(error.Refused, remote.request(.{ .read = .{ .file = opened.file, .offset = 0, .into = into[0 .. one - 1] } }));
@@ -565,19 +520,19 @@ test "roots come and go while a controller is connected: each is a folder of aud
         try testing.expectEqualStrings("deep", got);
     }
 
-    const plain = try remote.openPath(try std.fmt.bufPrint(&path, "{s}/More/song.wav", .{audio}));
-    const long = try remote.openPath(try std.fmt.bufPrint(&path, "{s}/More/long.wav", .{audio}));
+    const plain = try T.openPath(&remote, try std.fmt.bufPrint(&path, "{s}/More/song.wav", .{audio}));
+    const long = try T.openPath(&remote, try std.fmt.bufPrint(&path, "{s}/More/long.wav", .{audio}));
     folder.unserve(more);
     try Listed.expect(&remote, audio, &.{"Music"});
     for ([_][]const u8{ "More", "More/song.wav" }) |rel| {
-        try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}", .{ audio, rel })));
+        try testing.expectError(error.Refused, T.openPath(&remote, try std.fmt.bufPrint(&path, "{s}/{s}", .{ audio, rel })));
         try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
     }
     // the deck still plays what it had open
-    const rest = try remote.readAll(plain.file, testing.allocator);
+    const rest = try T.readAll(&remote, plain.file, testing.allocator);
     defer testing.allocator.free(rest);
     try testing.expectEqualStrings("other", rest);
-    const whole = try remote.readAll(long.file, testing.allocator);
+    const whole = try T.readAll(&remote, long.file, testing.allocator);
     defer testing.allocator.free(whole);
     try testing.expectEqual(long.bytes, whole.len);
     try testing.expectEqual(2 * stays, folder.shared.converted.heldBytes());
@@ -591,7 +546,7 @@ test "roots come and go while a controller is connected: each is a folder of aud
     try testing.expectEqual(stays, folder.shared.converted.heldBytes());
 
     // the last root gone, the library is there and empty
-    const old = try remote.openPath(try std.fmt.bufPrint(&path, "{s}/Music/song.wav", .{audio}));
+    const old = try T.openPath(&remote, try std.fmt.bufPrint(&path, "{s}/Music/song.wav", .{audio}));
     folder.unserve(Folder.root_uid);
     try Listed.expect(&remote, audio, &.{});
     // and one that comes back under its uid and name is found; the last file closed of the
@@ -625,7 +580,7 @@ test "a root removed whose last file is closed while its conversion is being sto
     folder.shared.converted.setLimit(0);
     for (0..10) |i| {
         try folder.serve(io, .from(0x100 + i), "More", "more");
-        const long = try remote.openPath(try std.fmt.bufPrint(&path, "{s}/More/long.wav", .{audio[0 .. audio.len - "/Music".len]}));
+        const long = try T.openPath(&remote, try std.fmt.bufPrint(&path, "{s}/More/long.wav", .{audio[0 .. audio.len - "/Music".len]}));
         folder.unserve(.from(0x100 + i));
         try T.close(&remote, long.file);
     }
@@ -762,7 +717,7 @@ test "a path is served as far as this system opens one and a controller can ask 
     try testing.expectEqualStrings("in", got);
     // where a client's own path has room for them, they are asked for
     if (33 + limit + 7 <= most) for ([_][]const u8{ &past_limit, &folder_past }) |past| {
-        try testing.expectError(error.Refused, remote.openPath(try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], past })));
+        try testing.expectError(error.Refused, T.openPath(&remote, try std.fmt.bufPrint(&path, "{s}/{s}/{s}", .{ audio, rel[0..rel_len], past })));
         try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
     };
 
@@ -784,7 +739,7 @@ test "a second connection is served while the first is open and idle; requests o
 
     // the first connection is opened and left with nothing asked
     var idle = try folder.client(io, .from(0x1111));
-    // the second pairs and reads while the first is still there
+    // the second resumes and reads while the first is still there
     var busy = try folder.client(io, .from(0x2222));
     var audio_buffer: [64]u8 = undefined;
     const audio = try Folder.audio(&busy, &audio_buffer);
@@ -794,10 +749,10 @@ test "a second connection is served while the first is open and idle; requests o
     // more opens refused than a connection has nodes: each lets its node go
     var gone_buffer: [128]u8 = undefined;
     const gone = try std.fmt.bufPrint(&gone_buffer, "{s}/gone.wav", .{audio});
-    for (0..100) |_| try testing.expectError(error.Refused, busy.openPath(gone));
+    for (0..100) |_| try testing.expectError(error.Refused, T.openPath(&busy, gone));
 
     // four reads outstanding together, each of a different part of the file
-    const opened = try busy.openPath(track_path);
+    const opened = try T.openPath(&busy, track_path);
     var parts: [4][50_000]u8 = undefined;
     var tokens: [4]ninep.client.Token = undefined;
     for (&tokens, 0..) |*t, i| t.* = busy.link.submit(.{ .read = .{ .file = opened.file, .offset = i * 100_000, .into = &parts[i] } }).token;
@@ -1037,14 +992,14 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     try testing.expect(listed.bytes != source.items.len);
 
     // from its end first: the pictures' chunk is made last
-    const opened = try remote.openPath(path);
+    const opened = try T.openPath(&remote, path);
     try testing.expectEqual(listed.bytes, opened.bytes);
     try testing.expectEqual(listed.version, opened.version);
     var tail: [40]u8 = undefined;
     const tail_at = expected.items.len - tail.len;
     try testing.expectEqual(@as(u32, tail.len), (try remote.request(.{ .read = .{ .file = opened.file, .offset = tail_at, .into = &tail } })).read);
     try testing.expectEqualSlices(u8, expected.items[tail_at..], &tail);
-    const got = try remote.readAll(opened.file, testing.allocator);
+    const got = try T.readAll(&remote, opened.file, testing.allocator);
     defer testing.allocator.free(got);
     try testing.expectEqualSlices(u8, expected.items, got);
     try T.close(&remote, opened.file);
@@ -1181,14 +1136,14 @@ test "what a deck does not take is served as it is; a source that changes is ano
 
     var path_buffer: [96]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buffer, "{s}/song.wav", .{audio});
-    const held = try remote.openPath(path);
+    const held = try T.openPath(&remote, path);
     var expected: std.ArrayList(u8) = .empty;
     defer expected.deinit(testing.allocator);
     try pageForm(first.items, held.version, &expected);
     try testing.expectEqual(@as(u64, expected.items.len), held.bytes);
     // read whole, so its conversion has ended: a source written while it is converted
     // fails the conversion instead
-    const got_first = try remote.readAll(held.file, testing.allocator);
+    const got_first = try T.readAll(&remote, held.file, testing.allocator);
     defer testing.allocator.free(got_first);
     try testing.expectEqualSlices(u8, expected.items, got_first);
 
@@ -1202,23 +1157,23 @@ test "what a deck does not take is served as it is; a source that changes is ano
     defer second.deinit(testing.allocator);
     try T.wavOf(&second, 48_000, 30_000, null);
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "song.wav", .data = second.items });
-    const later = try remote.openPath(path);
+    const later = try T.openPath(&remote, path);
     var expected_now: std.ArrayList(u8) = .empty;
     defer expected_now.deinit(testing.allocator);
     try pageForm(second.items, later.version, &expected_now);
     try testing.expectEqual(@as(u64, expected_now.items.len), later.bytes);
     try testing.expectEqual(later.bytes, (try entryOf(&remote, audio, "song.wav")).bytes);
-    const got_now = try remote.readAll(later.file, testing.allocator);
+    const got_now = try T.readAll(&remote, later.file, testing.allocator);
     defer testing.allocator.free(got_now);
     try testing.expectEqualSlices(u8, expected_now.items, got_now);
     // the first open still reads the conversion it opened, and nothing of the old source
     // is held once it is closed
-    const got_held = try remote.readAll(held.file, testing.allocator);
+    const got_held = try T.readAll(&remote, held.file, testing.allocator);
     defer testing.allocator.free(got_held);
     try testing.expectEqualSlices(u8, expected.items, got_held);
     try T.close(&remote, held.file);
     try testing.expectEqual(@as(u64, expected.items.len + expected_now.items.len), folder.shared.converted.heldBytes());
-    const third = try remote.openPath(path);
+    const third = try T.openPath(&remote, path);
     try testing.expectEqual(@as(u64, expected_now.items.len), folder.shared.converted.heldBytes());
     try T.close(&remote, third.file);
     try T.close(&remote, later.file);
@@ -1252,16 +1207,16 @@ test "converted tracks are held up to the limit: past it the one opened longest 
 
     // room for any two of them
     folder.shared.converted.setLimit(sizes[1] + sizes[2] + 1);
-    const a = try remote.openPath(names_of[0]);
-    const whole_a = try remote.readAll(a.file, testing.allocator);
+    const a = try T.openPath(&remote, names_of[0]);
+    const whole_a = try T.readAll(&remote, a.file, testing.allocator);
     defer testing.allocator.free(whole_a);
-    const b = try remote.openPath(names_of[1]);
-    const whole_b = try remote.readAll(b.file, testing.allocator);
+    const b = try T.openPath(&remote, names_of[1]);
+    const whole_b = try T.readAll(&remote, b.file, testing.allocator);
     defer testing.allocator.free(whole_b);
     try testing.expectEqual(sizes[0] + sizes[1], cache.heldBytes());
     // both open: the third is held past the limit, and neither goes
-    const c = try remote.openPath(names_of[2]);
-    const whole_c = try remote.readAll(c.file, testing.allocator);
+    const c = try T.openPath(&remote, names_of[2]);
+    const whole_c = try T.readAll(&remote, c.file, testing.allocator);
     defer testing.allocator.free(whole_c);
     try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], cache.heldBytes());
     // at a close what is past the limit goes: the one just closed, the only one not open
@@ -1271,14 +1226,14 @@ test "converted tracks are held up to the limit: past it the one opened longest 
     try T.close(&remote, c.file);
     try testing.expectEqual(sizes[1] + sizes[2], cache.heldBytes());
     // at an open that needs room, the one opened longest ago goes: `b`, and `c` stays
-    const a_again = try remote.openPath(names_of[0]);
+    const a_again = try T.openPath(&remote, names_of[0]);
     try testing.expectEqual(sizes[0] + sizes[2], cache.heldBytes());
-    const whole_again = try remote.readAll(a_again.file, testing.allocator);
+    const whole_again = try T.readAll(&remote, a_again.file, testing.allocator);
     defer testing.allocator.free(whole_again);
     try testing.expectEqualSlices(u8, whole_a, whole_again);
     // an open of one held makes it the latest: `c` is opened and closed, then with room
     // for neither, only the open one stays
-    const c_again = try remote.openPath(names_of[2]);
+    const c_again = try T.openPath(&remote, names_of[2]);
     try T.close(&remote, c_again.file);
     folder.shared.converted.setLimit(0);
     try testing.expectEqual(sizes[0], cache.heldBytes());
@@ -1422,12 +1377,12 @@ test "one file's reads are answered while another's wait for its conversion; rea
     var audio_buffer: [64]u8 = undefined;
     const audio = try Folder.audio(&remote, &audio_buffer);
     var path_buffer: [128]u8 = undefined;
-    const slow = (try remote.openPath(try std.fmt.bufPrint(&path_buffer, "{s}/slow.wav", .{audio}))).file;
-    const again = (try remote.openPath(try std.fmt.bufPrint(&path_buffer, "{s}/slow.wav", .{audio}))).file;
-    const whole = try remote.readAll(slow, testing.allocator);
+    const slow = (try T.openPath(&remote, try std.fmt.bufPrint(&path_buffer, "{s}/slow.wav", .{audio}))).file;
+    const again = (try T.openPath(&remote, try std.fmt.bufPrint(&path_buffer, "{s}/slow.wav", .{audio}))).file;
+    const whole = try T.readAll(&remote, slow, testing.allocator);
     defer testing.allocator.free(whole);
-    const other = (try remote.openPath(try std.fmt.bufPrint(&path_buffer, "{s}/other.wav", .{audio}))).file;
-    const expected = try remote.readAll(other, testing.allocator);
+    const other = (try T.openPath(&remote, try std.fmt.bufPrint(&path_buffer, "{s}/other.wav", .{audio}))).file;
+    const expected = try T.readAll(&remote, other, testing.allocator);
     defer testing.allocator.free(expected);
 
     // the first is as one whose conversion has made nothing yet
@@ -1889,19 +1844,17 @@ test "two opens of one fid outstanding together leave it one: what the later to 
     try testing.expectEqual(@as(u64, 0), folder.shared.converted.heldBytes());
 }
 
-const code_digits = ninep.pairing.codeFrom(code_random);
-
 /// This computer as it calls another: no folder, no connection served.
-fn caller(io: Io, said: *T.Recorder, limits: Outward.Limits) Serve.Shared {
+fn caller(io: Io, said: *T.Recorder, open_ms: u32) Serve.Shared {
     var shared: Serve.Shared = .init(io, testing.allocator, .from(0xD0), .from(0x11B), said.sink());
-    shared.outward = limits;
+    shared.open_ms = open_ms;
     return shared;
 }
 
 test "a device that takes the connection and says nothing is given up, and so is one that never takes it" {
     const io = testing.io;
     var said: T.Recorder = .{};
-    var shared = caller(io, &said, .{ .open_ms = 60 });
+    var shared = caller(io, &said, 60);
     var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{ .kernel_backlog = 1 });
     defer listener.deinit(io);
     const address = listener.socket.address;
@@ -1910,7 +1863,7 @@ test "a device that takes the connection and says nothing is given up, and so is
     // connect itself is never answered
     for (0..6) |_| {
         const before = shared.now();
-        try testing.expectError(error.Failed, Outward.pair(&shared, address, &code_digits, &why));
+        try testing.expectError(error.Failed, Outward.pair(&shared, address, &code, &why));
         try testing.expectEqualStrings("the device did not open a session within 5 s", why);
         // the system's waits are in whole milliseconds
         try testing.expect(shared.now().since(before) >= 59 * std.time.ns_per_ms);
@@ -1923,69 +1876,15 @@ test "calling a device is canceled wherever it is: in the connect, just after it
     var said: T.Recorder = .{};
     // a cancelation that is lost shows as a call given up at this limit, which a test that
     // passes never waits for
-    var shared = caller(io, &said, .{ .open_ms = 60_000 });
+    var shared = caller(io, &said, 60_000);
     var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
     defer listener.deinit(io);
     var why: []const u8 = "";
     for (0..400) |round| {
-        var calling = try io.concurrent(Outward.pair, .{ &shared, listener.socket.address, &code_digits, &why });
+        var calling = try io.concurrent(Outward.pair, .{ &shared, listener.socket.address, &code, &why });
         const stream = try listener.accept(io);
         defer stream.close(io);
         if (round % 4 != 0) try io.sleep(.fromMicroseconds(@intCast(round % 200)), .awake);
         try testing.expectError(error.Canceled, calling.cancel(io));
     }
-}
-
-test "a device that opens a session and then stops answering is given up; one that is slow and keeps answering is not" {
-    const io = testing.io;
-    var said: T.Recorder = .{};
-    var shared = caller(io, &said, .{ .quiet_ms = 3_000 });
-    var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
-    defer listener.deinit(io);
-    const address = listener.socket.address;
-    var record_buffer: [128]u8 = undefined;
-    const record = try T.device(.from(0xC0)).encode(&record_buffer);
-    var host: T.Host = .{ .io = io, .uid = .from(0xC0), .device_record = record };
-    host.pairs.pair(code_random, now(io));
-    var why: []const u8 = "";
-    {
-        var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
-        defer _ = serving.cancel(io) catch {};
-        try testing.expectEqual(core.ids.Uid.from(0xC0), try Outward.pair(&shared, address, &code_digits, &why));
-    }
-    {
-        // the open, the read and the read of the end: each well within the limit, together past it
-        host.slow = .fromMilliseconds(1_100);
-        var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
-        defer _ = serving.cancel(io) catch {};
-        const before = shared.now();
-        const got = try Outward.fetch(&shared, .from(0xC0), address, "device", &why);
-        try testing.expectEqual(@as(u64, record.len), got.bytes);
-        try testing.expect(shared.now().since(before) > 3_000 * std.time.ns_per_ms);
-    }
-    host.slow = .fromMilliseconds(0);
-    host.holds = true;
-    shared.outward.quiet_ms = 60;
-    var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
-    defer _ = serving.cancel(io) catch {};
-    try testing.expectError(error.Failed, Outward.fetch(&shared, .from(0xC0), address, "device", &why));
-    try testing.expectEqualStrings("the device stopped answering", why);
-}
-
-test "a device that answers in another's place is refused, and nothing is asked of it" {
-    const io = testing.io;
-    var said: T.Recorder = .{};
-    var shared = caller(io, &said, .{});
-    const key: ninep.pairing.Key = @splat(7);
-    shared.keepSession(.from(0xC1), &key);
-    var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
-    defer listener.deinit(io);
-    var record_buffer: [128]u8 = undefined;
-    var host: T.Host = .{ .io = io, .uid = .from(0xC0), .device_record = try T.device(.from(0xC0)).encode(&record_buffer) };
-    host.pairs.keep(shared.uid, &key);
-    var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
-    defer _ = serving.cancel(io) catch {};
-    var why: []const u8 = "";
-    try testing.expectError(error.Failed, Outward.fetch(&shared, .from(0xC1), listener.socket.address, "device", &why));
-    try testing.expectEqualStrings("another device answered at that address", why);
 }

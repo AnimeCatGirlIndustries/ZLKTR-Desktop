@@ -18,7 +18,8 @@
 //! (`Converted.zig`). A folder is read a piece at a time: its handle and its place are held while
 //! it is open, never its entries. Dot names and links are not served.
 //!
-//! A code is shown only when asked for (`Shared.showCode`), never by a `Tauth`. Sealed from
+//! A client opens by a key this computer holds, from pairing with it (`Outward.pair`): no code
+//! is shown here. Sealed from
 //! `Tattach` on by zlktr-core's link. What happens is reported (`Report.zig`).
 const std = @import("std");
 const Io = std.Io;
@@ -122,8 +123,8 @@ pub const Shared = struct {
     /// Where each message's type, size and times are said, for a connection accepted while
     /// `tracing`.
     trace: ?*Log = null,
-    /// How long this computer waits for a device it calls; a test's own.
-    outward: Outward.Limits = .{},
+    /// `Outward.open_ms`; a test's own.
+    open_ms: u32 = Outward.open_ms,
     /// `folder_turn_ns`; a test's own.
     folder_turn: u64 = folder_turn_ns,
     tracing: std.atomic.Value(bool) = .init(false),
@@ -131,7 +132,7 @@ pub const Shared = struct {
     /// The name the `device` record gives, under `mutex`: the one discovery announces.
     name_bytes: [core.discovery.name_most]u8 = undefined,
     name_len: u8 = 0,
-    /// The code shown and the keys kept, under `mutex`: zlktr-core's table.
+    /// The keys kept, under `mutex`: zlktr-core's table. No code is ever shown here.
     pairs: ninep.pairs.Pairs(4) = .{},
     /// Connections being served.
     live: u32 = 0,
@@ -266,49 +267,13 @@ pub const Shared = struct {
         return .from(@intCast(@max(ns, 0)));
     }
 
-    /// What pairing needs for one client: the code shown, if a person asked for one, and
-    /// the key kept for the client.
+    /// What a client's opening needs: the key kept for it.
     fn pairing(self: *Shared, client: Uid) server.Pairing {
         var random: [48]u8 = undefined;
         self.io.random(&random);
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         return self.pairs.forServer(self.uid, client, self.now(), random);
-    }
-
-    /// What a connection's response by the code came to, applied to the code itself under
-    /// the lock every connection shares: a try taken, or the code spent and its key kept.
-    /// False when an acceptance does not stand, the code having changed since the offer.
-    fn judged(self: *Shared, j: server.Judged) bool {
-        self.mutex.lockUncancelable(self.io);
-        const stands = self.pairs.judged(j);
-        self.mutex.unlock(self.io);
-        self.sink.tell(.pairing);
-        return stands;
-    }
-
-    /// A person asked for a code: a new one from `random`, replacing any shown.
-    pub fn showCode(self: *Shared, random: u64) void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        self.pairs.pair(random, self.now());
-    }
-
-    /// A person withdrew the code shown, if one is.
-    pub fn cancelCode(self: *Shared) void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        self.pairs.cancel(self.now());
-    }
-
-    /// What a screen draws of pairing now, with the code's minute and tries settled, and
-    /// the clock its `until` is on.
-    pub fn pairingView(self: *Shared) struct { view: ninep.pairs.View, now: MonoNs } {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const t = self.now();
-        self.pairs.settle(t);
-        return .{ .view = self.pairs.view, .now = t };
     }
 
     /// Connections being served now.
@@ -556,7 +521,7 @@ pub const Host = struct {
     pub fn attach(self: *Host, aname: []const u8, peer: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
         const library = aname.len != 0;
         if (library and !std.mem.eql(u8, aname, &self.shared.library_text)) return .{ .refused = .no_such_library };
-        self.shared.sink.tell(.{ .attached = .{ .client = peer.client, .proved = peer.proved } });
+        self.shared.sink.tell(.{ .attached = peer.client });
         if (library) return .{ .done = .{ .node = library_root, .qid = ninep.tree.qid(.library) } };
         return .{ .done = .{ .node = tree_root, .qid = ninep.tree.qid(.root) } };
     }
@@ -709,8 +674,9 @@ pub const Host = struct {
         return self.shared.pairing(client);
     }
 
-    pub fn judged(self: *Host, j: server.Judged) bool {
-        return self.shared.judged(j);
+    /// A response by a code: none is shown here, so none is right.
+    pub fn judged(_: *Host, _: server.Judged) bool {
+        return false;
     }
 
     // ---- the tasks

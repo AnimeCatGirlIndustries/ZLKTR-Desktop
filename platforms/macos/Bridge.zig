@@ -126,6 +126,7 @@ export fn zl_read_this(out: [*c]c.ZlThis) bool {
         .discovery = @backingInt(this.discovery),
         .unkept = text(c.ZL_UNKEPT_MOST, this.unkept.slice()),
         .unkept_len = this.unkept.len,
+        .pairing = this.pairing,
     };
     return true;
 }
@@ -177,19 +178,6 @@ export fn zl_read_files(out: [*c]c.ZlFiles, rows: [*c]c.ZlFile) bool {
         .length_ms = file.length_ms orelse 0,
         .bits = file.bits,
         .rating = file.rating,
-    };
-    return true;
-}
-
-export fn zl_read_pairing(out: [*c]c.ZlPairing) bool {
-    var pairing: State.Pairing = undefined;
-    _ = (application() orelse return false).state.pairing.read(&pairing) orelse return false;
-    out.* = .{
-        .showing = pairing.code != null,
-        .code = pairing.code orelse @splat('0'),
-        .seconds_left = pairing.seconds_left,
-        .tries_left = pairing.tries_left,
-        .outward = pairing.outward,
     };
     return true;
 }
@@ -253,7 +241,6 @@ comptime {
     std.debug.assert(c.ZL_DEVICES_MOST == State.devices_most);
     std.debug.assert(c.ZL_NETWORKS_MOST == State.networks_most);
     std.debug.assert(c.ZL_EVENT_MOST == State.Event.text_most);
-    std.debug.assert(c.ZL_CODE_DIGITS == State.Pairing.digits);
     std.debug.assert(c.ZL_SHOWN_MOST == State.Files.Shown.max);
     std.debug.assert(c.ZL_REFUSAL_MOST == @FieldType(State.File, "refusal").max);
     std.debug.assert(c.ZL_FORMAT_MOST == @FieldType(State.File, "format").max);
@@ -261,7 +248,7 @@ comptime {
     std.debug.assert(c.ZL_UID_DIGITS == @typeInfo(@TypeOf(State.uidText(0))).array.len);
     for (std.meta.tags(@FieldType(State.Device, "kind"))) |kind| std.debug.assert(@tagName(kind).len <= c.ZL_KIND_MOST);
     // Every function exported here has the type the header declares for it.
-    for (.{ "zl_open", "zl_close", "zl_post", "zl_read_this", "zl_read_connections", "zl_read_roots", "zl_read_files", "zl_read_pairing", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
+    for (.{ "zl_open", "zl_close", "zl_post", "zl_read_this", "zl_read_connections", "zl_read_roots", "zl_read_files", "zl_read_devices", "zl_read_networks", "zl_take_event" }) |name| {
         const here = @TypeOf(@field(Bridge, name));
         const declared = @TypeOf(@field(c, name));
         if (here != declared) @compileError(name ++ " is " ++ @typeName(here) ++ " here and " ++ @typeName(declared) ++ " in zlktr.h");
@@ -325,7 +312,7 @@ test "the application is opened, asked, read and closed, and opened again with w
     try io.sleep(.fromMilliseconds(20), .awake);
     try t.expectEqual(woken, Woken.times.load(.monotonic));
     try t.expect(!zl_read_this(&this));
-    try t.expectEqualStrings("the application is not running", std.mem.span(zl_post("show_code", 9)));
+    try t.expectEqualStrings("the application is not running", std.mem.span(zl_post("scan", 4)));
 
     try t.expect(zl_open(path.ptr, path.len, true, Woken.wake) == null);
     while (!zl_read_this(&this)) try io.sleep(.fromMilliseconds(1), .awake);

@@ -154,8 +154,6 @@ since_look: u8 = 0,
 discovery: @FieldType(State.This, "discovery") = .off,
 address: [4]u8 = @splat(0),
 pairing_outward: bool = false,
-/// The code's end last said, by its time: each end is said once.
-code_ended_at: u64 = 0,
 /// The first of the files a shell asked to see; none until one asks.
 rows_from: ?u32 = null,
 events_said: u32 = 0,
@@ -177,7 +175,6 @@ published: struct {
     devices_len: usize = 0,
     networks: [State.networks_most]State.Network = undefined,
     networks_len: usize = 0,
-    pairing: State.Pairing = .{},
 } = .{},
 
 /// In place. Reads what was kept between runs, and draws this computer's uid and its library's at the first.
@@ -249,7 +246,7 @@ pub fn run(self: *App) Io.Cancelable!void {
         self.say("announcing on {s}: the one network this computer is on", .{self.networks[0].name.slice()});
     }
     if (self.kept.interface) |interface| self.announce(interface.slice());
-    self.tasks.concurrent(io, clock, .{self}) catch self.say("no task for the clock: a code's seconds will not count down", .{});
+    self.tasks.concurrent(io, clock, .{self}) catch self.say("no task for the clock: networks and folders are not looked for again", .{});
     self.publish();
     while (true) {
         _ = io.swapCancelProtection(.unblocked);
@@ -375,8 +372,7 @@ fn take(self: *App, message: Message) void {
         },
         .looked => |l| self.rootLooked(l.uid, l.found),
         .scanned => |s| self.scanOver(s.uid, s.number, &s.said),
-        // each second: the networks are looked at again; the code's seconds are counted
-        // at every publication
+        // each second: the networks are looked at again
         .tick => {
             self.networks_len = self.host.network.networks(self.io, &self.networks);
             self.since_look +|= 1;
@@ -443,22 +439,6 @@ fn obey(self: *App, command: Command) void {
             const address = self.where(p.device) orelse return self.say("pair refused: no address is known for that device", .{});
             self.tasks.concurrent(io, pair, .{ self, address, p.code }) catch return self.say("pair refused: no task could be started", .{});
             self.pairing_outward = true;
-        },
-        .show_code => {
-            var bits: [8]u8 = undefined;
-            io.random(&bits);
-            self.shared.showCode(std.mem.readInt(u64, &bits, .little));
-            const shown = self.shared.pairingView().view;
-            if (shown.text()) |text| self.say("code {s} shown: a minute, {d} tries", .{ &text, shown.tries });
-        },
-        .hide_code => self.shared.cancelCode(),
-        .list => |read| {
-            const device = self.who(read.device) orelse return self.say("list refused: that device is not known: pair with it first", .{});
-            self.tasks.concurrent(io, list, .{ self, device.uid, device.address, read.path }) catch self.say("list refused: no task could be started", .{});
-        },
-        .fetch => |read| {
-            const device = self.who(read.device) orelse return self.say("fetch refused: that device is not known: pair with it first", .{});
-            self.tasks.concurrent(io, fetch, .{ self, device.uid, device.address, read.path }) catch self.say("fetch refused: no task could be started", .{});
         },
         .trace => |on| {
             self.shared.tracing.store(on, .release);
@@ -733,7 +713,7 @@ fn keep(self: *App) void {
 
 // ---- tasks the owner starts for another device
 
-fn pair(self: *App, address: Io.net.IpAddress, code: [State.Pairing.digits]u8) Io.Cancelable!void {
+fn pair(self: *App, address: Io.net.IpAddress, code: @FieldType(@FieldType(Command, "pair"), "code")) Io.Cancelable!void {
     var why: []const u8 = "";
     if (Outward.pair(&self.shared, address, &code, &why)) |uid| {
         self.send(.{ .paired = .{ .uid = uid, .address = address } });
@@ -742,32 +722,6 @@ fn pair(self: *App, address: Io.net.IpAddress, code: [State.Pairing.digits]u8) I
         error.Failed => self.sendLine("pairing failed: {s}", .{why}),
     }
     self.send(.pairing_over);
-}
-
-fn list(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.TreePath) Io.Cancelable!void {
-    var why: []const u8 = "";
-    const Entries = struct {
-        app: *App,
-        pub fn entry(entries: @This(), e: core.listing.Entry) void {
-            if (e.directory) entries.app.sendLine("  dir\t{s}", .{e.name}) else entries.app.sendLine("  {d}\t{s}", .{ e.bytes, e.name });
-        }
-    };
-    if (Outward.list(&self.shared, peer, address, path.slice(), Entries{ .app = self }, &why)) |count| {
-        self.sendLine("listed {s}: {d} entries, /{s}", .{ &peer.text(), count, path.slice() });
-    } else |e| switch (e) {
-        error.Canceled => return error.Canceled,
-        error.Failed => self.sendLine("list failed: {s}", .{why}),
-    }
-}
-
-fn fetch(self: *App, peer: Uid, address: Io.net.IpAddress, path: State.TreePath) Io.Cancelable!void {
-    var why: []const u8 = "";
-    if (Outward.fetch(&self.shared, peer, address, path.slice(), &why)) |fetched| {
-        self.sendLine("fetched {s}: {d} bytes, hash {x:0>16}, /{s}", .{ &peer.text(), fetched.bytes, fetched.hash, path.slice() });
-    } else |e| switch (e) {
-        error.Canceled => return error.Canceled,
-        error.Failed => self.sendLine("fetch failed: {s}", .{why}),
-    }
 }
 
 fn clock(self: *App) Io.Cancelable!void {
@@ -787,12 +741,7 @@ fn heard(self: *App, report: Report.Report) void {
             .closed => self.say("connection closed", .{}),
             .turned_away => self.say("a connection was turned away: {d} are being served", .{Serve.connections_most}),
         },
-        .attached => |a| self.say("attached, sealed: {s} by {s}", .{ &a.client.text(), switch (a.proved) {
-            .code => "the code shown",
-            .session => "its key",
-        } }),
-        // the code's view is read at every publication
-        .pairing => {},
+        .attached => |client| self.say("attached, sealed: {s}", .{&client.text()}),
         .discovery => |d| switch (d) {
             .announced => |on| {
                 self.discovery = .announced;
@@ -880,22 +829,6 @@ fn where(self: *App, device: Command.Device) ?Io.net.IpAddress {
     }
 }
 
-/// A device named in a command, as one known: its uid and where it is reached.
-fn who(self: *App, device: Command.Device) ?struct { uid: Uid, address: Io.net.IpAddress } {
-    for (self.known) |slot| if (slot) |k| {
-        const a = k.address orelse continue;
-        const matches = switch (device) {
-            .uid => |uid| uid == k.uid,
-            .address => |address| switch (address) {
-                .ip4 => |ip4| std.mem.eql(u8, &ip4.bytes, &a) and ip4.port == k.port,
-                .ip6 => false,
-            },
-        };
-        if (matches) return .{ .uid = k.uid, .address = .{ .ip4 = .{ .bytes = a, .port = k.port } } };
-    };
-    return null;
-}
-
 // ---- what a shell reads
 
 /// One thing that happened, in words a shell shows as they are. A ring the shell has not
@@ -919,6 +852,7 @@ fn publish(self: *App) void {
         .address = self.address,
         .discovery = self.discovery,
         .unkept = self.unkept,
+        .pairing = self.pairing_outward,
     };
     if (self.unpublished or !std.meta.eql(this, self.published.this)) {
         self.state.this.publish(&this);
@@ -992,29 +926,6 @@ fn publish(self: *App) void {
         _ = self.state.networks.publish(networks);
         @memcpy(self.published.networks[0..networks.len], networks);
         self.published.networks_len = networks.len;
-        self.moved = true;
-    }
-
-    const seen = self.shared.pairingView();
-    var pairing: State.Pairing = .{ .outward = self.pairing_outward };
-    if (seen.view.text()) |text| {
-        pairing.code = text;
-        pairing.tries_left = seen.view.tries;
-        const left = seen.view.until.value() -| seen.now.value();
-        pairing.seconds_left = @intCast(@min(255, (left + std.time.ns_per_s - 1) / std.time.ns_per_s));
-    }
-    if (seen.view.ended) |why| if (seen.view.ended_at.value() != self.code_ended_at) {
-        self.code_ended_at = seen.view.ended_at.value();
-        switch (why) {
-            .paired => if (seen.view.paired) |uid| self.say("code spent: {s} paired by it", .{&uid.text()}) else self.say("code spent: a device paired by it", .{}),
-            .expired => self.say("code lapsed: its minute ran out", .{}),
-            .refused => self.say("code ended: its tries were spent", .{}),
-            .cancelled => self.say("code withdrawn", .{}),
-        }
-    };
-    if (self.unpublished or !std.meta.eql(pairing, self.published.pairing)) {
-        self.state.pairing.publish(&pairing);
-        self.published.pairing = pairing;
         self.moved = true;
     }
 

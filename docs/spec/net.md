@@ -15,14 +15,14 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 |---|---|
 | `Wire.zig` | a TCP stream's bytes for one of core's links: some bytes received, a link's bytes sent whole. Knows no 9P |
 | `Remote.zig` | a device reached as a client: core's `ninep.link.Client` (16 files, 8 requests) over one stream. Its opening pairs by a code or resumes by a key; requests may be outstanding together |
-| `Outward.zig` | the three things this computer asks of another device, each one connection: pair by the code it shows, list a directory, read a file whole. How long each waits is [below](#calling-a-device). A failure is given in words |
+| `Outward.zig` | the one thing this computer asks of another device, in one connection: to pair by the code it shows. How long it waits is [below](#calling-a-device). A failure is given in words |
 | `Server.zig` | one accepted connection: core's `ninep.link.Server` over one stream, a task of its own, one lock a connection. A host that answers later does its work in tasks and calls `complete` |
 | `Converted.zig` | the served folders' audio in a deck's page form: which files are served converted, each one's size before a sample is made, the conversion, and the converted tracks held ([Converted files](#converted-files)) |
 | `Serve.zig` | the tree served, the accept loop, and what every connection shares: the roots, this device's name, the pairs table |
 | `Discovery.zig` | core's `discovery` machine driven on one interface: the socket, the interface check, the answer's hold, retry |
-| `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard |
+| `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, discovery's standing, the devices heard |
 | `Log.zig` | whole lines from concurrent tasks: [the trace](#the-trace) |
-| `testing.zig` | the tests' own: a controller's server on core's machine, a sink that keeps every report, and a file read whole or closed over a `Remote` |
+| `testing.zig` | the tests' own: a controller's side of a pairing, a sink that keeps every report, and a file opened, read whole or closed over a `Remote` |
 | `platforms/posix/Network.zig` | what `std.Io` does not carry: the multicast socket's options, a datagram's interface, destination and TTL, an accepted socket's keep-alive, signals |
 | `platforms/posix/Interfaces.zig` | a snapshot of the local interfaces, and the choice of one by name |
 
@@ -141,10 +141,9 @@ conversion is front to back.
 
 | Behaviour | |
 |---|---|
-| One connection a request | made, used and closed. Its life until the session is open is core's `ninep.reach` (`../zlktr-core/docs/spec/ninep.md`, Reaching a peer): the deadline, who answered, the first reason it is over |
-| The connect and the opening | 5 s together (`Outward.Limits.open_ms`), a choice. Past it the call fails with "the device did not open a session within 5 s", and a pairing given up so is over: the next is taken |
-| Silence | 10 s (`quiet_ms`), a choice: what a deck gives an answer of this computer's. Counted while something is due, from the last byte moved either way, so a long file that keeps coming never meets it. Past it the connection is closed: "the device stopped answering" |
-| Another device answers | refused before anything is asked of it. A pairing names none: it takes who holds the code |
+| One connection a pairing | made and closed. Its life until the session is open is core's `ninep.reach` (`../zlktr-core/docs/spec/ninep.md`, Reaching a peer): the deadline, who answered, the first reason it is over |
+| The connect and the opening | 5 s together (`Outward.open_ms`), a choice. Past it the call fails with "the device did not open a session within 5 s", and a pairing given up so is over: the next is taken |
+| Who answers | a pairing names no device: it takes who holds the code |
 | The application stops | a call is canceled wherever it waits, and does not wait its limit out |
 | A send under a limit | is of 2 KiB at most: the limit is on the wait for room, and a larger send could wait past it |
 
@@ -154,7 +153,7 @@ conversion is front to back.
 |---|---|
 | This computer pairs with a controller | it connects to the controller as a client under its own uid and proves the six digits the controller shows. Both then hold one key, kept here in core's `ninep.pairs.Pairs` (four keys) |
 | The controller connects back | it finds this computer by its announcement, and resumes with that key. No second code |
-| A device with no key asks to attach here | it is answered only if a person asked for a code: one is then shown for a minute and allows three tries (core's `Pairs`). A `Tauth` never issues one |
+| A device with no key asks to attach here | it is refused: this computer shows no code. The deck shows one and a person types it here, which is the one way to pair |
 
 Keys are held in memory only. A restart of either device is paired again: a code each
 time a controller is switched on. A pairing that outlasts a restart is a later piece of
@@ -180,15 +179,13 @@ its own.
 
 | Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
 |---|---|
-| a client pairs with a controller, attaches, lists the root and reads device | this computer's client against a controller's tree |
-| a deck-sized client pairs, finds the library, lists audio and reads a track whole; with no code shown it is refused | serving, at a controller's message size; no code from a `Tauth`; the attach reported |
+| a deck-sized client finds the library, lists audio and reads a track whole; one that gives a code is refused | serving, at a controller's message size, to a client that resumes by its key as a deck does, which is how every test here opens; the attach reported |
 | a deck's file ops, by Core's session as a volume, are answered by this server | core's `files.peer`, which the deck reads another device by, at a deck's sizes: `lib` and a folder of 41 names listed in several pieces, each name once; four reads outstanding together, each its own bytes, a fifth not taken; one given up after it was sent, whose buffer is left alone and whose flush the server answers; a missing name, a file asked as a folder, a folder as a file and an open to write, each its own fault; the server's stop said as the end |
 | a traced connection says when each request came and when each reply was sent | a file read by a paired client that asks one thing at a time: a reply after each request, no time before the line's above it, none below 0; the opening's replies by their types and every one after the confirmation sealed. Nothing with several outstanding or with a send that waits: by reading |
 | roots come and go while a controller is connected: each is a folder of audio, what is open of one removed is read on, and nothing more of it is found | two roots with a file of the same path; one connection throughout; a track converted of the root that stays is held throughout |
 | a root removed whose last file is closed while its conversion is being stopped lets the track go once | ten times over, with a limit of nothing |
 | no more roots are served than there is room for, and a node on one removed is refused | the table's 16; a stat, a walk and an open from a node whose root went |
-| a device that takes the connection and says nothing is given up, six times over, with a queue short enough that some connects are never answered; one that opens a session and then answers nothing; one that is slow and keeps answering is not, past the limit in all; a call canceled 400 times, at once and up to 0.2 ms on | the limits, each shorter than the program's, against listeners of the test's own. In the application, a second pairing is taken after the first was given up. With the connect's own limit taken out the first test fails |
-| a device that answers in another's place is refused | with the key of the one asked for |
+| a device that takes the connection and says nothing is given up, six times over, with a queue short enough that some connects are never answered; a call canceled 400 times, at once and up to 0.2 ms on | the limit, shorter than the program's, against listeners of the test's own. In the application, a second pairing is taken after the first was given up. With the connect's own limit taken out the first test fails |
 | a file a deck takes is served in a deck's page form: its size in a listing before a sample is made and the same at its open, its bytes core's, read from its end first or in order | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; those bytes put in the folder as a file are served as they are and nothing is held for them; a 44,100 Hz file's samples arrive unchanged |
 | a name that is not 9P's text is left out of a listing, which a client reads whole | a file of such a name beside a good one, on Linux; macOS makes no such name and the test skips there |
 | an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps places of, are served in a deck's page form: their bytes core's, their tempo and cover read from what was served | a FLAC of constant frames and an MP3 of silence, 100 frames each, made by field: the decoded sources' path through the conversion's own memory. An AIFF of 48,000 Hz 16-bit samples, its audio the same as that of a WAV of the same samples, and its tempo read from its `ID3 ` chunk |

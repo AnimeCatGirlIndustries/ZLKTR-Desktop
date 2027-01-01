@@ -12,10 +12,8 @@ pub const Report = union(enum) {
         /// Closed as it was accepted: as many as are served at once already are.
         turned_away,
     },
-    /// A client attached: who it is and how it proved it.
-    attached: struct { client: core.ids.Uid, proved: core.ninep.server.Peer.Proved },
-    /// The code shown was answered or has lapsed: its view is to be read again.
-    pairing,
+    /// A client attached, by the key it holds.
+    attached: core.ids.Uid,
     discovery: Standing,
     /// The devices heard now, whole: core's table, copied.
     devices: Devices,

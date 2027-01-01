@@ -394,11 +394,11 @@ test "a controller lists and reads while a root is scanned" {
     const root = try shell.add(try music.real(io));
     var into: [State.roots_most]State.Root = undefined;
     _ = shell.roots(&into);
-    try shell.post("show_code");
-    try shell.hear("shown: a minute");
+    const key: ninep.pairing.Key = @splat(7);
+    shell.app.shared.keepSession(.from(0xA7), &key);
     var remote = try Remote.init(io, testing.allocator, try connect(io, shell.read("this").port));
     defer remote.deinit();
-    _ = try remote.open(.from(0xA7), "", .{ .code = &shell.read("pairing").code.? }, freshRandom(io), T.controller_msize);
+    _ = try remote.open(.from(0xA7), "", .{ .session = &key }, freshRandom(io), T.controller_msize);
     var path_buffer: [128]u8 = undefined;
     var first: ?[]u8 = null;
     defer if (first) |held| testing.allocator.free(held);
@@ -623,63 +623,6 @@ test "a new port is kept before the old one's connections are waited for" {
     return error.NeverHeld;
 }
 
-test "a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent" {
-    const io = testing.io;
-    var shell = try Shell.make(io, quiet);
-    defer shell.close();
-    var music = Music.make();
-    defer music.tmp.cleanup();
-    const track = try testing.allocator.alloc(u8, 200_000);
-    defer testing.allocator.free(track);
-    for (track, 0..) |*b, i| b.* = @truncate(i *% 131);
-    try music.tmp.dir.writeFile(io, .{ .sub_path = "track.wav", .data = track });
-
-    try shell.start();
-    defer shell.stop();
-    const root = try shell.add(try music.real(io));
-    const port = shell.read("this").port;
-    try testing.expect(shell.read("pairing").code == null);
-
-    // a device that asks with no code shown gets none
-    {
-        var stranger = try Remote.init(io, testing.allocator, try connect(io, port));
-        defer stranger.deinit();
-        try testing.expectError(error.Ended, stranger.open(.from(0x99), "", .{ .code = "000000" }, freshRandom(io), T.controller_msize));
-        try testing.expectEqual(ninep.link.Ended{ .opening = .no_code_shown }, stranger.ended.?);
-    }
-    try testing.expect(shell.read("pairing").code == null);
-
-    try shell.post("show_code");
-    try shell.hear("shown: a minute");
-    const pairing = shell.read("pairing");
-    const code = pairing.code.?;
-    try testing.expect(pairing.seconds_left > 50 and pairing.tries_left == 3);
-    // the event gives the same digits, for a script to read
-    try testing.expectEqualStrings(&code, shell.word("code "));
-
-    var remote = try Remote.init(io, testing.allocator, try connect(io, port));
-    defer remote.deinit();
-    _ = try remote.open(.from(0xA7), "", .{ .code = &code }, freshRandom(io), T.controller_msize);
-    var path_buffer: [64]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/{s}/track.wav", .{ &shell.read("share").library, root.name.slice() });
-    const got = try T.readPath(&remote, path);
-    defer testing.allocator.free(got);
-    try testing.expectEqualSlices(u8, track, got);
-
-    try shell.hear("attached, sealed: 00000000000000a7 by the code shown");
-    try shell.hear("code spent: 00000000000000a7 paired by it");
-    try testing.expect(shell.read("pairing").code == null);
-    try testing.expectEqual(@as(u8, 1), shell.read("share").connections);
-
-    // a code withdrawn is said, and is gone
-    shell.said.clearRetainingCapacity();
-    try shell.post("show_code");
-    try shell.hear("shown: a minute");
-    try shell.post("hide_code");
-    try shell.hear("code withdrawn");
-    try testing.expect(shell.read("pairing").code == null);
-}
-
 const controller_uid: core.ids.Uid = .from(0x12ab);
 var discovery_opens: std.atomic.Value(u32) = .init(0);
 
@@ -795,14 +738,13 @@ test "a deck hears the uid and port that the application answers with, also afte
                 if (shell.read("this").port != before) break;
             } else return error.NoOtherPort;
         }
-        try shell.post("show_code");
-        try shell.hear("shown: a minute");
-        const code = shell.read("pairing").code.?;
+        const key: ninep.pairing.Key = @splat(7);
+        shell.app.shared.keepSession(client, &key);
         // who answers at the port listened on, as its handshake gives it
         const port = shell.read("this").port;
         var remote = try Remote.init(io, testing.allocator, try connect(io, port));
         defer remote.deinit();
-        const opened = try remote.open(client, "", .{ .code = &code }, freshRandom(io), T.controller_msize);
+        const opened = try remote.open(client, "", .{ .session = &key }, freshRandom(io), T.controller_msize);
         try Air.hears(opened.server, port);
         shell.said.clearRetainingCapacity();
     }
@@ -811,13 +753,7 @@ test "a deck hears the uid and port that the application answers with, also afte
     try Air.hears(.from(shell.read("this").uid), null);
 }
 
-/// A controller's server: the pairing the application makes with it, then the
-/// connections the application opens to list and fetch.
-fn controller(io: Io, listener: *Io.net.Server, host: *T.Host, connections: usize) !void {
-    for (0..connections) |_| try T.serveOne(io, listener, host);
-}
-
-test "the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched" {
+test "the application pairs with a controller, which then resumes into it and reads while discovery fails" {
     const io = testing.io;
     var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null, .networks = noNetworks, .listen = null });
     defer shell.close();
@@ -832,12 +768,10 @@ test "the application pairs with a controller, which then resumes into it while 
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{});
     defer listener.deinit(io);
-    var record_buffer: [128]u8 = undefined;
-    const record = try T.device(controller_uid).encode(&record_buffer);
-    var host: T.Host = .{ .io = io, .uid = controller_uid, .device_record = record };
+    var host: T.Host = .{ .io = io, .uid = controller_uid };
     const code_random: u64 = 0x0123_4567_89AB_CDEF;
     host.pairs.pair(code_random, .from(@intCast(@max(Io.Clock.awake.now(io).nanoseconds, 0))));
-    var serving = try io.concurrent(controller, .{ io, &listener, &host, 5 });
+    var serving = try io.concurrent(T.serveOne, .{ io, &listener, &host });
     defer _ = serving.cancel(io) catch {};
 
     discovery_opens.store(0, .release);
@@ -860,8 +794,6 @@ test "the application pairs with a controller, which then resumes into it while 
     try testing.expectEqual(controller_uid.value(), known[0].uid);
     try testing.expect(known[0].paired and !known[0].heard);
     try testing.expectEqual(controller_port, known[0].port);
-    // no code of this computer's was shown for any of it
-    try testing.expect(!try shell.has("shown: a minute"));
 
     // the controller connects back: a key the application does not hold is refused
     const port = shell.read("this").port;
@@ -886,53 +818,10 @@ test "the application pairs with a controller, which then resumes into it while 
         defer testing.allocator.free(actual);
         try testing.expectEqualSlices(u8, track, actual);
     }
-    try shell.hear("attached, sealed: 00000000000012ab by its key");
+    try shell.hear("attached, sealed: 00000000000012ab");
     try testing.expect(discovery_opens.load(.acquire) >= 2);
     try testing.expect(!try shell.has("announced on"));
-
-    // the application's own client: the controller's root listed, its record fetched
-    try shell.post("list 00000000000012ab");
-    try shell.hear("listed 00000000000012ab: 2 entries, /\n");
-    var entry: [32]u8 = undefined;
-    try testing.expect(try shell.has(try std.fmt.bufPrint(&entry, "  {d}\tdevice\n", .{record.len})));
-    try testing.expect(try shell.has("  dir\tlib\n"));
-    try shell.post(try std.fmt.bufPrint(&line_buffer, "fetch 127.0.0.1:{d} device", .{controller_port}));
-    var expected: [96]u8 = undefined;
-    try shell.hear(try std.fmt.bufPrint(&expected, "fetched 00000000000012ab: {d} bytes, hash {x:0>16}, /device\n", .{ record.len, std.hash.XxHash64.hash(0, record) }));
-
-    // and at a path as long as any device holds: what is said of it comes first, and the
-    // path is cut where the event ends
-    var line: [Command.line_most]u8 = undefined;
-    const head = "list 00000000000012ab ";
-    @memcpy(line[0..head.len], head);
-    const deep = line[head.len..][0..core.constants.files.path_bytes];
-    @memset(deep, 'd');
-    @memcpy(deep[0..4], "deep");
-    var slash: usize = 4;
-    while (slash < deep.len) : (slash += 256) deep[slash] = '/';
-    try shell.post(line[0 .. head.len + deep.len]);
-    try shell.hear("listed 00000000000012ab: 1 entries, /deep/ddd");
-    try testing.expect(try shell.has("  dir\tddd"));
-    // the last name is a file's
-    deep[slash - 256 + 1] = 't';
-    const fetch = "fetch 00000000000012ab ";
-    std.mem.copyBackwards(u8, line[fetch.len..][0..deep.len], deep);
-    @memcpy(line[0..fetch.len], fetch);
-    try shell.post(line[0 .. fetch.len + deep.len]);
-    try shell.hear(try std.fmt.bufPrint(&expected, "fetched 00000000000012ab: {d} bytes, hash {x:0>16}, /deep/ddd", .{ record.len, std.hash.XxHash64.hash(0, record) }));
-    var said = std.mem.splitScalar(u8, shell.said.items, '\n');
-    var cut: usize = 0;
-    while (said.next()) |text| {
-        if (std.mem.indexOf(u8, text, "ddd") == null) continue;
-        try testing.expect(text.len <= State.Event.text_most and std.mem.endsWith(u8, text, "…"));
-        cut += 1;
-    }
-    try testing.expectEqual(@as(usize, 3), cut);
     try serving.await(io);
-
-    // a device no key is held for is refused in words
-    try shell.post("list 00000000000000ff");
-    try shell.hear("list refused: that device is not known");
 }
 
 test "with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off" {
@@ -981,7 +870,7 @@ test "a pairing with a device that says nothing ends, and the next one is taken"
     defer shell.stop();
     try shell.hear("listening on port ");
     // read by a pairing's task alone, and none is started yet
-    shell.app.shared.outward.open_ms = 60;
+    shell.app.shared.open_ms = 60;
     var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
     defer listener.deinit(io);
     var line_buffer: [64]u8 = undefined;
@@ -989,7 +878,7 @@ test "a pairing with a device that says nothing ends, and the next one is taken"
     for (0..2) |_| {
         try shell.post(line);
         try shell.hear("pairing failed: the device did not open a session within 5 s");
-        while (shell.read("pairing").outward) try io.sleep(.fromMilliseconds(1), .awake);
+        while (shell.read("this").pairing) try io.sleep(.fromMilliseconds(1), .awake);
         shell.said.clearRetainingCapacity();
     }
 }

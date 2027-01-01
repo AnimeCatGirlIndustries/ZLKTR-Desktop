@@ -32,15 +32,15 @@ moved. Nothing else writes that state.
 | Message | From |
 |---|---|
 | a `Command` | a shell, by `App.post` |
-| a report: a connection accepted or closed, a client attached, the code answered, discovery's standing, the devices heard | the network's tasks ([net.md](net.md), `Report.zig`) |
+| a report: a connection accepted or closed, a client attached, discovery's standing, the devices heard | the network's tasks ([net.md](net.md), `Report.zig`) |
 | a pairing that stood; a folder opened to be added; a root looked for, and there or not; a scan over; a line to say; a second passed | tasks the owner started |
 
 | Rule | |
 |---|---|
 | `App.post` copies the command and returns at once | a command holds its text inside itself. False when the mailbox is full: the shell says the command was not taken |
-| The owner starts a task for whatever can take long: serving, discovery, pairing with a device, listing or fetching from one, opening a folder, looking whether one is there, closing one, scanning one | it writes its own store itself, and waits on nothing else |
+| The owner starts a task for whatever can take long: serving, discovery, pairing with a device, opening a folder, looking whether one is there, closing one, scanning one | it writes its own store itself, and waits on nothing else |
 | A task's message waits for room in the mailbox, unless the owner is itself waiting for tasks to end; then it is dropped | so a task the owner waits for never waits for the owner. The owner makes that state again itself: connections closed, nothing heard |
-| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing is finished first, a save among it. Then the mailbox is closed, what was already in it is carried out (a `pair`, `list` or `fetch` is only begun, and ended with the rest), every task is cancelled and waited for, the listener and the folders are closed |
+| What the owner starts it stops | its task is cancelled only while it waits for a message, so what it is doing is finished first, a save among it. Then the mailbox is closed, what was already in it is carried out (a `pair` is only begun, and ended with the rest), every task is cancelled and waited for, the listener and the folders are closed |
 | A stop is waited for up to 5 s (`App.end`, `stop_most`) | what does not answer (a served folder's volume) cannot be interrupted, so the shell says what was waited for, frees nothing the waiting task uses, and ends the process. Commands still behind the one it waits in are not carried out, though they were posted before the stop, and an announcement not yet withdrawn is left to expire. A stop for which no task can be had to wait beside is waited for without a bound |
 
 ## Commands
@@ -61,28 +61,17 @@ reads, the window the ones it makes from what the person did.
 | `port N` | the TCP port served on; 0 for any free one. Serving and discovery are started again on it |
 | `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name or one of its addresses; alone, discovery stops. Either is kept as the person's choice |
 | `pair DEVICE DIGITS` | pairs with a device as its client, by the six digits it shows, and keeps the key for its connection back. One pairing at a time |
-| `show_code` | issues this computer's own code, for a device that asks to attach: a minute, three tries |
-| `hide_code` | withdraws it |
-| `list DEVICE [PATH]` | a directory of a paired device's tree: an event an entry (its length, or `dir`, then its name), then how many |
-| `fetch DEVICE PATH` | a file of a paired device's tree read whole, front to back: an event gives its length and core's content hash (XxHash64, seed 0) |
 | `trace on`, `trace off` | each 9P message's type, size and times, a line each on the process's log, for connections accepted from then on ([net.md](net.md#the-trace)) |
 
 `DEVICE` is a uid as Core reads one (`core.ids.Uid.parse`: exactly sixteen hexadecimal
 digits in either case, no sign and no separator), or `ADDRESS:PORT`. `pair` takes either: a
-uid is reached where discovery heard it. `list` and `fetch` take a device a key is held for, by
-its uid or by the address it was paired at.
+uid is reached where discovery heard it.
 
-`PATH` is up to 4,096 bytes, as long as any device holds one
-(`core.constants.files.path_bytes`); `FOLDER` is this computer's own, up to 1,024. A longer
-one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is.
+`FOLDER` is up to 1,024 bytes. A longer one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is.
 
 One space or tab divides `add` from `FOLDER`, which is taken from there to the line's end as it is. One that begins or ends with a space or a tab,
 ends with a carriage return or holds a line's end is refused by a word: the settings could
 not give it back, and trimmed it would be another folder.
-
-`list` and `fetch` are the application's client side, which browsing a controller's drive
-is built on later; here they prove a server, this computer's own or a controller's, before
-another device meets it.
 
 ## Published state
 
@@ -92,13 +81,12 @@ write. Every section is published once at the start.
 
 | Section | Holds |
 |---|---|
-| `this` | uid, name, the port listened on (0 while not listening), the interface asked for, the address announced, discovery's standing: off, announced, retrying; and why nothing is kept in this run, in words, empty while what is set is kept |
+| `this` | uid, name, the port listened on (0 while not listening), the interface asked for, the address announced, discovery's standing: off, announced, retrying; whether a pairing with another device is under way; and why nothing is kept in this run, in words, empty while what is set is kept |
 | `share` | the library's name in the tree; connections being served |
 | `roots` | up to 16 folders added, in the order they were: uid, the name each is served under, its real path, whether it is being opened, served or away, how many audio files are known of it, and whether a scan of it is under way |
 | `files` | how many files are known, their order, and up to 128 of them from the row last asked for, as [library.md](library.md#before-the-database) says of a row; none where none was asked for. Published when anything of it changed: at least once a second during a scan, and at each other message to the owner |
 | `networks` | up to 8 networks this computer is on now, which a controller could reach it by: each interface that is up, can multicast and is not the loopback, with its IPv4 address. Looked at again each second |
 | `devices` | up to 16 devices heard or paired: uid, kind, name, address and port, whether it is heard now, whether a key is held. A device neither heard nor paired is let go |
-| `pairing` | this computer's code while one is shown, with its seconds and tries left; whether a pairing with another device is under way |
 
 ## Events
 
@@ -116,12 +104,10 @@ is then missing.
 | `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
-| `attached, sealed: UID by the code shown` or `by its key` | a client attached; every attached connection is sealed |
-| `code DIGITS shown: a minute, 3 tries`; `code spent: UID paired by it`; `code lapsed`; `code ended: its tries were spent`; `code withdrawn` | this computer's code |
+| `attached, sealed: UID` | a client attached, by the key it holds; every attached connection is sealed |
 | `paired with UID`; `pairing failed: WHY` | a pairing with another device |
 | `announcing on INTERFACE: the one network this computer is on`; `announced on INTERFACE at ADDRESS`; `discovery unavailable (STAGE: WHY); again in N s; serving is untouched` | discovery |
 | `heard KIND "NAME" UID at ADDRESS:PORT`; `UID is no longer heard` | the devices heard |
-| `listed UID: N entries, /PATH`, after a line an entry; `fetched UID: N bytes, hash H, /PATH`; `list failed: WHY`; `fetch failed: WHY` | the client side |
 | `... refused: WHY` | a command that could not be carried out |
 
 A session's end is said only as far as core's link gives it: as a client, in the failure's
@@ -139,7 +125,7 @@ a comment at a line's start only, so a folder's name may hold one.
 |---|---|
 | `uid`, drawn at the first run and written as sixteen hexadecimal digits | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
 | `library`, the uid of this computer's one library, drawn at the first start that finds none: the library's own, so it can go with the library to another computer | |
-| `name`, `port` (5640 until set), each root, `interface`: where discovery runs, or empty for off | a code |
+| `name`, `port` (5640 until set), each root, `interface`: where discovery runs, or empty for off | |
 | `converted_mib`: the most memory converted tracks are held in ([net.md](net.md#converted-files)), in MiB; 2048 until set, and written only when it is not. No command sets it: it is read at a start | a converted track |
 
 No file is a first run: the defaults, and a uid drawn. The application starts with any file:
@@ -184,8 +170,7 @@ application does not choose again.
 | commands posted before a stop are carried out, though the stop meets the mailbox while another task has it | a name posted before a stop is in the file |
 | a stop waits so long and no longer for what does not answer, and says what that was | with a listener that is not made standing for what does not answer; no test has a volume that does not, and none runs what a shell does then: the status 1 and its line, and `zl_close` returning with the application left |
 | a new port is kept before the old one's connections are waited for | the owner held where it counts them: the file has the new one already |
-| a code is shown only when asked for; a client pairs by it, reads a file, and the code is spent | `show_code`, `hide_code`; no code from a `Tauth`; the events a script reads |
-| the application pairs with a controller, which then resumes into it while discovery fails; the controller's tree is listed and fetched | `pair`, `announce`, `list`, `fetch`, both also at a path of 4,096 bytes, whose facts are whole in an event cut in its path; a wrong key refused; serving through discovery's retries |
+| the application pairs with a controller, which then resumes into it and reads while discovery fails | `pair`, `announce`; a wrong key refused; serving through discovery's retries |
 | a deck hears the uid and port that the application answers with, also after the port has changed, and that it is gone when discovery is turned off | `announce`, `port`; the announcement decoded as a deck does, against the uid in the handshake at the port listened on |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
 | a root is scanned as it is served, and on asking; the files are published in the order chosen from the row asked for; one stopped is said, and a root removed takes its files | 1,500 generated files, through commands and published state |

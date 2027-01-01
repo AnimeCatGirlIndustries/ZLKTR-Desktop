@@ -28,6 +28,8 @@ struct This: Equatable {
     var discovery = Discovery.off
     /// Why nothing set is kept in this run; empty while it is.
     var unkept = ""
+    /// A pairing with another device is under way.
+    var pairing = false
 
     init() {}
 
@@ -39,6 +41,7 @@ struct This: Equatable {
         address = ZLKTR.address(c.address)
         discovery = Discovery(rawValue: c.discovery) ?? .off
         unkept = text(c.unkept, c.unkept_len)
+        pairing = c.pairing
     }
 }
 
@@ -173,24 +176,6 @@ struct Network: Equatable, Identifiable {
     init(_ c: ZlNetwork) {
         name = text(c.name, c.name_len)
         address = ZLKTR.address(c.address)
-    }
-}
-
-struct Pairing: Equatable {
-    /// This computer's code, while one is shown.
-    var code: String?
-    var secondsLeft = 0
-    var triesLeft = 0
-    /// A pairing with another device is under way.
-    var outward = false
-
-    init() {}
-
-    init(_ c: ZlPairing) {
-        code = c.showing ? text(c.code, ZL_CODE_DIGITS) : nil
-        secondsLeft = Int(c.seconds_left)
-        triesLeft = Int(c.tries_left)
-        outward = c.outward
     }
 }
 

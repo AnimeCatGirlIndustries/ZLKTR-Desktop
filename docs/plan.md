@@ -48,8 +48,11 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
   held open, so the system may refuse to eject its disk until it is removed.
 - The longest path is served to Core's client on both systems: 1,023 bytes below the root on
   macOS, and on Linux the whole 4,096 a controller takes. The umbrella's `tools/test desktop-deck`
-  reads files from the Linux build by the deck's own file layer, that path among them. No deck
-  has loaded or played one, and the macOS program is not read by it.
+  reads files from the Linux build by the deck's own file layer, that path among them. The macOS
+  program is not read by it. On 2026-12-31 a deck loaded two converted tracks of about 63.6 MB from the
+  macOS program over a wired network: the first was ready to play in 0.2 s and whole in 12.4 s, and
+  the second, asked 2.0 s later, was whole in 23.0 s, as the deck loads one at a time. This
+  computer's own share of the first was about 0.43 s. Whole in 2 to 5 s is what is wanted.
   The test of a name that is not UTF-8
   runs on Linux only, since macOS makes none. No test serves a name over 765 bytes:
   APFS holds none over 255, so the server's use of Core's name rule is by reading. No
@@ -63,8 +66,8 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 - Measure transfer and load time on the sealed link. Verify both decks
   individually, then simultaneous use. Keep physical trials separate from
   the default checks.
-- The limits on calling another device (`Outward.Limits`, [net.md](spec/net.md), Calling a
-  device) are run against devices the tests make on the loopback. No unit has been let go
+- The limit on calling another device (`Outward.open_ms`, [net.md](spec/net.md), Calling a
+  device) is run against devices the tests make on the loopback. No unit has been let go
   silent under a call, by a cable pulled or by its power.
 - Decide how to revoke a key, expose the listening port and prevent sleep
   during serving. IPv6 remains outside the current serving path.
