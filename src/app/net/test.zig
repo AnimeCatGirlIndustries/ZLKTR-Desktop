@@ -185,6 +185,89 @@ test "a deck-sized client finds the library, lists audio and reads a track whole
     try testing.expectEqual(@as(usize, 1), attached);
 }
 
+/// What a play's line written to `ctl` comes to, in an open of its own, as a deck writes one.
+fn told(remote: *Remote, line: []const u8) !?core.Refusal {
+    const ctl = (try remote.request(.{ .open = .{ .path = "ctl", .access = .write } })).opened;
+    const answer = remote.request(.{ .write = .{ .file = ctl.file, .offset = 0, .bytes = line } });
+    try T.close(remote, ctl.file);
+    const wrote = answer catch |e| return if (e == error.Refused) remote.refused.? else e;
+    try testing.expectEqual(@as(u32, @intCast(line.len)), wrote.wrote);
+    return null;
+}
+
+test "a play of a file served is kept once: reported again, after a restart, and with its file gone; any other is refused by its word" {
+    const io = testing.io;
+    var folder: Folder = undefined;
+    try folder.make(io);
+    defer folder.close(io);
+    try folder.tmp.dir.createDirPath(io, "crate/deep");
+    try folder.tmp.dir.writeFile(io, .{ .sub_path = "crate/deep/b tone.wav", .data = "bb" });
+    try folder.tmp.dir.symLink(io, "crate", "linked", .{ .is_directory = true });
+    try folder.tmp.dir.createDirPath(io, "shut");
+    try folder.tmp.dir.setFilePermissions(io, "shut", .fromMode(0), .{});
+    defer folder.tmp.dir.setFilePermissions(io, "shut", .fromMode(0o755), .{}) catch {};
+    var data = testing.tmpDir(.{});
+    defer data.cleanup();
+    const deck: core.ids.Uid = .from(0x1213);
+    const song = "Music/crate/deep/b tone.wav";
+    var version: u32 = undefined;
+    var line_buffer: [core.ctl.played_bytes_most]u8 = undefined;
+    for (0..2) |run| {
+        folder.shared.plays = .{ .io = io, .gpa = testing.allocator, .dir = data.dir };
+        defer {
+            folder.shared.plays.?.deinit();
+            folder.shared.plays = null;
+        }
+        var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+        defer _ = server.cancel(io) catch {};
+        var remote = try folder.client(io, deck);
+        defer remote.deinit();
+        if (run == 0) {
+            const opened = try T.openPath(&remote, "lib/000000000000011b/audio/" ++ song);
+            version = opened.version;
+            try T.close(&remote, opened.file);
+        } else try folder.tmp.dir.deleteFile(io, "crate/deep/b tone.wav");
+
+        const Case = struct { in: core.ids.Uid = .from(0x11B), play: u64 = 2, later: u32 = 0, path: []const u8 = song, to: ?core.Refusal };
+        for ([_]Case{
+            .{ .later = 1, .to = .unknown_item },
+            .{ .path = "Music/crate/deep/c.wav", .to = .unknown_item },
+            .{ .path = "Music/crate/deep", .to = .unknown_item },
+            .{ .path = "Music/linked/deep/b tone.wav", .to = .unknown_item },
+            .{ .path = "Music", .to = .unknown_item },
+            .{ .path = "Music/shut/a.wav", .to = .unknown_item },
+            .{ .path = "Other/crate/deep/b tone.wav", .to = .unknown_item },
+            .{ .in = .from(0x11C), .to = .no_such_library },
+            .{ .play = 1, .to = null },
+            .{ .play = 1, .to = null },
+            .{ .play = 1, .later = 1, .to = null },
+        }) |case| {
+            const line = try core.ctl.writePlayed(&line_buffer, .{ .library = case.in, .play = .from(case.play), .what = .{ .file = .{ .version = version + case.later, .path = case.path } } });
+            try testing.expectEqual(case.to, try told(&remote, line));
+        }
+        try testing.expectEqual(core.Refusal.unknown_item, (try told(&remote, "played 000000000000011b 0000000000000002 track 0000000000000003\n")).?);
+        try testing.expectEqual(core.Refusal.malformed, (try told(&remote, "play\n")).?);
+        try testing.expectError(error.Refused, T.openPath(&remote, "ctl"));
+        try testing.expectEqual(@as(?core.Refusal, .read_only), remote.refused);
+    }
+    const bytes = try data.dir.readFileAlloc(io, "plays.log", testing.allocator, .unlimited);
+    defer testing.allocator.free(bytes);
+    var log: core.plays.kept.Log = .{ .bytes = bytes };
+    const entry = log.next().?;
+    try testing.expectEqualDeep(core.plays.kept.Entry{ .at = entry.at, .by = deck, .play = .from(1), .root = Folder.root_uid, .version = version, .path = "crate/deep/b tone.wav" }, entry);
+    try testing.expectEqual(null, log.next());
+    try testing.expectEqual(bytes.len, log.whole);
+    try testing.expectEqual(0, log.wrong);
+
+    // a server that keeps none has no `ctl`
+    var server = try io.concurrent(Serve.run, .{ &folder.shared, &folder.listener });
+    defer _ = server.cancel(io) catch {};
+    var remote = try folder.client(io, deck);
+    defer remote.deinit();
+    try testing.expectError(error.Refused, told(&remote, "play\n"));
+    try testing.expectEqual(@as(?core.Refusal, .no_such_file), remote.refused);
+}
+
 /// Core's session as a volume over a stream, as a deck reads this server: its sizes are a
 /// deck's. Placed once, for its buffers.
 const Volume = struct {

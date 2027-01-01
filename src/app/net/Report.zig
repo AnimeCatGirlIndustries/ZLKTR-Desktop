@@ -4,6 +4,7 @@
 const std = @import("std");
 const core = @import("zlktr_core");
 const Discovery = @import("Discovery.zig");
+const Plays = @import("Plays.zig");
 
 pub const Report = union(enum) {
     connection: enum {
@@ -17,6 +18,8 @@ pub const Report = union(enum) {
     discovery: Standing,
     /// The devices heard now, whole: core's table, copied.
     devices: Devices,
+    /// The plays kept here.
+    plays: Plays.Said,
 };
 
 pub const Devices = [Discovery.peers]?Discovery.Peer;

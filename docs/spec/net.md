@@ -19,8 +19,9 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | `Server.zig` | one accepted connection: core's `ninep.link.Server` over one stream, a task of its own, one lock a connection. A host that answers later does its work in tasks and calls `complete` |
 | `Converted.zig` | the served folders' audio in a deck's page form: which files are served converted, each one's size before a sample is made, the conversion, and the converted tracks held ([Converted files](#converted-files)) |
 | `Serve.zig` | the tree served, the accept loop, and what every connection shares: the roots, this device's name, the pairs table |
+| `Plays.zig` | the plays other devices report of this computer's files: the log they are kept in, and the turn each report takes ([Plays](#plays)) |
 | `Discovery.zig` | core's `discovery` machine driven on one interface: the socket, the interface check, the answer's hold, retry |
-| `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, discovery's standing, the devices heard |
+| `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, discovery's standing, the devices heard, a play that could not be kept, lines of the log that are no play |
 | `Log.zig` | whole lines from concurrent tasks: [the trace](#the-trace) |
 | `testing.zig` | the tests' own: a controller's side of a pairing, a sink that keeps every report, and a file opened, read whole or closed over a `Remote` |
 | `platforms/posix/Network.zig` | what `std.Io` does not carry: the multicast socket's options, a datagram's interface, destination and TTL, an accepted socket's keep-alive, signals |
@@ -30,6 +31,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 
 ```
 /device                      core's Device record: uid, kind desktop, name, program, connections free
+/ctl                         core's commands, written one a write: `played` ([Plays](#plays))
 /lib/<library>/audio/        this computer's one library: a folder a root served
 /lib/<library>/audio/<root>/<path>  the root's files and folders, read-only: a file a deck
                              plays in a deck's page form, any other as it is
@@ -41,9 +43,9 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | A port another server listens on is refused, and said | the listener is the platform's (`platforms/posix/Network.zig`): `SO_REUSEADDR`, so a restart finds its port free at once, and never `SO_REUSEPORT`, which would let two servers share the port and the system deal connections between them. `std.Io`'s own reuse option sets both |
 | Connections | eight at once, each a task; a ninth is closed as it is accepted. `device` says how many are free |
 | A connection's limits | message size up to 128 KiB (a controller asks 64 KiB); 32 fids; 8 requests answered later at once; 64 nodes. A request given up keeps none of the 8: its task has one of 8 places more until the disk lets it go, and a wait for a conversion ends at once. With all 16 held the next request that needs one is refused `busy`. A place's buffer is 128 KiB, 2 MiB a connection |
-| The disk is never waited on while a request is answered | a walk's stats, a stat, an open and a read are each a task; the request is answered when its task ends, in whatever order they end |
+| The disk is never waited on while a request is answered | a walk's stats, a stat, an open, a read and a play are each a task; the request is answered when its task ends, in whatever order they end |
 | A file served as it is is read at the offset asked, through the handle its open made | nothing of it is held in memory. A converted file is held whole ([Converted files](#converted-files)) |
-| `/`, `device`, `lib/`, the library and `audio/` are core's | their names, qids, stats, walks and listings are `ninep.tree`'s (`../zlktr-core/docs/spec/tree.md`, The fixed places, defined once). Here are what is below `audio/` and the `device` record. A read of `/`, `lib/` or the library with no room for its next entry is refused `malformed`, and so is one from an offset that is neither an entry's start nor the end. With no root served `audio/` is empty |
+| `/`, `device`, `ctl`, `lib/`, the library and `audio/` are core's | their names, qids, stats, walks and listings are `ninep.tree`'s (`../zlktr-core/docs/spec/tree.md`, The fixed places, defined once). Here are what is below `audio/` and the `device` record. A read of `/`, `lib/` or the library with no room for its next entry is refused `malformed`, and so is one from an offset that is neither an entry's start nor the end. With no root served `audio/` is empty |
 | A folder is read a piece at a time | its open takes a handle and reads nothing. Each read makes the entries that fit the reply, on from where the last ended, so a folder of any size holds its handle, its place, the few names the system gave last (2 KiB) and at most one entry. As 9P has it, a read begins at 0, which begins the folder again, or where the last one ended; another offset is refused `malformed`, and a second read of the fid while one is under way `busy`. After a read that was given up or failed the folder is read from 0; one given up goes on to its own end first, and until then the next is `busy` |
 | A folder's read answers in time | once it has an entry and has taken 1 s (`Serve.folder_turn_ns`) it answers with what it has: a deck gives an answer 10 s. An empty answer is the end alone. The time is looked at after every name. One file whose header is slow to come cannot be cut short and may pass it, and so may a long run of names that are not served before the first entry |
 | A folder that changes while it is read | an entry added or removed meanwhile may be missed, or one be given twice: the system's own directory read says no more |
@@ -51,12 +53,27 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | What is served | regular files and folders under the roots. Names beginning with a dot (Core's `listing.hidden`), links, and anything else are not listed and not walked. A name that is not UTF-8 is 9P's to refuse (Core's `codec.textOk`): it is left out of its folder's listing, the rest listed, and no walk can name it |
 | A path below a root | each name by Core's rule (`files.op.isName`: at most 765 bytes). The whole path from `lib/` is held to Core's cap (`constants.files`, 4,096 bytes), as a client holds it, and the path below the root to what this system opens in one call: 1,023 bytes on macOS, where that is the limit. A name whose path would pass it is neither listed nor walked, so nothing is listed that cannot be opened: a person at a deck does not see it, and this computer says after each scan how many it left out ([library.md](library.md#the-scan)). On macOS the root's name takes nothing from that: its 1,023 bytes and the longest name before them are under half of the cap. On Linux a longer name leaves less. A test serves a file at exactly the limit, on Linux at a whole path of 4,096 bytes, and finds one a byte longer, and a folder past it, not listed |
 | A file swapped for a link between its walk and its open is refused | the open checks the inode it stat'ed without following |
-| Read-only | create, write, remove and wstat are refused `read_only`; an open for anything but reading is refused |
+| Read-only | create, remove and wstat are refused `read_only`, and so is an open for anything but reading. `ctl` alone is opened to write, and to nothing else |
 | A version | a file's qid version is its modification time in seconds, so a changed file is a new version. A converted file's is its source's |
 | A library's name | its uid, sixteen hex digits, drawn once and kept ([app.md](app.md#what-is-kept-between-runs)): the same across restarts, and whatever folders are served |
 | Roots come and go while connections are served | `audio/` lists the roots served, by name and with no disk asked, so a volume that does not answer holds up no listing of the others. A root removed, or whose folder went, is `no_such_file` to a walk, a stat and an open from then on; a file or folder of it that is open is read on through its handle, and its folder is closed when the last of them is |
 | A vanished peer | keep-alive probes after 10 s idle, every 5 s, three times: let go in about 25 s |
 | Sealed | every connection, from `Tattach` on, by core's link. There is no unsealed mode |
+
+### Plays
+
+A device that plays a file served here reports the play to `ctl`, which is core's grammar, and core
+decides what it comes to (`../zlktr-core/docs/spec/plays.md`, The holder). No audio file is written.
+
+| | |
+|---|---|
+| The log | `plays.log` beside `desktop.conf`, a play a line in core's form: when it was heard of, the device, the play's uid, the root's uid, the file's version and its path below the root. So a root renamed keeps its plays; a folder removed and added again is another root, whose earlier plays stay under the old uid |
+| A report is answered with success | once its line is written and synced, or where the log has the play already, whatever has become of its file. The drive's own cache is not asked, as with the settings |
+| One that cannot be put on the disk | is refused `busy`, and the device asks again. What was written of it is cut away, then or when the log is read again for the next report. The first of a run of them is said, with why |
+| One at a time | whether a play is known is asked in the turn that writes it, so one reported twice at once stands once. The turn is taken whole though its connection ends |
+| A file is looked at as a walk does | each folder above it, following no link. None there, none this program may see, or another version than the player saw, is `unknown_item`, and the device forgets the play: so is a play of a file whose root is away. Where the disk cannot say, the report is refused `busy` and said as above |
+| The log is read | at the first report, and at any that finds another file there or another length than the last left: one removed, edited or replaced meanwhile is the log from then on. The plays known take 8 bytes each and the table's room. An entry cut short at its end is cut away, the last one too where an editor saved it with no line end, and the log is synced before a play in it is answered as kept. Whole lines that are no play are left, and how many is said each time it is read |
+| A run that keeps nothing ([app.md](app.md#what-is-kept-between-runs)) | has no `ctl`, so a device keeps no play for it |
 
 ### The trace
 
@@ -185,6 +202,8 @@ its own.
 | roots come and go while a controller is connected: each is a folder of audio, what is open of one removed is read on, and nothing more of it is found | two roots with a file of the same path; one connection throughout; a track converted of the root that stays is held throughout |
 | a root removed whose last file is closed while its conversion is being stopped lets the track go once | ten times over, with a limit of nothing |
 | no more roots are served than there is room for, and a node on one removed is refused | the table's 16; a stat, a walk and an open from a node whose root went |
+| a play of a file served is kept once: reported again, after a restart, and with its file gone; any other is refused by its word | core's client and the log read back: another version, no such file, a folder, a file below a link, a root, no such root, another library, a track's row, a line that is no command, and `ctl` opened to read. A server that keeps none has no `ctl` |
+| `Plays.zig`'s own: an entry cut short, a line that is no play, a disk that does not take a play, a log removed or emptied while it is used, a file that cannot be looked at, a report canceled, one play reported eight times at once | the log's bytes after each. The disk's refusals are a folder in the log's place and a handle that may not write; no full disk. That the log is synced is by reading: no test takes the power away |
 | a device that takes the connection and says nothing is given up, six times over, with a queue short enough that some connects are never answered; a call canceled 400 times, at once and up to 0.2 ms on | the limit, shorter than the program's, against listeners of the test's own. In the application, a second pairing is taken after the first was given up. With the connect's own limit taken out the first test fails |
 | a file a deck takes is served in a deck's page form: its size in a listing before a sample is made and the same at its open, its bytes core's, read from its end first or in order | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; those bytes put in the folder as a file are served as they are and nothing is held for them; a 44,100 Hz file's samples arrive unchanged |
 | a name that is not 9P's text is left out of a listing, which a client reads whole | a file of such a name beside a good one, on Linux; macOS makes no such name and the test skips there |
@@ -247,17 +266,6 @@ before accepting input from the PAIR control.
 | What is served is the library | `lib/<uid>/` gains what core's `tree.md` gives a library when core has it; what a controller browses is the deck view ([library.md](library.md)) |
 | A track is loaded onto a controller's deck from here | by writing to the controller's `/dev`-like tree, which exposes its decks and controls as files. Allowed for a paired controller, refused by the controller on a locked or heard deck, and a setting here turns it off |
 
-Proposed in core (`../zlktr-core/docs/ninep-plan.md`, "A play written back to the library
-it came from"); core holds the command's grammar (`ctl`) and the refusal `not_kept`. This
-computer's part, as the device that holds the library, is not built:
-
-| Change | |
-|---|---|
-| A play made from what this computer serves is counted here | the tree gains a `ctl` file that takes `played <library> <play> track <uid>` or `played <library> <play> file <version> <path>` (core's `ctl`). The write to it succeeds once the play is kept, and a play named by its uid is counted once however often it arrives |
-| A play of a file whose root is away | is taken and kept as any other, never refused and never `busy`: the path names the root, and a deck asks its oldest play first. A path under no root there is, or in no library of this computer's, is refused `no_such_file`, and the deck forgets the play: so is one made from what a version before roots served, whose library had another uid |
-| Where it is kept | by the library's one write path (`../zlktr-core/docs/library-plan.md`, "A track's state written in one place"): the database where there is one, else the file's own tag. With only folders and no database, the tag is all there is, and serving is then no longer read-only on this computer's side |
-| An event | when a play is kept, and when one is refused, with core's word |
-
 Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | Change | |
@@ -269,12 +277,13 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | |
 |---|
-| The run of the application against the unit has no record but its report: a sitting that captures it (the events, the controller's log, what was loaded and heard) is still to be made |
+| Of the application against the unit, two loads are measured ([the development guide](../plan.md#open-integration-checks)). A sitting that captures the events, the controller's log and what was heard is still to be made |
 | A folder swapped for a link below a root is followed; an open beneath the root that follows nothing would close it |
 | An interface that goes down and up with the same address between two checks is missed; a route-event source would see it |
 | More than one interface at once; probing and conflict; known-answer suppression; unicast replies |
 | The `/dev`-like tree's files, and whether this computer serves the same shape: core's `tree.md`, with `zlktr-xz` |
-| This computer serves no `ctl`, so a play made from what it serves is not kept: core's rule is that a holder with no `ctl` is a play forgotten. Whether a play is kept before the library has a database, when keeping it means rewriting a tag in the person's audio file, is undecided |
+| The count of a track's plays is shown nowhere here: it is what its file's tag says and the log's plays for the file. Nothing shortens the log, and no command reads it |
+| A disk that fails each look at one file has its play refused `busy` for as long, and a device asks the oldest play first: its later ones wait behind it. The order is core's (`plays/reports.zig`) |
 | A disk that does not answer keeps the task of a request given up: once 16 are held, given up and live together, the next is refused `busy` until the disk answers. A folder's read given up keeps the folder until it ends, and the folder's next read is refused `busy` until then |
 | A file's read is not held to a deadline here, and a read of a converted file waits for its conversion. A controller drops a connection whose read takes too long, so audio a controller has loaded may need reading ahead |
 | Converted files, not tested: of two opens of one fid outstanding together, the refusal of the later (`busy`) and a file served as it is. A load on the unit is measured in [the development guide](../plan.md#open-integration-checks) |

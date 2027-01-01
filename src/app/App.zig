@@ -19,6 +19,7 @@ const value = @import("value.zig");
 const Serve = @import("net/Serve.zig");
 const Discovery = @import("net/Discovery.zig");
 const Outward = @import("net/Outward.zig");
+const Plays = @import("net/Plays.zig");
 const Report = @import("net/Report.zig");
 const Log = @import("net/Log.zig");
 
@@ -201,7 +202,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
         const named = loaded.named();
         for (named) |wrong| self.say("settings: line {d} of " ++ Store.file_name ++ " {s}. It is not used, and the next settings kept have it as a comment", .{ wrong.line, wrong.why.words() });
         if (loaded.wrong_len > named.len) self.say("settings: wrong lines of " ++ Store.file_name ++ " not named here: {d}", .{loaded.wrong_len - named.len});
-        if (loaded.discovery_off) self.say("settings: " ++ Store.file_name ++ " has a wrong line and none for interface, so discovery is off until a network is chosen: no device finds this computer", .{});
+        if (loaded.discovery_off) self.say("settings: " ++ Store.file_name ++ " has a wrong line and no right one for interface, so discovery is off until a network is chosen: no device finds this computer", .{});
     } else |e| if (e == error.NoUid)
         self.keepsNothing(Store.file_name ++ " has no uid line, or a wrong one: this run is another device, and keeps nothing. Write uid = and this computer's 16 digits in it, or delete it to begin as a new device", .{})
     else
@@ -211,6 +212,8 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     const no_library = self.kept.library == null;
     if (no_library) self.kept.library = self.drawn();
     self.shared = .init(io, gpa, self.kept.uid.?, self.kept.library.?, .{ .context = self, .call = told });
+    // a run that keeps nothing keeps no play either: its folders are not the ones it is known by
+    if (self.saves) self.shared.plays = .{ .io = io, .gpa = gpa, .dir = host.data };
     self.shared.accepted = host.network.accepted;
     self.shared.trace = options.trace;
     self.shared.tracing.raw = options.tracing;
@@ -758,6 +761,10 @@ fn heard(self: *App, report: Report.Report) void {
             .turned_away => self.say("a connection was turned away: {d} are being served", .{Serve.connections_most}),
         },
         .attached => |client| self.say("attached, sealed: {s}", .{&client.text()}),
+        .plays => |what| switch (what) {
+            .unkept => |why| self.say("a play is not kept: {s}. The device it was on asks again", .{@errorName(why)}),
+            .wrong => |lines| self.say(Plays.file_name ++ ": {d} lines are no play, and are passed over", .{lines}),
+        },
         .discovery => |d| switch (d) {
             .announced => |on| {
                 self.discovery = .announced;

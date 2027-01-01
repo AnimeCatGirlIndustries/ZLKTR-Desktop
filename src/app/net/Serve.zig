@@ -1,9 +1,10 @@
-//! This computer serving folders of audio to controllers over 9P, read-only
-//! (docs/spec/net.md).
+//! This computer serving folders of audio to controllers over 9P, and taking
+//! the plays they report (docs/spec/net.md). No file served is written.
 //!
 //!     /device                         core's Device record: uid, kind, name, program
+//!     /ctl                            core's commands, written: a play (`Plays.zig`)
 //!     /lib/<library>/audio/           this computer's one library: a folder a root served
-//!     /lib/<library>/audio/<root>/<path>  the root's files and folders, read-only
+//!     /lib/<library>/audio/<root>/<path>  the root's files and folders
 //!
 //! Roots come and go while connections are served (`Shared.add`, `Shared.remove`). Whoever
 //! uses one holds it: what is open of a root removed is read on until it is closed, and
@@ -11,8 +12,8 @@
 //!
 //! Every connection is a task of its own (`Server.zig`) over zlktr-core's server link, with
 //! its own fids and nodes. Nothing that touches the disk is done while a request is being
-//! answered: a walk's stats, a stat, an open and a file's read are each a task, and the
-//! request is answered when its task finishes, in whatever order they finish. A file served
+//! answered: a walk's stats, a stat, an open, a file's read and a play are each a task, and
+//! the request is answered when its task finishes, in whatever order they finish. A file served
 //! as it is is read at the offset asked, through the handle its open made, and nothing of
 //! it is held in memory; a file a deck plays is served converted, from memory
 //! (`Converted.zig`). A folder is read a piece at a time: its handle and its place are held while
@@ -25,6 +26,7 @@ const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");
 const Server = @import("Server.zig");
+const Plays = @import("Plays.zig");
 const Report = @import("Report.zig");
 const Log = @import("Log.zig");
 const Converted = @import("Converted.zig");
@@ -134,6 +136,9 @@ pub const Shared = struct {
     name_len: u8 = 0,
     /// The keys kept, under `mutex`: zlktr-core's table. No code is ever shown here.
     pairs: ninep.pairs.Pairs(4) = .{},
+    /// The plays kept, set before anything is served; none where this run keeps nothing, and
+    /// then there is no `ctl`.
+    plays: ?Plays = null,
     /// Connections being served.
     live: u32 = 0,
 
@@ -147,6 +152,7 @@ pub const Shared = struct {
             self.release(self.remove(root.uid).?);
         };
         self.converted.clear();
+        if (self.plays) |*plays| plays.deinit();
     }
 
     /// A folder served from now on as `audio/<name>`, a name no other root has. `dir` is its
@@ -392,13 +398,15 @@ pub const Host = struct {
             /// `qid` once it is open.
             open: struct { file: ?Io.File = null, track: ?*Converted.Track = null, folder: ?*Folder = null, qid: ?p.Qid = null, refused: core.Refusal = .read_failed },
             read: struct { offset: u64, into: []u8, n: ?u32 = null, refused: core.Refusal = .read_failed },
+            /// A line written to `ctl`, `bytes` long, a view of the job's piece; the answer.
+            play: struct { played: core.ctl.Played, bytes: u32, refused: ?core.Refusal = null },
         } = undefined,
         /// Nobody waits for its read: under the converted files' lock while the job's task runs.
         given_up: bool = false,
     };
 
-    /// A job's piece of the scratch: a read's bytes before they are the reply's, or a
-    /// walk's paths.
+    /// A job's piece of the scratch: a read's bytes before they are the reply's, a
+    /// walk's paths, or a command's line.
     pub const piece_bytes = @max(msize, p.max_walk_names * path_max);
     pub const scratch_bytes = jobs_most * piece_bytes;
 
@@ -407,6 +415,8 @@ pub const Host = struct {
     workers: Io.Group,
     table: [slots]Slot,
     jobs: [jobs_most]Job,
+    /// The device at the far end, from its attach on.
+    client: Uid,
     scratch: []u8,
 
     /// In place. `scratch` is `scratch_bytes` long.
@@ -414,6 +424,7 @@ pub const Host = struct {
         self.shared = shared;
         self.conn = conn;
         self.workers = .init;
+        self.client = undefined; // nothing is asked before an attach
         for (&self.table) |*s| {
             s.used = false;
             s.root = null;
@@ -469,7 +480,7 @@ pub const Host = struct {
 
     /// Every place, always: with no root served `audio/` is empty.
     fn tree(self: *const Host) ninep.tree.Tree {
-        return .{ .lib = true, .library = self.shared.library_text };
+        return .{ .lib = true, .library = self.shared.library_text, .ctl = self.shared.plays != null };
     }
 
     /// The `device` record's length now. It takes the lock, so it is asked only where it is
@@ -497,7 +508,7 @@ pub const Host = struct {
         switch (self.tree().step(at.place, name, root)) {
             .place => |place| {
                 at.place = place;
-                at.dir = place != .device;
+                at.dir = isDirectory(place);
             },
             .below => {
                 const in = at.root orelse {
@@ -516,11 +527,16 @@ pub const Host = struct {
         return null;
     }
 
+    fn isDirectory(place: Place) bool {
+        return ninep.tree.qid(place).type & p.qid_type.dir != 0;
+    }
+
     // ---- the host's functions, called with the connection's lock held
 
     pub fn attach(self: *Host, aname: []const u8, peer: server.Peer, _: server.Token) server.Answer(server.Attached(Node)) {
         const library = aname.len != 0;
         if (library and !std.mem.eql(u8, aname, &self.shared.library_text)) return .{ .refused = .no_such_library };
+        self.client = peer.client;
         self.shared.sink.tell(.{ .attached = peer.client });
         if (library) return .{ .done = .{ .node = library_root, .qid = ninep.tree.qid(.library) } };
         return .{ .done = .{ .node = tree_root, .qid = ninep.tree.qid(.root) } };
@@ -595,9 +611,10 @@ pub const Host = struct {
     }
 
     pub fn open(self: *Host, node: Node, mode: u8, token: server.Token) server.Answer(server.Opened(Node)) {
-        // to read, and nothing else: no truncation, no removal at its close
-        if (!ninep.tree.opensToRead(mode)) return .{ .refused = .read_only };
         const s = self.slot(node);
+        // `ctl` to write and the rest to read, and nothing else: no truncation, no removal at
+        // its close
+        if (!(if (s.place == .ctl) ninep.tree.opensToWrite(mode) else ninep.tree.opensToRead(mode))) return .{ .refused = .read_only };
         if (isGone(s)) return .{ .refused = .no_such_file };
         if (s.place != .audio) return .{ .done = .{ .node = node, .qid = ninep.tree.qid(s.place), .iounit = 0 } };
         const index = self.freeJob() orelse return .{ .refused = .busy };
@@ -635,11 +652,18 @@ pub const Host = struct {
                 if (s.folder) |f| f.reading = true;
                 return .pending;
             },
+            .ctl => unreachable, // opened to write alone, and core reads no such fid
         }
     }
 
-    pub fn write(_: *Host, _: Node, _: u64, _: []const u8, _: server.Token) server.Answer(u32) {
-        return .{ .refused = .read_only };
+    /// A command written to `ctl`, which alone is opened to write: a play, answered once it is
+    /// kept. Where in the file it is written says nothing.
+    pub fn write(self: *Host, node: Node, _: u64, text: []const u8, token: server.Token) server.Answer(u32) {
+        const index = self.freeJob() orelse return .{ .refused = .busy };
+        const line = self.piece(index)[0..text.len];
+        @memcpy(line, text);
+        const played = core.ctl.parsePlayed(line) catch return .{ .refused = .malformed };
+        return if (self.start(index, token, node, .{ .play = .{ .played = played, .bytes = @intCast(text.len) } })) .pending else .{ .refused = .busy };
     }
 
     pub fn remove(_: *Host, _: Node, _: server.Token) server.Answer(void) {
@@ -736,6 +760,7 @@ pub const Host = struct {
                     if (track.read(r.offset, scratch[0..want], &job.given_up)) |n| @intCast(n) else null
                 else if (s.file.?.readPositionalAll(io, scratch[0..want], r.offset)) |n| @intCast(n) else |_| null;
             },
+            .play => |*play| play.refused = self.takePlay(play.played),
         }
         self.finish(job, scratch);
     }
@@ -774,7 +799,7 @@ pub const Host = struct {
                 var at: Slot = .{
                     .used = true,
                     .place = w.final_place,
-                    .dir = if (w.lens[last] != 0) w.final_dir else w.final_place != .device,
+                    .dir = if (w.lens[last] != 0) w.final_dir else isDirectory(w.final_place),
                     .root = w.roots[last],
                     .path_len = w.lens[last],
                 };
@@ -812,6 +837,7 @@ pub const Host = struct {
                 @memcpy(r.into[0..n], scratch[0..n]);
                 return .{ .read = n };
             },
+            .play => |play| return if (play.refused) |why| .{ .refused = why } else .{ .written = play.bytes },
         }
     }
 
@@ -827,15 +853,55 @@ pub const Host = struct {
                 o.folder = null;
             },
             .walk => |*w| self.letWalkGo(w),
-            .stat, .read => {},
+            .stat, .read, .play => {},
         }
     }
 
     /// A file or a folder under a root, never through a link; null for anything else.
     fn statNoFollow(self: *Host, root: *const Root, rel: []const u8) ?Io.File.Stat {
-        const st = root.dir.statFile(self.shared.io, rel, .{ .follow_symlinks = false }) catch return null;
+        return self.lookNoFollow(root, rel) catch null;
+    }
+
+    /// The same, null only where there is none, or none this program may see, which asking again
+    /// does not change: an error is the disk's, which could not say now.
+    fn lookNoFollow(self: *Host, root: *const Root, rel: []const u8) !?Io.File.Stat {
+        const st = root.dir.statFile(self.shared.io, rel, .{ .follow_symlinks = false }) catch |e| return switch (e) {
+            error.FileNotFound, error.NotDir, error.NameTooLong, error.BadPathName, error.AccessDenied, error.PermissionDenied => null,
+            else => e,
+        };
         if (st.kind != .file and st.kind != .directory) return null;
         return st;
+    }
+
+    /// A play the far end reports: kept, or why not.
+    fn takePlay(self: *Host, played: core.ctl.Played) ?core.Refusal {
+        const shared = self.shared;
+        var root: ?*Root = null;
+        defer if (root) |held| shared.release(held);
+        const file: anyerror!?Plays.File = switch (played.what) {
+            .track => null,
+            .file => |file| file: {
+                const name = std.mem.sliceTo(file.path, '/');
+                root = shared.named(name) orelse break :file null;
+                const rel = file.path[@min(name.len + 1, file.path.len)..];
+                break :file .{ .root = root.?.uid, .path = rel, .version = (self.versionAt(root.?, rel) catch |e| break :file e) orelse break :file null };
+            },
+        };
+        var said: ?Plays.Said = null;
+        const refused = shared.plays.?.take(played, self.client, Uid.parse(&shared.library_text).?, file, &said);
+        if (said) |what| shared.sink.tell(.{ .plays = what });
+        return refused;
+    }
+
+    /// The version now of a file served below a root, every folder above it looked at as a walk
+    /// does; null where there is none.
+    fn versionAt(self: *Host, root: *const Root, rel: []const u8) !?u32 {
+        var from: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, rel, from, '/')) |at| : (from = at + 1) {
+            _ = try self.lookNoFollow(root, rel[0..at]) orelse return null;
+        }
+        const st = try self.lookNoFollow(root, rel) orelse return null;
+        return if (st.kind == .file) Converted.versionOf(st) else null;
     }
 
     /// The facts now of a file or a folder below a root: through its handle when it is open.

@@ -67,7 +67,7 @@ reads, the window the ones it makes from what the person did.
 digits in either case, no sign and no separator), or `ADDRESS:PORT`. `pair` takes either: a
 uid is reached where discovery heard it.
 
-`FOLDER` is up to 1,024 bytes. A longer one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is, and the headless shell refuses a longer one as a line, before it is read as a command.
+`FOLDER` is up to 1,024 bytes. A longer one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is, and the headless shell refuses one that is two or more bytes longer as a line, before it is read as a command.
 
 One space or tab divides `add` from `FOLDER`, which is taken from there to the line's end as it is. One that begins or ends with a space or a tab,
 ends with a carriage return or holds a line's end is refused by a word: the settings could
@@ -101,10 +101,11 @@ is then missing.
 | `serving FOLDER as lib/LIBRARY/audio/ROOT`; `ROOT is not there (WHY), and is looked for until it is: FOLDER` | a root found, at a start, at `add` or when it is back; one that is not there, once until it is |
 | `scanned ROOT: N audio files met, M read`, or `scan stopped, ROOT: ...`; `N could not be read in ROOT, the first PATH`; `N left out in ROOT: ...` | a scan over. One another took the place of, and one of a root removed, says nothing |
 | `cannot add: WHY, FOLDER`; `removed ROOT: FOLDER` | `add`, `remove` |
-| `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`, for the first eight, then `settings: wrong lines of desktop.conf not named here: N`; `settings: desktop.conf has a wrong line and none for interface, so discovery is off...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
+| `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`, for the first eight, then `settings: wrong lines of desktop.conf not named here: N`; `settings: desktop.conf has a wrong line and no right one for interface, so discovery is off...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
 | `attached, sealed: UID` | a client attached, by the key it holds; every attached connection is sealed |
+| `a play is not kept: WHY. The device it was on asks again`; `plays.log: N lines are no play, and are passed over` | a play reported that the disk did not take, at the first of a run of them; the log read ([net.md](net.md#plays)) |
 | `paired with UID`; `pairing failed: WHY` | a pairing with another device |
 | `announcing on INTERFACE: the one network this computer is on`; `announced on INTERFACE at ADDRESS`; `discovery unavailable (STAGE: WHY); again in N s; serving is untouched` | discovery |
 | `heard KIND "NAME" UID at ADDRESS:PORT`; `UID is no longer heard` | the devices heard |
@@ -126,6 +127,7 @@ a comment at a line's start only, so a folder's name may hold one.
 | `uid`, drawn at the first run and written as sixteen hexadecimal digits | a pairing key: held in memory only, so a restart of either device is paired again (core's `docs/spec/ninep.md`) |
 | `library`, the uid of this computer's one library, drawn at the first start that finds none: the library's own, so it can go with the library to another computer | |
 | `name`, `port` (5640 until set), each root, `interface`: where discovery runs, or empty for off | |
+| a play another device reports of a file served, in a file of its own, `plays.log` ([net.md](net.md#plays)) | |
 | `converted_mib`: the most memory converted tracks are held in ([net.md](net.md#converted-files)), in MiB; 2048 until set, and written only when it is not. No command sets it: it is read at a start | a converted track |
 
 No file is a first run: the defaults, and a uid drawn. The application starts with any file:
@@ -149,7 +151,7 @@ and take its `#` away.
 
 | With a wrong line at a start | |
 |---|---|
-| No `interface` line | discovery is off, as a person's choice is, and the next save keeps it so: the wrong line may have been that choice. The start says so |
+| No right `interface` line | discovery is off, as a person's choice is, and the next save keeps it so: the wrong line may have been that choice. The start says so |
 | No right `library` line | the run draws a library of its own and does not save it for that alone, so the line can be corrected before anything is set |
 
 A save that fails is said, and `this` has why until one succeeds: a disk's error, or a file that
@@ -183,12 +185,12 @@ application does not choose again.
 | a wrong library line is not written over by a start, which says that discovery is off for it; corrected, the library is the one it names | the file byte for byte the same; the library published at the second run |
 | a save that fails is said and published until one succeeds, and a folder its file has no room for is refused in those words | a file of 16 KiB, its last line a comment; a longer name, then a shorter |
 | settings with wrong lines keep what the others set and go on being kept: each is named, and is a comment in the next that are kept | a setting this program no longer has and a misspelt one; the file untouched by the start; a folder added beside the one there, and both at the next start, which names no line |
-| settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name; its uid and name at the next start, once it is short enough, and the library drawn then for a file that names none |
+| settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name, with no `ctl` in it; its uid and name at the next start, once it is short enough, and the library drawn then for a file that names none |
 | told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
 | commands posted before a stop are carried out, though the stop meets the mailbox while another task has it | a name posted before a stop is in the file |
 | a stop waits so long and no longer for what does not answer, and says what that was | with a listener that is not made standing for what does not answer; no test has a volume that does not, and none runs what a shell does then: the status 1 and its line, and `zl_close` returning with the application left |
 | a new port is kept before the old one's connections are waited for | the owner held where it counts them: the file has the new one already |
-| the application pairs with a controller, which then resumes into it and reads while discovery fails | `pair`, `announce`; a wrong key refused; serving through discovery's retries |
+| the application pairs with a controller, which then resumes into it and reads while discovery fails | `pair`, `announce`; a wrong key refused; serving through discovery's retries; a play it reports in `plays.log` |
 | a deck hears the uid and port that the application answers with, also after the port has changed, and that it is gone when discovery is turned off | `announce`, `port`; the announcement decoded as a deck does, against the uid in the handshake at the port listened on |
 | with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
 | a root is scanned as it is served, and on asking; the files are published in the order chosen from the row asked for; one stopped is said, and a root removed takes its files | 1,500 generated files, through commands and published state |
@@ -197,7 +199,7 @@ application does not choose again.
 | `Files.zig`: the order by each column; a file known at its version; what a whole scan lets go of, and a scan that is not its root's last; the order and the paths after 4,000 random changes | the table alone |
 | `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
 | `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
-| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing and is named with why, the others are used, and a save keeps it as a comment, a whole file of them too; folders are kept as long as they fit the file, and one that does not is not taken | the store |
+| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing and is named with why, the others are used, and a save keeps it as a comment, a whole file of them too; its number is the one an editor gives it, among comments, blank lines and either line's end; folders are kept as long as they fit the file, and one that does not is not taken | the store |
 | `roots.zig`: a root is called by its folder, or as near as a deck's list can show, and no two alike; one folder lies in another by whole names | the names, and what does not nest |
 | `value.zig`: a folder is one that a line of the settings gives back the same; a number is digits alone, within its type | the rules the commands and the store share |
 

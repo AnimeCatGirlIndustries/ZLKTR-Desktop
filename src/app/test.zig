@@ -436,6 +436,8 @@ test "settings that are there and cannot be read are left as they are: a run wit
     try shell.hear("settings: desktop.conf was not read: TooLong");
     try testing.expect(std.mem.startsWith(u8, shell.read("this").unkept.slice(), "desktop.conf was not read: TooLong"));
     try testing.expect(shell.read("this").uid != 0x0123_4567_89ab_cdef);
+    // nor a play: a device that reports one finds no `ctl`
+    try testing.expect(shell.app.shared.plays == null);
     try shell.post("name Another");
     try shell.hear("settings not kept");
     try shell.hear("name is \"Another\"");
@@ -483,7 +485,7 @@ test "a wrong library line is not written over by a start, which says that disco
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
     try shell.start();
     try shell.hear("settings: line 2 of desktop.conf has a value its setting does not take");
-    try shell.hear("settings: desktop.conf has a wrong line and none for interface, so discovery is off until a network is chosen");
+    try shell.hear("settings: desktop.conf has a wrong line and no right one for interface, so discovery is off until a network is chosen");
     try shell.hear("listening on port");
     shell.stop();
     var buffer: [4096]u8 = undefined;
@@ -904,7 +906,21 @@ test "the application pairs with a controller, which then resumes into it and re
         const actual = try T.readPath(&remote, path);
         defer testing.allocator.free(actual);
         try testing.expectEqualSlices(u8, track, actual);
+        // the play the controller reports of it, each time the same one
+        const opened = try T.openPath(&remote, path);
+        var line: [core.ctl.played_bytes_most]u8 = undefined;
+        const played = try core.ctl.writePlayed(&line, .{ .library = core.ids.Uid.parse(&shell.read("share").library).?, .play = .from(1), .what = .{ .file = .{ .version = opened.version, .path = path["lib/0123456789abcdef/audio/".len..] } } });
+        const ctl = (try remote.request(.{ .open = .{ .path = "ctl", .access = .write } })).opened;
+        try testing.expectEqual(played.len, (try remote.request(.{ .write = .{ .file = ctl.file, .offset = 0, .bytes = played } })).wrote);
     }
+    const plays = try shell.data.dir.readFileAlloc(io, "plays.log", testing.allocator, .unlimited);
+    defer testing.allocator.free(plays);
+    var log: core.plays.kept.Log = .{ .bytes = plays };
+    const play = log.next().?;
+    try testing.expectEqual(controller_uid, play.by);
+    try testing.expectEqual(root.uid, play.root.value());
+    try testing.expectEqualStrings("selected.wav", play.path);
+    try testing.expectEqual(null, log.next());
     try shell.hear("attached, sealed: 00000000000012ab");
     try connectionsAre(&shell, 0);
     try testing.expect(discovery_opens.load(.acquire) >= 2);

@@ -22,6 +22,7 @@ test {
     _ = @import("Scan.zig");
     _ = @import("value.zig");
     _ = net.Discovery;
+    _ = @import("net/Plays.zig");
     _ = @import("net/Serve.zig");
     _ = @import("net/test.zig");
 }
