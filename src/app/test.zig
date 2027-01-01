@@ -480,10 +480,10 @@ test "a second copy with the same files is another device and keeps nothing, and
     }
     for (0..2) |run| {
         try second.start();
-        const why = "another copy of this program runs with these files";
+        const why = "another copy of this program runs with these files: this run is another device, and keeps nothing. Quit this one, or quit both and start again";
         if (run == 0) {
             try second.hear("settings: " ++ why);
-            try testing.expect(std.mem.startsWith(u8, second.read("this").unkept.slice(), why));
+            try testing.expectEqualStrings(why, second.read("this").unkept.slice());
             try testing.expect(second.read("this").uid != 0xd0);
             try testing.expect(second.app.shared.plays == null);
             try second.post("name Second");

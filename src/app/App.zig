@@ -205,11 +205,11 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     var another = false;
     self.held = host.data.createFile(io, lock_name, .{ .truncate = false, .lock = .exclusive, .lock_nonblocking = true }) catch |e| none: {
         another = e == error.WouldBlock;
-        // no lock to be had, as on a volume that has none: a save says what else is wrong
+        if (!another) self.say("settings: no lock on them, so another copy of this program would write over what this one keeps: {s}", .{@errorName(e)});
         break :none null;
     };
     if (another)
-        self.keepsNothing("another copy of this program runs with these files: this run is another device, and keeps nothing. Quit one of the two", .{})
+        self.keepsNothing("another copy of this program runs with these files: this run is another device, and keeps nothing. Quit this one, or quit both and start again", .{})
     else if (Store.load(io, host.data)) |loaded| {
         self.kept = loaded.kept;
         wrong_line = loaded.wrong_len != 0;

@@ -101,7 +101,7 @@ is then missing.
 | `serving FOLDER as lib/LIBRARY/audio/ROOT`; `ROOT is not there (WHY), and is looked for until it is: FOLDER` | a root found, at a start, at `add` or when it is back; one that is not there, once until it is |
 | `scanned ROOT: N audio files met, M read`, or `scan stopped, ROOT: ...`; `N could not be read in ROOT, the first PATH`; `N left out in ROOT: ...` | a scan over. One another took the place of, and one of a root removed, says nothing |
 | `cannot add: WHY, FOLDER`; `removed ROOT: FOLDER` | `add`, `remove` |
-| `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`, for the first eight, then `settings: wrong lines of desktop.conf not named here: N`; `settings: desktop.conf has a wrong line and no right one for interface, so discovery is off...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
+| `settings: another copy of this program runs with these files...`; `settings: no lock on them...: WHY`; `settings: desktop.conf was not read: WHY...`; `settings: desktop.conf has no uid line, or a wrong one...`; `settings: line N of desktop.conf WHY...`, for the first eight, then `settings: wrong lines of desktop.conf not named here: N`; `settings: desktop.conf has a wrong line and no right one for interface, so discovery is off...`; `settings not kept: WHY` | at a start that could not read them, or found a line wrong; when a uid drawn, a network chosen at a start or a command's change could not be kept ([What is kept between runs](#what-is-kept-between-runs)) |
 | `listening on port N, on every network this computer is on`; `cannot listen on port N: WHY` | at the start and at `port` |
 | `connection accepted`; `connection closed`; `N connections closed`; `a connection was turned away` | serving |
 | `attached, sealed: UID` | a client attached, by the key it holds; every attached connection is sealed |
@@ -120,7 +120,8 @@ as a server, that the connection closed.
 `Store.zig` reads and writes `desktop.conf` in the directory `Host.data` gives: a
 `key = value` line each, written whole beside itself and then put in place. Its form and its
 most, 16 KiB, are Core's (`docs/spec/config-file.md` there, `config_file.Lines`): a `#` begins
-a comment at a line's start only, so a folder's name may hold one.
+a comment at a line's start only, so a folder's name may hold one. A byte-order mark before the
+first line is passed over, and the next save leaves it out.
 
 | Kept | Not kept |
 |---|---|
@@ -140,7 +141,8 @@ No file is a first run: the defaults, and a uid drawn. The application starts wi
 One run has the directory at a time: it holds a lock on the file `lock` there from before it reads
 anything until its last write. A second copy started meanwhile reads nothing, and is a run that
 keeps nothing, as one whose settings were not read. Without that each would write over the other's
-settings and plays. Where the system has no locks for that volume, none is held.
+settings and plays. Where the lock cannot be had for another reason, as on a volume without locks,
+the run says why and goes on without it.
 
 A file not read is left as it is, since a save would lose what it says. The run keeps nothing,
 says so at each command that would have been kept, chooses no network by itself, and has the
@@ -188,6 +190,7 @@ application does not choose again.
 | a folder that goes is away until it is back, with others served beside it, and is the same root then | a folder renamed and renamed back, with the look's interval short; looks while the process may have no handle; the one away removed, and the other served still. No volume is unplugged |
 | settings with no uid are left as they are, and how to get out of it is said whole | the words, uncut, said and in `this`; the file byte for byte the same |
 | a wrong library line is not written over by a start, which says that discovery is off for it; corrected, the library is the one it names | the file byte for byte the same; the library published at the second run |
+| a second copy with the same files is another device and keeps nothing, and the next start after the first ends is the first's | two applications on one directory: the second's events, its uid, no `ctl`, a name it does not keep; then its start as the first |
 | a save that fails is said and published until one succeeds, and a folder its file has no room for is refused in those words | a file of 16 KiB, its last line a comment; a longer name, then a shorter |
 | settings with wrong lines keep what the others set and go on being kept: each is named, and is a comment in the next that are kept | a setting this program no longer has and a misspelt one; the file untouched by the start; a folder added beside the one there, and both at the next start, which names no line |
 | settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name, with no `ctl` in it; its uid and name at the next start, once it is short enough, and the library drawn then for a file that names none |
