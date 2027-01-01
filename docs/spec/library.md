@@ -75,7 +75,7 @@ walk a folder ─► for each regular file with a name core reads as audio (`imp
 | A file is known by its size and its time, to the millisecond | taken from the open file before a byte of it is read. One known is not opened, one core refused among them. `rescan` reads every file |
 | A file or a folder that cannot be read is said | how many, and the first. What was known of a file stays, with core's word `read_failed`, and it is read at the next scan whatever its time; what lies below a folder not read stays as it was |
 | A file is gone only when a whole walk did not meet it | not after a scan that was stopped, and not for a root that is away: at the end of a walk the root's path is asked whether the folder there is the one walked, since one deleted lists as empty. A file or folder gone between its folder's read and its own is passed over |
-| A file core refuses is in the table | with core's word, so the person sees why a controller will not load it. A tag that does not hold together refuses nothing: the audio stands without its text |
+| A file core refuses is in the table | with core's word, so the person sees why a controller will not load it. A tag that does not hold together refuses nothing: the audio stands without its text. A scan reads the header and the tags, so a fault in the audio itself is not seen |
 | A volume mounted at a folder below a root is walked as any folder, as it is served | the root's path alone is asked about at the end, so with that volume unmounted its files are gone from the table at the next scan, and back at the one after its return. Before files have rows in a store, a walk has to tell such a volume from its root's |
 | A scan never runs on the main thread or the owner | what is served is not waited for by it, nor it by what is served |
 
@@ -139,8 +139,8 @@ The desktop's draft, recorded in core's library plan as a proposal; none is fixe
 | `changed` | a rev | the library's rev now, and the tables and lists touched since | both | yes |
 
 Two things only a window needs are not ops of the shared service. They are the desktop's
-own statements in core's `library_admin`, with their plans tested as every statement's
-is, and never called on the main thread:
+own statements, proposed in core's second module over SQLite, with their plans tested as
+every statement's is, and never called on the main thread:
 
 | Statement | Binds | Gives back | Cost |
 |---|---|---|---|
@@ -154,7 +154,7 @@ own.
 
 | Piece | |
 |---|---|
-| Arriving and leaving | `Host.volumes` tells the owner; a volume with `.zlktr/library.db` is a library, opened by core's `openDrive` (rollback journal, never the write-ahead log) with a service thread of its own |
+| Arriving and leaving | `Host.volumes` tells the owner; a volume with `.zlktr/library.db` is a library, opened with a rollback journal, never the write-ahead log, with a service thread of its own |
 | Preparing | the desktop creates the library at core's schema version, writes each audio file whole by core's rule for a file on a drive, then its rows, then its assets into core's container |
 | File names | written to a drive exactly as read |
 | The platform's litter | passed over by the scan; a prepared drive is marked not to be indexed ([macos.md](macos.md)) |

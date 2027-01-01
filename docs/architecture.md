@@ -2,8 +2,8 @@
 
 Built: the application's owner with its commands, published state and events
 ([spec/app.md](spec/app.md)), the network ([spec/net.md](spec/net.md)), and two shells
-([spec/shell.md](spec/shell.md)): the macOS window and the headless one. **Proposed**: the
-library and playback. What is built and what is next is [plan.md](plan.md)'s to say.
+([spec/shell.md](spec/shell.md)): the macOS window and the headless one; of the library, the
+scan and the table of files. **Proposed**: the rest of the library, and playback. What is built and what is next is [plan.md](plan.md)'s to say.
 
 ## What the application is for
 
@@ -41,7 +41,7 @@ platforms/headless     no window: commands read as lines, state written as lines
 platforms/posix        socket options and interface facts std.Io does not carry
 ────────────────────── shell contract: post a command, be woken, read a section
 src/main.zig           the headless program's entry: std.Io, the allocator, the App, the shell
-src/app                the application: the owner, the network; the library's jobs (with the library)
+src/app                the application: the owner, the network, the scan and the files table
 src/render             the audio callback's code (with playback)
 ────────────────────── core's modules, by path
 zlktr_core             types, codecs and machines: no I/O, no clock, no allocation of its own
@@ -79,7 +79,7 @@ commit and its hash.
 |---|---|---|---|
 | main | the shell's run loop | the platform's events, never the application | posting commands; reading a section when woken |
 | owner | `App.run`: the one writer of the application's state | its mailbox | a queue in; published sections and a wake out |
-| tasks (`std.Io`) | a connection each; discovery. Proposed: a scan's walk; a transfer | sockets and the disk | events to the owner's mailbox |
+| tasks (`std.Io`) | a connection each; discovery; a scan's walk. Proposed: a transfer | sockets and the disk | events to the owner's mailbox |
 | library, one a library open (proposed) | core's library service | SQLite's file calls, there and nowhere else | ops handed over, results taken later |
 | audio (with playback) | the device's callback, in `src/render` | nothing | core's ring in, core's published value out |
 | loader (with playback) | decoding and filling pages for the player | the disk | the owner's commands; pages the callback reads only when resident |
@@ -90,7 +90,7 @@ commit and its hash.
 | Only the owner changes application state; a task tells the owner what happened | no state is guarded by a lock a shell could hold |
 | A call that waits in SQLite is made on that library's thread only (with the library) | a blocking call on a shared task pool stalls the tasks behind it |
 | The audio callback allocates nothing, takes no lock, makes no system call and never waits for a page | a missing page is silence and counted |
-| The library and playback, both proposed, meet at two points only: a request to load a named file, and the player's published state | a scan, a sync or a slow drive can never be on the callback's path |
+| The library and playback (proposed) meet at two points only: a request to load a named file, and the player's published state | a scan, a sync or a slow drive can never be on the callback's path |
 | A cancelled task says so; `error.Canceled` is passed on, never swallowed | a swallowed cancellation leaves a task waiting for a second one |
 
 ## How a change reaches the window
@@ -102,8 +102,8 @@ person clicks ─► shell posts Command ─► owner's mailbox ─► owner cha
 shell, on its main thread ─► reads the sections whose generation moved ─► redraws those views
 ```
 
-Proposed with the library: a list too long to copy whole (the tracks) is read as a window.
-The shell says which rows are on screen, the owner publishes that slice, and the shell draws it. No call from a
+A list too long to copy whole (the tracks) is read as a window: the rows on screen, by their place
+in the list ([spec/app.md](spec/app.md)). No call from a
 shell into the application waits on a disk or a socket.
 
 ## Open
