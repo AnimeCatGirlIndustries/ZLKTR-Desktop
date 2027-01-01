@@ -145,6 +145,16 @@ const Shell = struct {
         return error.NeverSaid;
     }
 
+    /// Waits, up to five seconds, until a field of a section is published as `value`.
+    fn publishes(self: *Shell, comptime section: []const u8, comptime field: []const u8, value: @FieldType(@FieldType(@FieldType(State, section), "value"), field)) !void {
+        for (0..500) |_| {
+            if (std.meta.eql(@field(self.read(section), field), value)) return;
+            try self.io.sleep(.fromMilliseconds(10), .awake);
+        }
+        std.debug.print("{s}.{s} never came to {any}\n", .{ section, field, value });
+        return error.NeverPublished;
+    }
+
     /// No device heard any longer, as discovery tells when its network goes.
     fn hearNone(self: *Shell) void {
         self.app.shared.sink.tell(.{ .devices = @splat(null) });
@@ -422,10 +432,13 @@ test "a controller lists and reads while a root is scanned" {
     var path_buffer: [128]u8 = undefined;
     var first: ?[]u8 = null;
     defer if (first) |held| testing.allocator.free(held);
-    // each turn a scan is begun again, so one is under way at every read
+    // each turn a scan is begun again: reads that ended with one still under way were made in it
+    var during: u32 = 0;
     for (0..20) |i| {
         try shell.post("rescan");
         const got = try T.readPath(&remote, try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/{s}/f{d:0>4}.wav", .{ &shell.read("share").library, root.name.slice(), i * 50 }));
+        while (shell.app.state.roots.read(&into) == null) std.atomic.spinLoopHint();
+        during += @intFromBool(into[0].scanning);
         const wanted = first orelse {
             first = got;
             continue;
@@ -433,6 +446,7 @@ test "a controller lists and reads while a root is scanned" {
         defer testing.allocator.free(got);
         try testing.expectEqualSlices(u8, wanted, got);
     }
+    try testing.expect(during != 0);
     _ = shell.roots(&into);
     try testing.expectEqual(1000, shell.read("files").count);
 }
@@ -590,10 +604,7 @@ test "a save that fails is said and published until one succeeds, and a folder i
     try testing.expectEqualStrings(full, try shell.data.dir.readFile(io, Store.file_name, &buffer));
     try shell.post("name B");
     try shell.hear("name is \"B\"");
-    for (0..500) |_| {
-        if (shell.read("this").unkept.len == 0) break;
-        try io.sleep(.fromMilliseconds(10), .awake);
-    } else return error.StillUnkept;
+    try shell.publishes("this", "unkept", .{});
 }
 
 test "settings with wrong lines keep what the others set and go on being kept: each is named, and is a comment in the next that are kept" {
@@ -891,15 +902,6 @@ test "a deck hears the uid and port that the application answers with, also afte
     try Air.hears(shell.read("this").uid, null);
 }
 
-/// The count of connections published comes to `n`.
-fn connectionsAre(shell: *Shell, n: u32) !void {
-    for (0..500) |_| {
-        if (shell.read("share").connections == n) return;
-        try testing.io.sleep(.fromMilliseconds(10), .awake);
-    }
-    return error.ConnectionsNeverThatMany;
-}
-
 test "the application pairs with a controller, which then resumes into it and reads while discovery fails" {
     const io = testing.io;
     var shell = try Shell.make(io, networkOf(.{ .advertisement = failingAdvertisement }));
@@ -964,7 +966,7 @@ test "the application pairs with a controller, which then resumes into it and re
         defer remote.deinit();
         try testing.expectEqual(shell.read("this").uid, remote.session.server);
         if (round == 0) try shell.hear("again in 2 s");
-        try connectionsAre(&shell, 1);
+        try shell.publishes("share", "connections", 1);
         const actual = try T.readPath(&remote, path);
         defer testing.allocator.free(actual);
         try testing.expectEqualSlices(u8, track, actual);
@@ -984,7 +986,7 @@ test "the application pairs with a controller, which then resumes into it and re
     try testing.expectEqualStrings("selected.wav", play.path);
     try testing.expectEqual(null, log.next());
     try shell.hear("attached, sealed: 00000000000012ab");
-    try connectionsAre(&shell, 0);
+    try shell.publishes("share", "connections", 0);
     try testing.expect(discovery_opens.load(.acquire) >= 2);
     try testing.expect(!try shell.has("announced on"));
     try serving.await(io);
@@ -1029,18 +1031,16 @@ test "with one network to be found on and none chosen, discovery runs on it and 
 
     // a person turns it off
     try shell.post("announce");
-    for (0..500) |_| {
-        if (shell.read("this").interface.len == 0) break;
-        try io.sleep(.fromMilliseconds(10), .awake);
-    } else return error.StillAnnouncing;
+    try shell.publishes("this", "interface", .{});
     shell.stop();
 
     // and it stays off at the next start, the one network still there
     const opens = discovery_opens.load(.acquire);
     try shell.start();
     defer shell.stop();
-    try shell.hear("listening on port ");
-    try io.sleep(.fromMilliseconds(100), .awake);
+    // what a start does is done before a command is taken
+    try shell.post("name Started");
+    try shell.hear("name is \"Started\"");
     try testing.expect(!try shell.has("announcing on test0"));
     try testing.expectEqual(@as(usize, 0), shell.read("this").interface.len);
     try testing.expectEqual(opens, discovery_opens.load(.acquire));
@@ -1063,13 +1063,10 @@ test "a pairing is published while it is under way; with a device that closes or
     // under way until the device closes: it is given the time a person's pairing is
     try shell.post(line);
     const stream = try listener.accept(io);
-    for (0..400) |_| {
-        if (shell.read("this").pairing) break;
-        try io.sleep(.fromMilliseconds(10), .awake);
-    } else return error.PairingNeverPublished;
+    try shell.publishes("this", "pairing", true);
     stream.close(io);
     try shell.hear("pairing failed: the device closed the connection");
-    while (shell.read("this").pairing) try io.sleep(.fromMilliseconds(1), .awake);
+    try shell.publishes("this", "pairing", false);
     shell.said.clearRetainingCapacity();
 
     // its end is heard though it comes while the owner waits for other tasks to end, with no
@@ -1078,7 +1075,7 @@ test "a pairing is published while it is under way; with a device that closes or
         try shell.post(line);
         const device = try listener.accept(io);
         defer device.close(io);
-        while (!shell.read("this").pairing) try io.sleep(.fromMilliseconds(1), .awake);
+        try shell.publishes("this", "pairing", true);
         shell.app.shared.mutex.lockUncancelable(io); // the owner comes to a stop as it publishes
         for (0..3) |_| {
             while (shell.app.post(.{ .rows = 0 })) {}
@@ -1094,10 +1091,7 @@ test "a pairing is published while it is under way; with a device that closes or
         shell.app.gathering.store(false, .release);
         shell.app.shared.mutex.unlock(io);
         try shell.hear("pairing failed: the device closed the connection");
-        for (0..500) |_| {
-            if (!shell.read("this").pairing) break;
-            try io.sleep(.fromMilliseconds(10), .awake);
-        } else return error.PairingNeverOver;
+        try shell.publishes("this", "pairing", false);
         shell.said.clearRetainingCapacity();
     }
 
@@ -1106,7 +1100,7 @@ test "a pairing is published while it is under way; with a device that closes or
     for (0..2) |_| {
         try shell.post(line);
         try shell.hear("pairing failed: the device did not open a session within 5 s");
-        while (shell.read("this").pairing) try io.sleep(.fromMilliseconds(1), .awake);
+        try shell.publishes("this", "pairing", false);
         shell.said.clearRetainingCapacity();
     }
 }
