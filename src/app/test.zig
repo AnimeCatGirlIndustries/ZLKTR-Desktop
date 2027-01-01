@@ -383,7 +383,12 @@ test "a controller lists and reads while a root is scanned" {
     defer bytes.deinit(testing.allocator);
     try T.wavOf(&bytes, 48_000, 48, null);
     var name: [16]u8 = undefined;
-    for (0..1000) |i| try music.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "f{d:0>4}.wav", .{i}), .data = bytes.items });
+    // a converted track carries its file's time in whole seconds, so the files are given one
+    for (0..1000) |i| {
+        const path = try std.fmt.bufPrint(&name, "f{d:0>4}.wav", .{i});
+        try music.tmp.dir.writeFile(io, .{ .sub_path = path, .data = bytes.items });
+        try music.tmp.dir.setTimestamps(io, path, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1_700_000_000 * std.time.ns_per_s } } });
+    }
     try shell.start();
     defer shell.stop();
     const root = try shell.add(try music.real(io));
