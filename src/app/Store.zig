@@ -10,6 +10,10 @@ const State = @import("State.zig");
 const value = @import("value.zig");
 const roots = @import("roots.zig");
 
+const Lines = core.config_file.Lines;
+const Why = core.config_file.Why;
+const Wrong = core.config_file.Wrong;
+
 pub const file_name = "desktop.conf";
 const new_name = file_name ++ ".new";
 /// The form's most (Core's `config_file`).
@@ -134,28 +138,6 @@ pub const Loaded = struct {
     }
 };
 
-pub const Wrong = struct {
-    /// Counted from 1.
-    line: usize,
-    why: Why,
-
-    pub const Why = enum {
-        not_a_setting,
-        unknown,
-        wrong_value,
-        given_twice,
-
-        pub fn words(self: Why) []const u8 {
-            return switch (self) {
-                .not_a_setting => "is no setting",
-                .unknown => "names a setting this program does not have",
-                .wrong_value => "has a value its setting does not take",
-                .given_twice => "gives a setting a second time",
-            };
-        }
-    };
-};
-
 /// What the file holds. No file is a first run: every value at its default, and no uid. A
 /// file that is there and cannot be read whole, or does not say whose it is, is an error,
 /// never defaults: what it holds is still this computer's, and whoever saved over it would
@@ -186,20 +168,16 @@ const Given = struct {
 fn parse(bytes: []const u8) Loaded {
     var loaded: Loaded = .{};
     var given: Given = .{};
-    var lines: core.config_file.Lines = .init(bytes);
-    // the same lines as they are written, comments among them
-    var texts = std.mem.splitScalar(u8, bytes, '\n');
-    var read: usize = 0;
-    while (lines.next()) |line| {
-        comments(&loaded.kept, &texts, lines.number - 1 - read);
-        const text = texts.next().?;
-        read = lines.number;
-        const why = set(&loaded.kept, &given, line) orelse continue;
-        loaded.kept.aside.take(std.mem.trim(u8, text, " \t\r"));
+    var lines: Lines = .init(bytes);
+    while (lines.nextText()) |text| {
+        const why = if (Lines.Line.of(text)) |line| set(&loaded.kept, &given, line) orelse continue else {
+            loaded.kept.aside.take(text);
+            continue;
+        };
+        loaded.kept.aside.take(text);
         if (loaded.wrong_len < Loaded.named_most) loaded.wrong[loaded.wrong_len] = .{ .line = lines.number, .why = why };
         loaded.wrong_len += 1;
     }
-    comments(&loaded.kept, &texts, std.math.maxInt(usize));
     // a wrong line may have been where discovery runs, or that it does not: it is off, and
     // kept so, until a person says
     loaded.discovery_off = loaded.wrong_len != 0 and !loaded.kept.interface_chosen;
@@ -207,24 +185,16 @@ fn parse(bytes: []const u8) Loaded {
     return loaded;
 }
 
-/// The next `most` lines, which are comments or blank.
-fn comments(kept: *Kept, texts: *std.mem.SplitIterator(u8, .scalar), most: usize) void {
-    for (0..most) |_| {
-        const text = std.mem.trim(u8, texts.next() orelse return, " \t\r");
-        if (text.len != 0) kept.aside.take(text);
-    }
-}
-
 /// One line's value into `kept`, or why the line is wrong: it then changes nothing.
-fn set(kept: *Kept, given: *Given, line: core.config_file.Lines.Line) ?Wrong.Why {
+fn set(kept: *Kept, given: *Given, line: Lines.Line) ?Why {
     const setting = switch (line) {
         .setting => |s| s,
         .not_a_setting => return .not_a_setting,
     };
     inline for (.{ "root.", "name." }, .{ setRoot, setRootName }) |kind, take| {
-        if (std.mem.startsWith(u8, setting.key, kind)) return take(kept, given, core.ids.Uid.parse(setting.key[kind.len..]) orelse return .unknown, setting.value);
+        if (std.mem.startsWith(u8, setting.key, kind)) return take(kept, given, core.ids.Uid.parse(setting.key[kind.len..]) orelse return .unknown_setting, setting.value);
     }
-    const key = std.meta.stringToEnum(Key, setting.key) orelse return .unknown;
+    const key = std.meta.stringToEnum(Key, setting.key) orelse return .unknown_setting;
     if (given.keys.contains(key)) return .given_twice;
     const text = setting.value;
     switch (key) {
@@ -245,7 +215,7 @@ fn set(kept: *Kept, given: *Given, line: core.config_file.Lines.Line) ?Wrong.Why
 
 /// `root.UID = PATH`: a folder, called as if it were added now until its name's line. Roots do
 /// not nest here either.
-fn setRoot(kept: *Kept, _: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
+fn setRoot(kept: *Kept, _: *Given, uid: core.ids.Uid, text: []const u8) ?Why {
     if (kept.find(uid) != null) return .given_twice;
     if (text.len == 0 or kept.roots_len == kept.roots.len) return .wrong_value;
     const path = value.folder(text) catch return .wrong_value;
@@ -257,8 +227,8 @@ fn setRoot(kept: *Kept, _: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.W
 
 /// `name.UID = NAME`, after the root's own line: what it is served as. It is taken as it stands,
 /// even one a person would read as another root's; only the same bytes as another's are refused.
-fn setRootName(kept: *Kept, given: *Given, uid: core.ids.Uid, text: []const u8) ?Wrong.Why {
-    const root = kept.find(uid) orelse return .unknown;
+fn setRootName(kept: *Kept, given: *Given, uid: core.ids.Uid, text: []const u8) ?Why {
+    const root = kept.find(uid) orelse return .unknown_setting;
     const named = &given.names[root - &kept.roots[0]];
     if (named.*) return .given_twice;
     if (!roots.isName(text)) return .wrong_value;
@@ -383,13 +353,13 @@ test "a file that is there and cannot be read whole is an error, not a first run
 
 test "a wrong line changes nothing and is named with why, the others are used, and a save keeps it as a comment" {
     const t = std.testing;
-    const Case = struct { line: []const u8, why: ?Wrong.Why };
+    const Case = struct { line: []const u8, why: ?Why };
     for ([_]Case{
         .{ .line = "# a comment", .why = null },
         .{ .line = "nonsense", .why = .not_a_setting },
         .{ .line = "por#t = 1", .why = .not_a_setting },
-        .{ .line = "unknown = 1", .why = .unknown },
-        .{ .line = " = 1", .why = .unknown },
+        .{ .line = "unknown = 1", .why = .unknown_setting },
+        .{ .line = " = 1", .why = .unknown_setting },
         .{ .line = "name = bad\x01name", .why = .wrong_value },
         .{ .line = "name =", .why = .wrong_value },
         .{ .line = "port = many", .why = .wrong_value },
@@ -399,12 +369,12 @@ test "a wrong line changes nothing and is named with why, the others are used, a
         .{ .line = "converted_mib = lots", .why = .wrong_value },
         .{ .line = "uid = 00000000000000a7", .why = .given_twice },
         .{ .line = "library = a7", .why = .wrong_value },
-        .{ .line = "root.a7 = /Music", .why = .unknown },
+        .{ .line = "root.a7 = /Music", .why = .unknown_setting },
         .{ .line = "root.00000000000000b1 =", .why = .wrong_value },
         .{ .line = "root.00000000000000b0 = /Other", .why = .given_twice },
         .{ .line = "root.00000000000000b1 = /Old/In", .why = .wrong_value },
         .{ .line = "root.00000000000000b1 = /", .why = .wrong_value },
-        .{ .line = "name.00000000000000b1 = One", .why = .unknown },
+        .{ .line = "name.00000000000000b1 = One", .why = .unknown_setting },
         .{ .line = "name.00000000000000b0 = .hidden", .why = .wrong_value },
         .{ .line = "name.00000000000000b0 = a/b", .why = .wrong_value },
     }) |case| {
@@ -519,5 +489,5 @@ test "folders are kept as long as they fit the file, and one that does not is no
     try t.expectEqualDeep(many, parse(text).kept);
     const one_more = "root.00000000000000ff = /More\n";
     @memcpy(buffer[text.len..][0..one_more.len], one_more);
-    try t.expectEqual(Wrong.Why.wrong_value, parse(buffer[0 .. text.len + one_more.len]).named()[0].why);
+    try t.expectEqual(Why.wrong_value, parse(buffer[0 .. text.len + one_more.len]).named()[0].why);
 }
