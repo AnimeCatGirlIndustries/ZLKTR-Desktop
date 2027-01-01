@@ -184,7 +184,7 @@ its own.
 | Announced | `_zlktr._tcp`, with PTR, SRV, TXT (`uid`, `kind=desktop`, `name`) and A together, as a controller's decoder requires; twice at start, a second apart. A goodbye (TTL 0) is sent before the socket closes, best effort |
 | Heard | other devices' announcements and answers, kept by core's machine (eight devices); a question a minute |
 | Answers | held at least 50 ms after the question, at most one a second |
-| One interface, by name | the socket joins 224.0.0.251:5353 on it and shares the port with the system's responder. Its address may change; another interface is never followed. Of several addresses the first is announced, and kept to while it is there. Which one is the person's choice from the networks found, or the application's at a first start with exactly one ([app.md](app.md)) |
+| One interface, by name | the socket joins 224.0.0.251:5353 on it and shares the port with the system's responder. Its address may change; another interface is never followed. Of several addresses the first is announced, and kept to while it is there. Which interface is the person's choice from the networks found, or the application's at a first start with exactly one ([app.md](app.md)) |
 | A datagram is taken only from that interface | by its ingress index, and addressed to the group or to the interface's own address. Truncated datagrams, and ones whose interface is unknown, are dropped |
 | The interface is checked at most a second apart | a change withdraws the announcement where it can, closes the socket, joins again and announces the new address under the same uid and port |
 | A failed attempt | closes its socket and is tried again after 1, 2, 4, 8, 16, then 30 s; the delay resets after a minute announced |
