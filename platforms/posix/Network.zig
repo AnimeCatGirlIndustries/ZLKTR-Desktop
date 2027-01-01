@@ -7,26 +7,20 @@ const posix = std.posix;
 const mdns = @import("zlktr_core").constants.mdns;
 const Discovery = @import("app").net.Discovery;
 const State = @import("app").State;
+const Host = @import("app").Host;
 const Interfaces = @import("Interfaces.zig");
 
-pub fn advertisement(io: Io, selection: []const u8) !Discovery.Options {
-    var name: Io.net.Interface.Name = undefined;
-    var preferred: ?[4]u8 = null;
-    if (Io.net.Ip4Address.parse(selection, 0)) |ip| {
-        if (!Interfaces.validAddress(ip.bytes)) return error.NotLocalUnicast;
-        const list = try Interfaces.snapshot(io);
-        name = try list.nameForAddress(ip.bytes);
-        preferred = ip.bytes;
-    } else |_| {
-        if (selection.len == 0) return error.BadInterfaceName;
-        for (selection) |ch| if (ch <= 0x20 or ch == 0x7f or ch == '/' or ch == '\\') return error.BadInterfaceName;
-        name = try .fromSlice(selection);
-    }
-    return .{ .interface = name, .preferred_address = preferred, .current = Interfaces.current, .open = multicast, .receive = receive };
+/// What the application asks of this platform's network (`Host.Network`).
+pub const network: Host.Network = .{ .advertisement = advertisement, .accepted = accepted, .networks = networks, .listen = listen };
+
+fn advertisement(interface: []const u8) !Discovery.Options {
+    if (interface.len == 0) return error.BadInterfaceName;
+    for (interface) |ch| if (ch <= 0x20 or ch == 0x7f or ch == '/' or ch == '\\') return error.BadInterfaceName;
+    return .{ .interface = try .fromSlice(interface), .current = Interfaces.current, .open = multicast, .receive = receive };
 }
 
 /// Join mDNS on the explicit local IPv4 interface, sharing UDP 5353 with Bonjour.
-pub fn multicast(io: Io, selected: Discovery.Interface) !Io.net.Socket {
+fn multicast(io: Io, selected: Discovery.Interface) !Io.net.Socket {
     const current = (try Interfaces.current(io, selected.name, selected.address)) orelse return error.InterfaceUnavailable;
     if (!current.eql(selected)) return error.InterfaceChanged;
     const fd = std.c.socket(posix.AF.INET, posix.SOCK.DGRAM, 0);
@@ -60,10 +54,9 @@ pub fn multicast(io: Io, selected: Discovery.Interface) !Io.net.Socket {
 fn receiveMetadata(socket: Io.net.Socket) !void {
     const yes: c_int = 1;
     try posix.setsockopt(socket.handle, posix.IPPROTO.IP, posix.IP.PKTINFO, std.mem.asBytes(&yes));
-    try posix.setsockopt(socket.handle, posix.IPPROTO.IP, posix.IP.RECVTTL, std.mem.asBytes(&yes));
 }
 
-pub fn receive(io: Io, socket: Io.net.Socket, bytes: []u8, timeout: Io.Timeout) !Discovery.Datagram {
+fn receive(io: Io, socket: Io.net.Socket, bytes: []u8, timeout: Io.Timeout) !Discovery.Datagram {
     var control: [128]u8 align(posix.cmsg_align) = undefined;
     var message: Io.net.IncomingMessage = .init;
     message.control = &control;
@@ -72,7 +65,6 @@ pub fn receive(io: Io, socket: Io.net.Socket, bytes: []u8, timeout: Io.Timeout) 
     if (count != 1) return error.NoDatagram;
     var result: Discovery.Datagram = .{
         .data = message.data,
-        .source = message.from,
         .truncated = message.flags.trunc,
         .control_truncated = message.flags.ctrunc,
     };
@@ -96,13 +88,6 @@ fn decodeControl(packet: *Discovery.Datagram, bytes: []const u8) !void {
                 if (info.ifindex <= 0 or packet.interface_index != null) return error.MalformedControl;
                 packet.interface_index = @intCast(info.ifindex);
                 packet.destination = @bitCast(info.addr);
-            } else if (header.type == posix.IP.TTL or header.type == posix.IP.RECVTTL) {
-                const ttl: c_int = if (data.len == 1) data[0] else if (data.len == @sizeOf(c_int))
-                    std.mem.bytesToValue(c_int, data[0..@sizeOf(c_int)])
-                else
-                    return error.MalformedControl;
-                if (ttl < 0 or ttl > 255 or packet.ttl != null) return error.MalformedControl;
-                packet.ttl = @intCast(ttl);
             }
         }
         const step = std.mem.alignForward(usize, length, posix.cmsg_align);
@@ -113,14 +98,14 @@ fn decodeControl(packet: *Discovery.Datagram, bytes: []const u8) !void {
 
 /// The networks this computer is on now: each interface that is up, can multicast and is
 /// not the loopback, once, with its first IPv4 address a device could reach.
-pub fn networks(io: Io, out: *[State.networks_most]State.Network) usize {
+fn networks(io: Io, out: *[State.networks_most]State.Network) usize {
     const list = Interfaces.snapshot(io) catch return 0;
     var count: usize = 0;
     for (list.rows[0..list.count]) |row| {
         if (!row.available or !Interfaces.validAddress(row.address)) continue;
         const name = row.name.toSlice();
-        const listed = for (out[0..count]) |network| {
-            if (std.mem.eql(u8, network.name.slice(), name)) break true;
+        const listed = for (out[0..count]) |other| {
+            if (std.mem.eql(u8, other.name.slice(), name)) break true;
         } else false;
         if (listed or count == out.len) continue;
         out[count] = .{ .name = State.Interface.of(name).?, .address = row.address };
@@ -133,7 +118,7 @@ pub fn networks(io: Io, out: *[State.networks_most]State.Network) usize {
 /// (`SO_REUSEADDR`), and a port another server listens on is refused: `SO_REUSEPORT`,
 /// which `std.Io`'s own option also sets, would let two servers share it and the system
 /// deal connections between them.
-pub fn listen(address: Io.net.IpAddress) !Io.net.Server {
+fn listen(address: Io.net.IpAddress) !Io.net.Server {
     const ip4 = switch (address) {
         .ip4 => |a| a,
         .ip6 => return error.AddressFamilyUnsupported,
@@ -168,7 +153,7 @@ pub fn listen(address: Io.net.IpAddress) !Io.net.Server {
 /// found out and let go. With no keep-alive a peer that goes without a word (a cable, a
 /// lid, a network left) holds its connection for ever. Probed after 10 s idle, every 5 s,
 /// given up after 3: about 25 s. What the system refuses is left as it was.
-pub fn accepted(stream: Io.net.Stream) void {
+fn accepted(stream: Io.net.Stream) void {
     const fd = stream.socket.handle;
     const set = struct {
         fn int(socket: posix.socket_t, level: i32, name: u32, value: c_int) void {
@@ -219,10 +204,10 @@ test "the networks found are each an interface once, never the loopback, at an a
     const t = std.testing;
     var found: [State.networks_most]State.Network = undefined;
     const count = networks(t.io, &found);
-    for (found[0..count], 0..) |network, i| {
-        try t.expect(network.name.len != 0);
-        try t.expect(Interfaces.validAddress(network.address));
-        for (found[0..i]) |earlier| try t.expect(!std.mem.eql(u8, earlier.name.slice(), network.name.slice()));
+    for (found[0..count], 0..) |one, i| {
+        try t.expect(one.name.len != 0);
+        try t.expect(Interfaces.validAddress(one.address));
+        for (found[0..i]) |earlier| try t.expect(!std.mem.eql(u8, earlier.name.slice(), one.name.slice()));
     }
 }
 
@@ -244,20 +229,16 @@ test "a port one server listens on is refused to a second, and is free again whe
     again.deinit(io);
 }
 
-test "advertise accepts an interface name and rejects invalid local addresses and names" {
+test "advertise takes an interface's name, and refuses what is none" {
     const t = std.testing;
-    const choice = try advertisement(t.io, "test0");
-    try t.expectEqualStrings("test0", choice.interface.toSlice());
-    try t.expect(choice.preferred_address == null);
-    for ([_][]const u8{ "0.0.0.0", "127.0.0.1", "224.0.0.251", "255.255.255.255" }) |address| {
-        try t.expectError(error.NotLocalUnicast, advertisement(t.io, address));
-    }
-    try t.expectError(error.BadInterfaceName, advertisement(t.io, "bad/name"));
-    try t.expectError(error.BadInterfaceName, advertisement(t.io, "bad name"));
-    try t.expectError(error.NameTooLong, advertisement(t.io, "this-interface-name-is-too-long"));
+    try t.expectEqualStrings("test0", (try advertisement("test0")).interface.toSlice());
+    try t.expectError(error.BadInterfaceName, advertisement(""));
+    try t.expectError(error.BadInterfaceName, advertisement("bad/name"));
+    try t.expectError(error.BadInterfaceName, advertisement("bad name"));
+    try t.expectError(error.NameTooLong, advertisement("this-interface-name-is-too-long"));
 }
 
-test "kernel UDP metadata retains source, destination, interface, TTL and truncation" {
+test "kernel UDP metadata retains destination, interface and truncation" {
     const t = std.testing;
     const io = t.io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -266,19 +247,17 @@ test "kernel UDP metadata retains source, destination, interface, TTL and trunca
     try receiveMetadata(listener);
     const sender = try address.bind(io, .{ .mode = .dgram });
     defer sender.close(io);
-    const ttl: c_int = 37;
-    try posix.setsockopt(sender.handle, posix.IPPROTO.IP, posix.IP.TTL, std.mem.asBytes(&ttl));
     try sender.send(io, &listener.address, "metadata");
     var bytes: [64]u8 = undefined;
     const timeout: Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(2), .clock = .awake } };
     const message = try receive(io, listener, &bytes, timeout);
     try t.expectEqualStrings("metadata", message.data);
-    try t.expectEqual(sender.address.getPort(), message.source.getPort());
     try t.expectEqual([4]u8{ 127, 0, 0, 1 }, message.destination.?);
     const list = try Interfaces.snapshot(io);
-    const name = try list.nameForAddress(.{ 127, 0, 0, 1 });
-    try t.expectEqual((try name.resolve(io)).index, message.interface_index.?);
-    try t.expectEqual(@as(?u8, 37), message.ttl);
+    const loopback = for (list.rows[0..list.count]) |row| {
+        if (std.mem.eql(u8, &row.address, &.{ 127, 0, 0, 1 })) break row.index;
+    } else return error.NoLoopback;
+    try t.expectEqual(loopback, message.interface_index.?);
     try t.expect(!message.truncated and !message.control_truncated);
     try sender.send(io, &listener.address, "too long");
     const cut = try receive(io, listener, bytes[0..2], timeout);
@@ -286,9 +265,9 @@ test "kernel UDP metadata retains source, destination, interface, TTL and trunca
 }
 
 test "ancillary bounds reject malformed records and leave missing metadata explicit" {
-    var packet: Discovery.Datagram = .{ .data = "", .source = .{ .ip4 = .loopback(1) } };
+    var packet: Discovery.Datagram = .{ .data = "" };
     try decodeControl(&packet, &.{});
-    try std.testing.expect(packet.interface_index == null and packet.destination == null and packet.ttl == null);
+    try std.testing.expect(packet.interface_index == null and packet.destination == null);
     try std.testing.expectError(error.MalformedControl, decodeControl(&packet, &.{0}));
     var header: posix.cmsghdr = std.mem.zeroes(posix.cmsghdr);
     header.len = @intCast(@sizeOf(posix.cmsghdr) - 1);

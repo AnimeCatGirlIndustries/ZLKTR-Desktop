@@ -16,11 +16,9 @@ const mdns = core.mdns;
 pub const peers = 8;
 pub const Machine = core.discovery.Discovery(.{ .peers = peers, .browse_every_s = 60 });
 pub const Announced = core.discovery.Announced;
-pub const Peer = core.discovery.Peer;
 
 pub const Options = struct {
     interface: Io.net.Interface.Name,
-    preferred_address: ?[4]u8 = null,
     current: *const fn (Io, Io.net.Interface.Name, ?[4]u8) anyerror!?Interface,
     /// Each attempt owns the returned socket. On failure the factory must close
     /// any partially configured socket before returning.
@@ -44,10 +42,8 @@ pub const Interface = struct {
 /// Payload borrows the receive buffer. Missing metadata is explicit.
 pub const Datagram = struct {
     data: []const u8,
-    source: Io.net.IpAddress,
     destination: ?[4]u8 = null,
     interface_index: ?u32 = null,
-    ttl: ?u8 = null,
     truncated: bool = false,
     control_truncated: bool = false,
 
@@ -114,12 +110,13 @@ const Sockets = struct {
 pub fn run(io: Io, announced: Announced, options: Options, sink: Report.Sink) Io.Cancelable!void {
     // The machine holds its decode storage; it lives in this task's frame for its life.
     var machine = Machine.init(announced) catch unreachable;
-    return supervise(io, &machine, options.preferred_address, Sockets{ .options = options }, sink);
+    return supervise(io, &machine, Sockets{ .options = options }, sink);
 }
 
-fn supervise(io: Io, machine: *Machine, initial_address: ?[4]u8, network: anytype, sink: Report.Sink) Io.Cancelable!void {
+fn supervise(io: Io, machine: *Machine, network: anytype, sink: Report.Sink) Io.Cancelable!void {
     var retry: Retry = .{};
-    var preferred = initial_address;
+    // the address last had: an interface with several keeps to it
+    var preferred: ?[4]u8 = null;
     while (true) {
         var stage: Stage = .selecting;
         var announced: ?i96 = null;
@@ -283,7 +280,7 @@ test "discovery retries open, send and receive failures, then withdraws before c
     var machine = try Machine.init(test_announced);
     var said: Recorder = .{};
     var fake: Fake = .{};
-    try std.testing.expectError(error.Canceled, supervise(io, &machine, null, &fake, said.sink()));
+    try std.testing.expectError(error.Canceled, supervise(io, &machine, &fake, said.sink()));
     try std.testing.expectEqual(@as(usize, 4), fake.opens);
     try std.testing.expectEqual(@as(usize, 3), fake.closes);
     try std.testing.expectEqual(@as(usize, 2), fake.goodbyes);
@@ -329,7 +326,7 @@ fn sent(bytes: []const u8) !Sent {
 
 test "discovery rejects unknown or foreign receive scope and truncated metadata" {
     const t = std.testing;
-    var packet: Datagram = .{ .data = "query", .source = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 30 }, .port = mdns.port } } };
+    var packet: Datagram = .{ .data = "query" };
     try t.expect(!packet.onInterface(test_interface));
     packet.destination = mdns.group;
     packet.interface_index = test_interface.index;
@@ -401,7 +398,7 @@ test "address changes cancel pending replies; idle link loss and rejoin rebuild 
                 self.phase = 1;
                 var w: mdns.Writer(4) = try .init(bytes, 0, 0);
                 try w.question(.{ .name = try .of(&.{ "_zlktr", "_tcp", "local" }), .type = .ptr });
-                return .{ .data = w.finish(), .source = .{ .ip4 = .loopback(mdns.port) }, .destination = mdns.group, .interface_index = self.selected[socket].index };
+                return .{ .data = w.finish(), .destination = mdns.group, .interface_index = self.selected[socket].index };
             }
             if (socket == 1) {
                 self.phase = 2;
@@ -421,7 +418,7 @@ test "address changes cancel pending replies; idle link loss and rejoin rebuild 
     var machine = try Machine.init(test_announced);
     var said: Recorder = .{};
     var fake: Fake = .{};
-    try std.testing.expectError(error.Canceled, supervise(io, &machine, test_interface.address, &fake, said.sink()));
+    try std.testing.expectError(error.Canceled, supervise(io, &machine, &fake, said.sink()));
     try std.testing.expectEqual(@as(usize, 3), fake.opens);
     try std.testing.expectEqual(fake.opens, fake.closes);
     // One announcement a socket: each attempt ends before the machine's second, a second
@@ -460,7 +457,7 @@ test "a deck's question is answered after the hold, and a deck's announcement is
         }
         fn receive(self: *@This(), _: Io, _: usize, bytes: []u8, deadline: i96) !?Datagram {
             self.receives += 1;
-            const datagram: Datagram = .{ .data = undefined, .source = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 30 }, .port = mdns.port } }, .destination = mdns.group, .interface_index = test_interface.index };
+            const datagram: Datagram = .{ .data = undefined, .destination = mdns.group, .interface_index = test_interface.index };
             switch (self.receives) {
                 1 => {
                     // a deck asks for the service, 10 ms in
@@ -500,7 +497,7 @@ test "a deck's question is answered after the hold, and a deck's announcement is
     var machine = try Machine.init(test_announced);
     var said: Recorder = .{};
     var fake: Fake = .{ .deck = &deck };
-    try t.expectError(error.Canceled, supervise(io, &machine, null, &fake, said.sink()));
+    try t.expectError(error.Canceled, supervise(io, &machine, &fake, said.sink()));
     try t.expectEqual(@as(usize, 1), fake.answers);
     try t.expect(fake.answered_at - fake.heard_at >= answer_hold_ns);
     const heard = said.device(.from(0x77)).?;

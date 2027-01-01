@@ -5,8 +5,6 @@
 const std = @import("std");
 
 const dir = "platforms/macos/";
-const project = dir ++ "ZLKTR.xcodeproj";
-const scheme = "ZLKTR";
 
 /// `libzlktr.a`: the application, Core and the bridge in one archive, with what Zig's own
 /// code needs of its runtime, so that Xcode's linker needs nothing else of Zig's.

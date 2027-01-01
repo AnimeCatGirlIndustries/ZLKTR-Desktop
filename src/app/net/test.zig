@@ -589,7 +589,7 @@ test "roots come and go while a controller is connected: each is a folder of aud
     var path: [128]u8 = undefined;
     // one converted of the root that stays, closed and held
     testing.allocator.free(try T.readPath(&remote, try std.fmt.bufPrint(&path, "{s}/Music/more/long.wav", .{audio})));
-    const stays = folder.shared.converted.heldBytes();
+    const stays = T.held(&folder.shared.converted);
     try testing.expect(stays != 0);
     for ([_][]const u8{ "Music", "More" }, [_][]const u8{ "first", "other" }) |root, wanted| {
         const got = try T.readPath(&remote, try std.fmt.bufPrint(&path, "{s}/{s}/song.wav", .{ audio, root }));
@@ -618,15 +618,15 @@ test "roots come and go while a controller is connected: each is a folder of aud
     const whole = try T.readAll(&remote, long.file, testing.allocator);
     defer testing.allocator.free(whole);
     try testing.expectEqual(long.bytes, whole.len);
-    try testing.expectEqual(2 * stays, folder.shared.converted.heldBytes());
+    try testing.expectEqual(2 * stays, T.held(&folder.shared.converted));
     try T.close(&remote, plain.file);
     try T.close(&remote, long.file);
     // and with the last of it closed, what was converted of it goes, the other root's not
     for (0..500) |_| {
-        if (folder.shared.converted.heldBytes() == stays) break;
+        if (T.held(&folder.shared.converted) == stays) break;
         try io.sleep(.fromMilliseconds(10), .awake);
     }
-    try testing.expectEqual(stays, folder.shared.converted.heldBytes());
+    try testing.expectEqual(stays, T.held(&folder.shared.converted));
 
     // the last root gone, the library is there and empty
     const old = try T.openPath(&remote, try std.fmt.bufPrint(&path, "{s}/Music/song.wav", .{audio}));
@@ -638,7 +638,7 @@ test "roots come and go while a controller is connected: each is a folder of aud
     try Listed.expect(&remote, audio, &.{"Music"});
     try T.close(&remote, old.file);
     try Listed.expect(&remote, audio, &.{"Music"});
-    try testing.expectEqual(stays, folder.shared.converted.heldBytes());
+    try testing.expectEqual(stays, T.held(&folder.shared.converted));
 }
 
 test "a root removed whose last file is closed while its conversion is being stopped lets the track go once" {
@@ -660,7 +660,7 @@ test "a root removed whose last file is closed while its conversion is being sto
     const audio = try Folder.audio(&remote, &audio_buffer);
     var path: [128]u8 = undefined;
     // nothing is held past its last close, so a close stops the conversion
-    folder.shared.converted.setLimit(0);
+    T.limit(&folder.shared.converted, 0);
     for (0..10) |i| {
         try folder.serve(io, .from(0x100 + i), "More", "more");
         const long = try T.openPath(&remote, try std.fmt.bufPrint(&path, "{s}/More/long.wav", .{audio[0 .. audio.len - "/Music".len]}));
@@ -668,10 +668,10 @@ test "a root removed whose last file is closed while its conversion is being sto
         try T.close(&remote, long.file);
     }
     for (0..500) |_| {
-        if (folder.shared.converted.heldBytes() == 0) break;
+        if (T.held(&folder.shared.converted) == 0) break;
         try io.sleep(.fromMilliseconds(10), .awake);
     }
-    try testing.expectEqual(0, folder.shared.converted.heldBytes());
+    try testing.expectEqual(0, T.held(&folder.shared.converted));
 }
 
 test "no more roots are served than there is room for, and a node on one removed is refused" {
@@ -1085,7 +1085,7 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
 
     // the listing says the served size and the source's version, with nothing converted
     const listed = try entryOf(&remote, crate, "song.wav");
-    try testing.expectEqual(@as(u64, 0), folder.shared.converted.heldBytes());
+    try testing.expectEqual(@as(u64, 0), T.held(&folder.shared.converted));
     var expected: std.ArrayList(u8) = .empty;
     defer expected.deinit(testing.allocator);
     try pageForm(source.items, listed.version, &expected);
@@ -1121,17 +1121,17 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     const again = try T.readPath(&remote, path);
     defer testing.allocator.free(again);
     try testing.expectEqualSlices(u8, expected.items, again);
-    try testing.expectEqual(@as(u64, expected.items.len), folder.shared.converted.heldBytes());
+    try testing.expectEqual(@as(u64, expected.items.len), T.held(&folder.shared.converted));
 
     // a file in the page form already is served as it is, and nothing is made of it
     try folder.tmp.dir.writeFile(io, .{ .sub_path = "made.wav", .data = expected.items });
-    const held = folder.shared.converted.heldBytes();
+    const held = T.held(&folder.shared.converted);
     try testing.expectEqual(@as(u64, expected.items.len), (try entryOf(&remote, audio, "made.wav")).bytes);
     var made_path: [96]u8 = undefined;
     const made_got = try T.readPath(&remote, try std.fmt.bufPrint(&made_path, "{s}/made.wav", .{audio}));
     defer testing.allocator.free(made_got);
     try testing.expectEqualSlices(u8, expected.items, made_got);
-    try testing.expectEqual(held, folder.shared.converted.heldBytes());
+    try testing.expectEqual(held, T.held(&folder.shared.converted));
 
     // a file already at a deck's rate, with no tags: its own samples, a zero byte under
     // each, and no chunk of tags or pictures
@@ -1233,7 +1233,7 @@ test "what a deck does not take is served as it is; a source that changes is ano
     const odd_got = try T.readPath(&remote, try std.fmt.bufPrint(&odd_path, "{s}/odd.wav", .{audio}));
     defer testing.allocator.free(odd_got);
     try testing.expectEqualSlices(u8, odd.items, odd_got);
-    try testing.expectEqual(@as(u64, 0), folder.shared.converted.heldBytes());
+    try testing.expectEqual(@as(u64, 0), T.held(&folder.shared.converted));
 
     var path_buffer: [96]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buffer, "{s}/song.wav", .{audio});
@@ -1273,9 +1273,9 @@ test "what a deck does not take is served as it is; a source that changes is ano
     defer testing.allocator.free(got_held);
     try testing.expectEqualSlices(u8, expected.items, got_held);
     try T.close(&remote, held.file);
-    try testing.expectEqual(@as(u64, expected.items.len + expected_now.items.len), folder.shared.converted.heldBytes());
+    try testing.expectEqual(@as(u64, expected.items.len + expected_now.items.len), T.held(&folder.shared.converted));
     const third = try T.openPath(&remote, path);
-    try testing.expectEqual(@as(u64, expected_now.items.len), folder.shared.converted.heldBytes());
+    try testing.expectEqual(@as(u64, expected_now.items.len), T.held(&folder.shared.converted));
     try T.close(&remote, third.file);
     try T.close(&remote, later.file);
 }
@@ -1307,39 +1307,38 @@ test "converted tracks are held up to the limit: past it the one opened longest 
     }
 
     // room for any two of them
-    folder.shared.converted.setLimit(sizes[1] + sizes[2] + 1);
+    T.limit(cache, sizes[1] + sizes[2] + 1);
     const a = try T.openPath(&remote, names_of[0]);
     const whole_a = try T.readAll(&remote, a.file, testing.allocator);
     defer testing.allocator.free(whole_a);
     const b = try T.openPath(&remote, names_of[1]);
     const whole_b = try T.readAll(&remote, b.file, testing.allocator);
     defer testing.allocator.free(whole_b);
-    try testing.expectEqual(sizes[0] + sizes[1], cache.heldBytes());
+    try testing.expectEqual(sizes[0] + sizes[1], T.held(cache));
     // both open: the third is held past the limit, and neither goes
     const c = try T.openPath(&remote, names_of[2]);
     const whole_c = try T.readAll(&remote, c.file, testing.allocator);
     defer testing.allocator.free(whole_c);
-    try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], cache.heldBytes());
+    try testing.expectEqual(sizes[0] + sizes[1] + sizes[2], T.held(cache));
     // at a close what is past the limit goes: the one just closed, the only one not open
     try T.close(&remote, a.file);
-    try testing.expectEqual(sizes[1] + sizes[2], cache.heldBytes());
+    try testing.expectEqual(sizes[1] + sizes[2], T.held(cache));
     try T.close(&remote, b.file);
     try T.close(&remote, c.file);
-    try testing.expectEqual(sizes[1] + sizes[2], cache.heldBytes());
+    try testing.expectEqual(sizes[1] + sizes[2], T.held(cache));
     // at an open that needs room, the one opened longest ago goes: `b`, and `c` stays
     const a_again = try T.openPath(&remote, names_of[0]);
-    try testing.expectEqual(sizes[0] + sizes[2], cache.heldBytes());
+    try testing.expectEqual(sizes[0] + sizes[2], T.held(cache));
     const whole_again = try T.readAll(&remote, a_again.file, testing.allocator);
     defer testing.allocator.free(whole_again);
     try testing.expectEqualSlices(u8, whole_a, whole_again);
-    // an open of one held makes it the latest: `c` is opened and closed, then with room
-    // for neither, only the open one stays
+    // with room for neither, the one closed goes and the open one stays
     const c_again = try T.openPath(&remote, names_of[2]);
+    T.limit(cache, 0);
     try T.close(&remote, c_again.file);
-    folder.shared.converted.setLimit(0);
-    try testing.expectEqual(sizes[0], cache.heldBytes());
+    try testing.expectEqual(sizes[0], T.held(cache));
     try T.close(&remote, a_again.file);
-    try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+    try testing.expectEqual(@as(u64, 0), T.held(cache));
 }
 
 test "a track nobody has open is let go while it is still being made, and a read of a conversion that failed is refused whatever was made" {
@@ -1361,7 +1360,7 @@ test "a track nobody has open is let go while it is still being made, and a read
     var head: [84]u8 = undefined;
     try testing.expectEqual(@as(?usize, 84), track.read(0, &head, &false));
     // with room for nothing, its close stops the conversion, and its bytes go
-    cache.setLimit(0);
+    T.limit(&cache, 0);
     cache.close(track);
     // (were it not stopped it would end whole, and be held: the wait ends either way. A
     // conversion that had already ended at the close is let go whole, the stop not tried:
@@ -1369,13 +1368,13 @@ test "a track nobody has open is let go while it is still being made, and a read
     cache.mutex.lockUncancelable(io);
     while (cache.tracks.items.len != 0 and cache.tracks.items[0].state != .whole) cache.changed.wait(io, &cache.mutex) catch unreachable;
     cache.mutex.unlock(io);
-    try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+    try testing.expectEqual(@as(u64, 0), T.held(&cache));
 
     // a source cut short before its conversion begins, opened with the size kept of it
     // whole: the conversion makes what is there and fails where the file ends short of
     // the size it was opened with. The read that waited and the read of what was made are
     // refused, and the size kept is forgotten
-    cache.setLimit(Converted.limit_default);
+    T.limit(&cache, Converted.limit_most);
     // (the stop forgot the size too: it is kept again)
     try testing.expectEqual(@as(?Converted.Plan, plan), try cache.plan(placeIn(tmp.dir, "long.wav"), st, null));
     try testing.expect(cache.plans.contains("00000000000000f0long.wav"));
@@ -1387,7 +1386,7 @@ test "a track nobody has open is let go while it is still being made, and a read
     try testing.expectEqual(@as(?usize, null), again.read(0, &head, &false));
     try testing.expect(!cache.plans.contains("00000000000000f0long.wav"));
     cache.close(again);
-    try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+    try testing.expectEqual(@as(u64, 0), T.held(&cache));
     const cut = try tmp.dir.openFile(io, "long.wav", .{});
     defer cut.close(io);
     try testing.expectEqual(@as(?Converted.Plan, null), try cache.plan(placeIn(tmp.dir, "long.wav"), try cut.stat(io), cut));
@@ -1438,7 +1437,7 @@ test "a source appended to or written in place between its open and its conversi
         const n = track.read(0, whole, &false);
         cache.close(track);
         try cache.workers.await(io);
-        try testing.expectEqual(@as(u64, 0), cache.heldBytes());
+        try testing.expectEqual(@as(u64, 0), T.held(&cache));
         switch (change) {
             .left, .replaced => {
                 try testing.expectEqual(@as(?usize, whole.len), n);
@@ -1937,12 +1936,12 @@ test "two opens of one fid outstanding together leave it one: what the later to 
     // once when it is no longer being made. The allocator says whether a folder was
     // kept
     try folder.shared.converted.workers.await(io);
+    T.limit(&folder.shared.converted, 0);
     conn.lock();
     host.clunk(song);
     host.clunk(audio);
     conn.unlock();
-    folder.shared.converted.setLimit(0);
-    try testing.expectEqual(@as(u64, 0), folder.shared.converted.heldBytes());
+    try testing.expectEqual(@as(u64, 0), T.held(&folder.shared.converted));
 }
 
 /// This computer as it calls another: no folder, no connection served.

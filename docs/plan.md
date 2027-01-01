@@ -63,7 +63,7 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 - Exercise headless discovery on a direct LAN, including late publication,
   lost links, re-pairing after restart and selection changes during a load.
 - Converting ahead for the prepare playlists waits for the library to supply
-  their paths. No command sets the converted tracks' limit.
+  their paths.
 - Measure load time again once a deck loads two tracks at once, and over Wi-Fi. Verify both decks
   individually, then simultaneous use. Keep physical trials separate from
   the default checks.

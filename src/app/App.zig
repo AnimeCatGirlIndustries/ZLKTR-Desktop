@@ -34,8 +34,6 @@ pub const Options = struct {
     loopback: bool = false,
     /// Where each 9P message's type, size and times are written while tracing is on.
     trace: ?*Log = null,
-    /// Tracing is on from the first connection.
-    tracing: bool = false,
     /// How many seconds pass between two looks for each root's folder; a test's own.
     look_s: u8 = 5,
 };
@@ -47,7 +45,7 @@ const Message = union(enum) {
     command: Command,
     report: Report.Report,
     /// A pairing with another device stood: its key is kept.
-    paired: struct { uid: Uid, address: Io.net.IpAddress },
+    paired: Uid,
     /// The pairing with another device is over, however it went.
     pairing_over,
     /// A line a task asks to have said.
@@ -71,7 +69,7 @@ const Message = union(enum) {
     tick,
 };
 
-/// A device the owner knows of: heard by discovery, or paired with by its address.
+/// A device the owner knows of: one discovery heard. One paired with stays when it is no longer heard.
 const Known = struct {
     uid: Uid,
     kind: core.discovery.Kind = .other,
@@ -230,9 +228,7 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     if (self.saves) self.shared.plays = .{ .io = io, .gpa = gpa, .dir = host.data };
     self.shared.accepted = host.network.accepted;
     self.shared.trace = options.trace;
-    self.shared.tracing.raw = options.tracing;
     self.shared.setName(self.kept.name.slice());
-    self.shared.converted.setLimit(@as(u64, self.kept.converted_mib) * 1024 * 1024);
     // not over a wrong line, which may be the library's own: this run's is then its alone,
     // until a person sets something
     if ((fresh or no_library) and self.saves and !wrong_line) self.keep();
@@ -379,10 +375,7 @@ fn take(self: *App, message: Message) void {
     switch (message) {
         .command => |command| self.obey(command),
         .report => |report| self.heard(report),
-        .paired => |p| {
-            self.remember(p.uid, p.address);
-            self.say("paired with {s}: its key is kept for its connection back", .{&p.uid.text()});
-        },
+        .paired => |uid| self.say("paired with {s}: its key is kept for its connection back", .{&uid.text()}),
         .pairing_over => self.pairing_outward = false,
         .say => |line| self.say("{s}", .{line.slice()}),
         .adding => |a| {
@@ -458,7 +451,7 @@ fn obey(self: *App, command: Command) void {
         },
         .pair => |p| {
             if (self.pairing_outward) return self.say("pair refused: a pairing is under way", .{});
-            const address = self.where(p.device) orelse return self.say("pair refused: no address is known for that device", .{});
+            const address = self.where(p.uid) orelse return self.say("pair refused: no address is known for that device", .{});
             self.tasks.concurrent(io, pair, .{ self, address, p.code }) catch return self.say("pair refused: no task could be started", .{});
             self.pairing_outward = true;
         },
@@ -666,9 +659,7 @@ fn listen(self: *App) void {
     defer _ = self.at(before);
     const port = self.kept.port;
     const address: Io.net.IpAddress = if (self.options.loopback) .{ .ip4 = .loopback(port) } else .{ .ip4 = .unspecified(port) };
-    // never with `std.Io`'s `reuse_address`: it lets a second server share the port
-    const listener = if (self.host.network.listen) |platform| platform(address) else address.listen(self.io, .{});
-    self.listener = listener catch |e| {
+    self.listener = self.host.network.listen(address) catch |e| {
         self.say("cannot listen on port {d}: {s}", .{ port, @errorName(e) });
         return;
     };
@@ -686,7 +677,7 @@ fn announce(self: *App, interface: ?[]const u8) void {
     self.quiet(&self.announcing);
     const name = interface orelse return;
     const listener = self.listener orelse return self.say("not announced: nothing is listening", .{});
-    const options = self.host.network.advertisement(io, name) catch |e| return self.say("cannot announce on {s}: {s}", .{ name, @errorName(e) });
+    const options = self.host.network.advertisement(name) catch |e| return self.say("cannot announce on {s}: {s}", .{ name, @errorName(e) });
     const announced: Discovery.Announced = .{
         .uid = self.shared.uid,
         .kind = .desktop,
@@ -746,7 +737,7 @@ fn keep(self: *App) void {
 fn pair(self: *App, address: Io.net.IpAddress, code: @FieldType(@FieldType(Command, "pair"), "code")) Io.Cancelable!void {
     var why: []const u8 = "";
     if (Outward.pair(&self.shared, address, &code, &why)) |uid| {
-        _ = self.hand(.{ .paired = .{ .uid = uid, .address = address } });
+        _ = self.hand(.{ .paired = uid });
     } else |e| switch (e) {
         error.Canceled => return error.Canceled,
         error.Failed => {
@@ -839,32 +830,12 @@ fn forgetUnreachable(self: *App) void {
     };
 }
 
-/// A device paired with by its address is known by it from then on.
-fn remember(self: *App, uid: Uid, address: Io.net.IpAddress) void {
-    const slot = self.slotFor(uid) orelse return;
-    var known: Known = slot.* orelse .{ .uid = uid };
-    switch (address) {
-        .ip4 => |ip4| {
-            known.address = ip4.bytes;
-            known.port = ip4.port;
-        },
-        .ip6 => {},
-    }
-    slot.* = known;
-}
-
-/// Where a device named in a command is reached.
-fn where(self: *App, device: Command.Device) ?Io.net.IpAddress {
-    switch (device) {
-        .address => |address| return address,
-        .uid => |uid| {
-            for (self.known) |slot| if (slot) |k| if (k.uid == uid) {
-                const a = k.address orelse return null;
-                return .{ .ip4 = .{ .bytes = a, .port = k.port } };
-            };
-            return null;
-        },
-    }
+/// Where a device is reached: where discovery last heard it.
+fn where(self: *App, uid: Uid) ?Io.net.IpAddress {
+    for (self.known) |slot| if (slot) |k| if (k.uid == uid) {
+        return .{ .ip4 = .{ .bytes = k.address orelse return null, .port = k.port } };
+    };
+    return null;
 }
 
 // ---- what a shell reads

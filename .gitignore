@@ -7,11 +7,6 @@ zig-pkg/
 .tmp/
 .claude/
 
-# Python tools (run with uv)
-.venv/
-__pycache__/
-*.pyc
-
 # macOS
 .DS_Store
 ._*

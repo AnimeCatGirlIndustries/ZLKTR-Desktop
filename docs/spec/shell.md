@@ -41,10 +41,10 @@ A member is added with its first caller, never before.
 |---|---|---|
 | macOS | `platforms/macos` | `zig-out/ZLKTR.app`, by Xcode |
 | macOS, with `-Dshell=headless` | `platforms/headless` | `zig-out/bin/zlktr` |
-| every other target | `platforms/headless` | `zig-out/bin/zlktr` |
+| Linux | `platforms/headless` | `zig-out/bin/zlktr` |
 
-The choice is by `target.result.os.tag`, never the build host. The macOS program is built
-on macOS alone: Xcode makes it.
+The choice is by `target.result.os.tag`, never the build host, and the build refuses any
+other target. The macOS program is built on macOS alone: Xcode makes it.
 
 ## The headless shell
 
@@ -74,7 +74,7 @@ and says as lines on standard output. It has no flags and decides nothing.
 | It is for | |
 |---|---|
 | Checks that need a real process and a real network | a controller run against this computer with nobody at a window |
-| A target with no shell of its own | the application runs there with nothing written for it |
+| Linux, which has no window here | the application runs there with nothing written for it |
 | Holding the contract honest | whatever a window can ask, a line can |
 
 ## The macOS shell
@@ -101,10 +101,10 @@ the settings and signing are in [macos.md](macos.md).
 | The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the six sections and takes the events; a section that met a write keeps what was read before and is read again at once |
 | Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes. The table of tracks is AppKit's `NSTableView`, which asks for the rows it draws and no others: the program asks the application for the window those are in, with as many rows before them as after, and draws a row empty until it is there |
 | A field being typed in | is not overwritten by what is published until the person is done with it. Return posts what was typed when it differs from what is published, each time it is pressed. Leaving the field posts it too, unless that text was posted already, and the field then shows what is published |
-| Controls | every command's control is always offered, and the application says when it cannot be done. `Pair…` alone waits for a row that has an address and for no pairing under way, which are the command's own arguments |
+| Controls | every command's control is always offered but `trace`'s, which has none, and the application says when it cannot be done. `Pair…` waits for a row that has an address and for no pairing under way, which are the command's own arguments |
 | Quitting | the program's end stops the application first, in order, and waits for it up to 5 s; then standard error says what was still waited for, and the program ends, an announcement not yet withdrawn left to expire |
 | Its files | `~/Library/Application Support/ZLKTR`, or the directory the environment's `ZLKTR_DATA` names, as for the headless shell |
-| The log | the process's standard error: the trace's lines. With `ZLKTR_TRACE` in the environment, whatever it says, the trace is on from the first connection, since the window has no control for it: `open --env ZLKTR_TRACE=1 --stderr FILE ZLKTR.app`, with a FILE that is not there yet |
+| The log | the process's standard error: the trace's lines |
 
 The window has two parts, This Computer and Tracks, and opens at the one last shown. This
 Computer has three panes one above another, each with a divider to move: this computer, which
@@ -138,7 +138,7 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 |---|
 | The Swift window has been used against the unit by a person, who paired with the controller and loaded tracks from this computer. No test repeats that |
 | One test draws a part of the window, the table of tracks; for the rest they stop at the `Engine` |
-| The window has no field for the port: it is set in `desktop.conf` |
+| The window has no field for the port, which is set in `desktop.conf`, and no control for the trace: a control for it is a feature to come |
 | The headless shell has been run as a process by the umbrella's `tools/test desktop-deck` only, against a deck's own programs. It has not been run against a controller (the window has), and no packet it sent on a network has been seen ([net.md](net.md)) |
 | No test here ends the process by SIGINT or SIGTERM. The umbrella's `tools/test desktop-deck` ends it by SIGTERM, on Linux |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |

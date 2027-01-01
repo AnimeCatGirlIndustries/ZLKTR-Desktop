@@ -32,27 +32,13 @@ pub const Command = union(enum) {
     port: u16,
     /// `announce INTERFACE`, or `announce` alone for none: where discovery runs.
     announce: ?State.Interface,
-    /// `pair DEVICE DIGITS`: pair with a device as its client, by the code it shows.
-    pair: struct { device: Device, code: [code_digits]u8 },
+    /// `pair UID DIGITS`: pair with a device heard as its client, by the code it shows.
+    pair: struct { uid: Uid, code: [code_digits]u8 },
     /// `trace on` or `trace off`: each 9P message's type, size and times, to the log.
     trace: bool,
 
     /// The longest line a command takes, without its newline: an `add` of the longest path.
     pub const line_most = "add ".len + State.Path.max;
-
-    /// A device named by its uid (16 hex digits), or by where it is (`ADDRESS:PORT`).
-    pub const Device = union(enum) {
-        uid: Uid,
-        address: std.Io.net.IpAddress,
-
-        fn parse(text: []const u8) ?Device {
-            if (Uid.parse(text)) |uid| return .{ .uid = uid };
-            const colon = std.mem.lastIndexOfScalar(u8, text, ':') orelse return null;
-            const port = std.fmt.parseInt(u16, text[colon + 1 ..], 10) catch return null;
-            if (port == 0) return null;
-            return .{ .address = std.Io.net.IpAddress.parse(text[0..colon], port) catch return null };
-        }
-    };
 
     pub const ParseError = error{
         /// No such command.
@@ -124,7 +110,7 @@ pub const Command = union(enum) {
             const target, const digits = two(rest) orelse return error.Missing;
             if (digits.len != code_digits) return error.Wrong;
             for (digits) |c| if (c < '0' or c > '9') return error.Wrong;
-            return .{ .pair = .{ .device = Device.parse(target) orelse return error.Wrong, .code = digits[0..code_digits].* } };
+            return .{ .pair = .{ .uid = Uid.parse(target) orelse return error.Wrong, .code = digits[0..code_digits].* } };
         }
         if (eql(word, "trace")) {
             if (eql(rest, "on")) return .{ .trace = true };
@@ -162,11 +148,9 @@ test "each command's line" {
     try t.expect((try Command.parse("trace on")).trace);
     try t.expect(!(try Command.parse("trace off")).trace);
 
-    const by_uid = (try Command.parse("pair 00000000000000a7 004217")).pair;
-    try t.expectEqual(Uid.from(0xa7), by_uid.device.uid);
-    try t.expectEqualStrings("004217", &by_uid.code);
-    const by_address = (try Command.parse("pair 192.0.2.30:564 123456")).pair;
-    try t.expectEqual(@as(u16, 564), by_address.device.address.getPort());
+    const pair = (try Command.parse("pair 00000000000000a7 004217")).pair;
+    try t.expectEqual(Uid.from(0xa7), pair.uid);
+    try t.expectEqualStrings("004217", &pair.code);
 }
 
 test "the longest line is a command, and a byte more of path is refused as too long" {
@@ -185,17 +169,16 @@ test "a line that is no command says why" {
     try t.expectError(error.Missing, Command.parse("remove"));
     try t.expectError(error.Wrong, Command.parse("remove /Music"));
     try t.expectError(error.Wrong, Command.parse("name bad\x01name"));
-    try t.expectError(error.Missing, Command.parse("pair 192.0.2.30:564"));
-    try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:564 12345"));
-    try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:564 12345a"));
+    try t.expectError(error.Missing, Command.parse("pair 00000000000000a7"));
+    try t.expectError(error.Wrong, Command.parse("pair 00000000000000a7 12345"));
+    try t.expectError(error.Wrong, Command.parse("pair 00000000000000a7 12345a"));
     try t.expectError(error.Wrong, Command.parse("pair nowhere 123456"));
     // a uid is sixteen hexadecimal digits and nothing else (core.ids.Uid.parse)
     try t.expectError(error.Wrong, Command.parse("pair 0000000_000000a7 123456"));
     try t.expectError(error.Wrong, Command.parse("pair +0000000000000a7 123456"));
     try t.expectError(error.Wrong, Command.parse("pair -0000000000000a7 123456"));
     try t.expectError(error.Wrong, Command.parse("pair 000000000000000a7 123456"));
-    try t.expectEqual(Uid.from(0xa7), (try Command.parse("pair 00000000000000A7 123456")).pair.device.uid);
-    try t.expectError(error.Wrong, Command.parse("pair 192.0.2.30:0 123456"));
+    try t.expectEqual(Uid.from(0xa7), (try Command.parse("pair 00000000000000A7 123456")).pair.uid);
     try t.expectError(error.Wrong, Command.parse("port many"));
     try t.expectError(error.Missing, Command.parse("sort"));
     try t.expectError(error.Wrong, Command.parse("sort colour"));

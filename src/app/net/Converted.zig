@@ -22,8 +22,8 @@ const Column = core.model.waveform.Column;
 
 const Cache = @This();
 
-/// The most held when nothing sets it: about twelve tracks of ten minutes.
-pub const limit_default: u64 = 2 * 1024 * 1024 * 1024;
+/// The most held: about twelve tracks of ten minutes.
+pub const limit_most: u64 = 2 * 1024 * 1024 * 1024;
 /// Sizes kept, by place; past it all are let go and read again when asked.
 const plans_most = 16 * 1024;
 
@@ -33,7 +33,8 @@ gpa: std.mem.Allocator,
 mutex: Io.Mutex = .init,
 /// A track made more bytes, ended or failed.
 changed: Io.Condition = .init,
-limit: u64 = limit_default,
+/// `limit_most`; a test's own.
+limit: u64 = limit_most,
 /// The bytes of every track held.
 held: u64 = 0,
 /// Counts opens: a track's `used` is the count at its last.
@@ -358,21 +359,6 @@ pub fn giveUp(self: *Cache, given_up: *bool) void {
     given_up.* = true;
     self.mutex.unlock(self.io);
     self.changed.broadcast(self.io);
-}
-
-/// The most held from now on; tracks past it go as `open` needs room.
-pub fn setLimit(self: *Cache, bytes: u64) void {
-    self.mutex.lockUncancelable(self.io);
-    defer self.mutex.unlock(self.io);
-    self.limit = bytes;
-    self.makeRoom(0);
-}
-
-/// The bytes held now.
-pub fn heldBytes(self: *Cache) u64 {
-    self.mutex.lockUncancelable(self.io);
-    defer self.mutex.unlock(self.io);
-    return self.held;
 }
 
 /// Every conversion ended and waited for, every track and size let go. No fid holds a

@@ -9,6 +9,7 @@ const Host = @import("Host.zig");
 const Store = @import("Store.zig");
 const Discovery = @import("net/Discovery.zig");
 const Remote = @import("net/Remote.zig");
+const Report = @import("net/Report.zig");
 const Wire = @import("net/Wire.zig");
 const T = @import("net/testing.zig");
 
@@ -138,6 +139,14 @@ const Shell = struct {
         return error.NeverSaid;
     }
 
+    /// A controller heard on this computer at a port, as discovery tells of one.
+    fn hearController(self: *Shell, port: u16) !void {
+        var table: Report.Devices = @splat(null);
+        table[0] = .{ .uid = controller_uid, .kind = .deck, .address4 = .{ 127, 0, 0, 1 }, .port = port, .until_ns = 0 };
+        self.app.shared.sink.tell(.{ .devices = table });
+        try self.hear("heard deck \"\" 00000000000012ab at 127.0.0.1:");
+    }
+
     /// The text after `before` on the first line that holds it, up to the line's end or
     /// the next space.
     fn word(self: *Shell, before: []const u8) []const u8 {
@@ -147,7 +156,7 @@ const Shell = struct {
     }
 };
 
-fn noDiscovery(_: Io, _: []const u8) anyerror!Discovery.Options {
+fn noDiscovery(_: []const u8) anyerror!Discovery.Options {
     return error.NoDiscoveryInThisTest;
 }
 
@@ -160,7 +169,23 @@ fn oneNetwork(_: Io, out: *[State.networks_most]State.Network) usize {
     return 1;
 }
 
-const quiet: Host.Network = .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = null };
+/// Any free port of the loopback, by `std.Io`'s own listener.
+fn plainListener(address: Io.net.IpAddress) anyerror!Io.net.Server {
+    return address.listen(testing.io, .{});
+}
+
+fn asItIs(_: Io.net.Stream) void {}
+
+/// A network with nothing on it, but for what a test gives.
+fn networkOf(with: struct {
+    advertisement: @FieldType(Host.Network, "advertisement") = noDiscovery,
+    networks: @FieldType(Host.Network, "networks") = noNetworks,
+    listen: @FieldType(Host.Network, "listen") = plainListener,
+}) Host.Network {
+    return .{ .advertisement = with.advertisement, .accepted = asItIs, .networks = with.networks, .listen = with.listen };
+}
+
+const quiet = networkOf(.{});
 
 fn connect(io: Io, port: u16) !Io.net.Stream {
     return Io.net.IpAddress.connect(&.{ .ip4 = .loopback(port) }, io, .{ .mode = .stream });
@@ -425,7 +450,7 @@ fn noListener(_: Io.net.IpAddress) anyerror!Io.net.Server {
 test "settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device" {
     const io = testing.io;
     // without the settings the port is the default one, which a test must not take
-    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = oneNetwork, .listen = noListener });
+    var shell = try Shell.make(io, networkOf(.{ .networks = oneNetwork, .listen = noListener }));
     defer shell.close();
     const settings = "uid = 0123456789abcdef\nname = Studio Mac\nport = 0\ninterface =\n";
     // more than the store reads: a refusal that needs no permission taken away, which a
@@ -474,7 +499,7 @@ test "a second copy with the same files is another device and keeps nothing, and
     try shell.hear("name is \"First\"");
 
     // without the settings its port is the default one, which a test must not take
-    var second: Shell = .{ .io = io, .data = shell.data, .network = .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = noListener } };
+    var second: Shell = .{ .io = io, .data = shell.data, .network = networkOf(.{ .listen = noListener }) };
     defer {
         if (second.active) second.stop();
         second.said.deinit(testing.allocator);
@@ -517,7 +542,7 @@ test "where there is no lock to be had the run says why, and keeps what is set" 
 
 test "settings with no uid are left as they are, and how to get out of it is said whole" {
     const io = testing.io;
-    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = noListener });
+    var shell = try Shell.make(io, networkOf(.{ .listen = noListener }));
     defer shell.close();
     const settings = "name = Studio Mac\nport = 0\n";
     try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
@@ -585,7 +610,7 @@ test "a save that fails is said and published until one succeeds, and a folder i
 
 test "settings with wrong lines keep what the others set and go on being kept: each is named, and is a comment in the next that are kept" {
     const io = testing.io;
-    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = oneNetwork, .listen = null });
+    var shell = try Shell.make(io, networkOf(.{ .networks = oneNetwork }));
     defer shell.close();
     var music = Music.make();
     defer music.tmp.cleanup();
@@ -649,7 +674,7 @@ test "told to stop while it is busy, the application first keeps what it was kee
     listen_reached = .unset;
     listen_go = .unset;
     // on its one network the application keeps that choice right after it has listened
-    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = oneNetwork, .listen = heldListener });
+    var shell = try Shell.make(io, networkOf(.{ .networks = oneNetwork, .listen = heldListener }));
     defer shell.close();
     try shell.start();
     listen_reached.waitUncancelable(io);
@@ -677,7 +702,7 @@ test "commands posted before a stop are carried out, though the stop meets the m
     const io = testing.io;
     listen_reached = .unset;
     listen_go = .unset;
-    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = heldListener });
+    var shell = try Shell.make(io, networkOf(.{ .listen = heldListener }));
     defer shell.close();
     try shell.start();
     listen_reached.waitUncancelable(io);
@@ -703,7 +728,7 @@ test "a stop waits so long and no longer for what does not answer, and says what
     const io = testing.io;
     listen_reached = .unset;
     listen_go = .unset;
-    var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = heldListener });
+    var shell = try Shell.make(io, networkOf(.{ .listen = heldListener }));
     defer shell.close();
     try shell.start();
     listen_reached.waitUncancelable(io);
@@ -774,7 +799,7 @@ fn unusedReceive(_: Io, _: Io.net.Socket, _: []u8, _: Io.Timeout) !Discovery.Dat
     return error.UnexpectedReceive;
 }
 
-fn failingAdvertisement(_: Io, interface: []const u8) anyerror!Discovery.Options {
+fn failingAdvertisement(interface: []const u8) anyerror!Discovery.Options {
     return .{ .interface = try .fromSlice(interface), .current = currentTestInterface, .open = failingDiscovery, .receive = unusedReceive };
 }
 
@@ -846,7 +871,7 @@ const Air = struct {
         return .{ .name = name, .index = 7, .address = .{ 192, 0, 2, 20 } };
     }
 
-    fn advertisement(_: Io, interface: []const u8) anyerror!Discovery.Options {
+    fn advertisement(interface: []const u8) anyerror!Discovery.Options {
         return .{ .interface = try .fromSlice(interface), .current = current, .open = open, .receive = receive };
     }
 };
@@ -854,7 +879,7 @@ const Air = struct {
 test "a deck hears the uid and port that the application answers with, also after the port has changed, and that it is gone when discovery is turned off" {
     try Air.quiet();
     const io = Air.io();
-    var shell = try Shell.make(io, .{ .advertisement = Air.advertisement, .accepted = null, .networks = noNetworks, .listen = null });
+    var shell = try Shell.make(io, networkOf(.{ .advertisement = Air.advertisement }));
     defer shell.close();
     try shell.start();
     try shell.hear("listening on port ");
@@ -896,7 +921,7 @@ fn connectionsAre(shell: *Shell, n: u32) !void {
 
 test "the application pairs with a controller, which then resumes into it and reads while discovery fails" {
     const io = testing.io;
-    var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null, .networks = noNetworks, .listen = null });
+    var shell = try Shell.make(io, networkOf(.{ .advertisement = failingAdvertisement }));
     defer shell.close();
     var music = Music.make();
     defer music.tmp.cleanup();
@@ -923,17 +948,18 @@ test "the application pairs with a controller, which then resumes into it and re
     try shell.post("announce test0");
     try shell.hear("discovery unavailable (opening: TestDiscoveryUnavailable); again in 1 s");
 
-    // pairing outward, by the controller's address and the digits it shows
+    // pairing outward, where the controller is heard, by the digits it shows
     const code = ninep.pairing.codeFrom(code_random);
     const controller_port = listener.socket.address.getPort();
-    try shell.post(try std.fmt.bufPrint(&line_buffer, "pair 127.0.0.1:{d} {s}", .{ controller_port, &code }));
+    try shell.hearController(controller_port);
+    try shell.post(try std.fmt.bufPrint(&line_buffer, "pair 00000000000012ab {s}", .{&code}));
     try shell.hear("paired with 00000000000012ab");
     const session = host.pairs.kept[0] orelse return error.NoRetainedSession;
     var table: [State.devices_most]State.Device = undefined;
     const known = shell.devices(&table);
     try testing.expectEqual(@as(usize, 1), known.len);
     try testing.expectEqual(controller_uid.value(), known[0].uid);
-    try testing.expect(known[0].paired and !known[0].heard);
+    try testing.expect(known[0].paired and known[0].heard);
     try testing.expectEqual(controller_port, known[0].port);
 
     // the controller connects back: a key the application does not hold is refused
@@ -983,7 +1009,7 @@ test "the application pairs with a controller, which then resumes into it and re
 
 test "with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off" {
     const io = testing.io;
-    var shell = try Shell.make(io, .{ .advertisement = failingAdvertisement, .accepted = null, .networks = oneNetwork, .listen = null });
+    var shell = try Shell.make(io, networkOf(.{ .advertisement = failingAdvertisement, .networks = oneNetwork }));
     defer shell.close();
     discovery_opens.store(0, .release);
 
@@ -1028,8 +1054,10 @@ test "a pairing is published while it is under way; with a device that closes or
     try shell.hear("listening on port ");
     var listener = try Io.net.IpAddress.listen(&.{ .ip4 = .loopback(0) }, io, .{});
     defer listener.deinit(io);
-    var line_buffer: [64]u8 = undefined;
-    const line = try std.fmt.bufPrint(&line_buffer, "pair 127.0.0.1:{d} 123456", .{listener.socket.address.getPort()});
+    const line = "pair 00000000000012ab 123456";
+    try shell.post(line);
+    try shell.hear("pair refused: no address is known for that device");
+    try shell.hearController(listener.socket.address.getPort());
 
     // under way until the device closes: it is given the time a person's pairing is
     try shell.post(line);

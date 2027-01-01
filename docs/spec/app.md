@@ -59,13 +59,12 @@ reads, the window the ones it makes from what the person did.
 | `sort COLUMN`, `sort COLUMN down` | the order of the files: `title`, `artist`, `album`, `tempo`, `rating`, `length`, `format`, `rate`, `bits`, `file` or `folder` |
 | `rows N` | the files published are those from the one at `N` on, the first being 0. None are until a shell asks |
 | `port N` | the TCP port served on; 0 for any free one. Serving and discovery are started again on it |
-| `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name or one of its addresses; alone, discovery stops. Either is kept as the person's choice |
-| `pair DEVICE DIGITS` | pairs with a device as its client, by the six digits it shows, and keeps the key for its connection back. One pairing at a time |
+| `announce INTERFACE`, or `announce` | the interface discovery runs on, by its name; alone, discovery stops. Either is kept as the person's choice |
+| `pair UID DIGITS` | pairs with a device as its client, reached where discovery heard it, by the six digits it shows, and keeps the key for its connection back. One pairing at a time |
 | `trace on`, `trace off` | each 9P message's type, size and times, a line each on the process's log, for connections accepted from then on ([net.md](net.md#the-trace)) |
 
-`DEVICE` is a uid as Core reads one (`core.ids.Uid.parse`: exactly sixteen hexadecimal
-digits in either case, no sign and no separator), or `ADDRESS:PORT`. `pair` takes either: a
-uid is reached where discovery heard it.
+`UID` and `ROOT` are uids as Core reads one (`core.ids.Uid.parse`): exactly sixteen hexadecimal
+digits in either case, no sign and no separator.
 
 `FOLDER` is up to 1,024 bytes. A longer one is refused: `the path given is longer than one may be`. `Command.line_most` is the longest line there is, and the headless shell refuses one that is two or more bytes longer as a line, before it is read as a command.
 
@@ -129,7 +128,6 @@ first line is passed over, and the next save leaves it out.
 | `library`, the uid of this computer's one library, drawn at the first start that finds none: the library's own, so it can go with the library to another computer | |
 | `name`, `port` (5640 until set), each root, `interface`: where discovery runs, or empty for off | |
 | a play another device reports of a file served, in a file of its own, `plays.log` ([net.md](net.md#plays)) | |
-| `converted_mib`: the most memory converted tracks are held in ([net.md](net.md#converted-files)), in MiB; 2048 until set, and written only when it is not. No command sets it: it is read at a start | a converted track |
 
 No file is a first run: the defaults, and a uid drawn. The application starts with any file:
 

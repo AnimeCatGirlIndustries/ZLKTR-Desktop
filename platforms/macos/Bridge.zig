@@ -69,8 +69,8 @@ export fn zl_open(data: [*c]const u8, len: usize, loopback: bool, wake: c.ZlWake
         .context = self,
         .wake = Running.woke,
         .data = self.data,
-        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted, .networks = platform_network.networks, .listen = platform_network.listen },
-    }, .{ .loopback = loopback, .trace = &self.log, .tracing = std.c.getenv("ZLKTR_TRACE") != null });
+        .network = platform_network.network,
+    }, .{ .loopback = loopback, .trace = &self.log });
     self.owner = io.concurrent(app.App.run, .{&self.application}) catch {
         // its run, which would let go of its files at its end, never began
         if (self.application.held) |held| held.close(io);

@@ -24,7 +24,7 @@ Source: `src/app/net/`, `platforms/posix/`. Started and stopped by the applicati
 | `Report.zig` | what these tasks tell whoever started them: a connection accepted or closed, a client attached, discovery's standing, the devices heard, a play that could not be kept, lines of the log that are no play |
 | `Log.zig` | whole lines from concurrent tasks: [the trace](#the-trace) |
 | `testing.zig` | the tests' own: a controller's side of a pairing, a sink that keeps every report, and a file opened, read whole or closed over a `Remote` |
-| `platforms/posix/Network.zig` | what `std.Io` does not carry: the multicast socket's options, a datagram's interface, destination and TTL, an accepted socket's keep-alive, signals |
+| `platforms/posix/Network.zig` | what `std.Io` does not carry: the multicast socket's options, a datagram's interface and destination, an accepted socket's keep-alive, signals |
 | `platforms/posix/Interfaces.zig` | a snapshot of the local interfaces, and the choice of one by name |
 
 ## Serving
@@ -126,7 +126,7 @@ converted, its size and every byte written of it are core's (`audio.form_file`);
 | When it is converted | at its open: one task a track, front to back, into memory of the file's whole size. Not at a stat or a listing: a browsed folder converts nothing |
 | A read | waits until the bytes it asks are made, then is answered from memory. Reads are answered in the order their bytes are made: a read of the file's end waits for the whole conversion. A conversion fails when the source is cut short or not decoded, when its header, tags or pictures are no longer what its size was worked out from, or when its inode, size or modification time at the end are not those at its open. Every read of it from then on is refused `read_failed`, whatever had been made; the track is let go at its last close and the next open converts again |
 | One conversion a source | a second open of the same path, while the source is unchanged, reads the same track. A source changed between two opens is another track; an open whose conversion had ended keeps the bytes it opened, and the old track goes at the first open of the path after its last close |
-| What is held | converted tracks stay in memory after their close, up to a limit: 2 GiB until set, `converted_mib` in `desktop.conf` ([app.md](app.md)). An open that would pass it, a close that leaves more than it held, and a smaller limit set each let go first the track opened longest ago, never one that is open: with enough tracks open at once more than the limit is held. A track still being made that nobody has open goes the same way: its conversion stops at the next piece it makes, and its bytes go then |
+| What is held | converted tracks stay in memory after their close, up to 2 GiB (`Converted.limit_most`). An open that would pass it and a close that leaves more than it held each let go first the track opened longest ago, never one that is open: with enough tracks open at once more than the limit is held. A track still being made that nobody has open goes the same way: its conversion stops at the next piece it makes, and its bytes go then |
 | A root served no longer | once nothing of it is open, its converted tracks and the sizes kept of its files go; the other roots' stay. Where something of it is open still when it is served again, as a disk that came back, they stay |
 
 How long a conversion takes, read on 2026-12-27, one to four runs a row: an M1 of 8 processors with other work

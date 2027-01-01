@@ -16,12 +16,12 @@ network: Network,
 
 pub const Network = struct {
     /// Discovery's sockets and interface facts for an interface named by a person.
-    advertisement: *const fn (io: Io, interface: []const u8) anyerror!Discovery.Options,
+    advertisement: *const fn (interface: []const u8) anyerror!Discovery.Options,
     /// The options of a connection just accepted.
-    accepted: ?*const fn (stream: Io.net.Stream) void,
+    accepted: *const fn (stream: Io.net.Stream) void,
     /// The networks this computer is on now, into `out`: how many.
     networks: *const fn (io: Io, out: *[State.networks_most]State.Network) usize,
-    /// A TCP listener at an address, refused when another server holds its port; null
-    /// where `std.Io`'s own listener is to be used.
-    listen: ?*const fn (address: Io.net.IpAddress) anyerror!Io.net.Server,
+    /// A TCP listener at an address, refused when another server holds its port: never with
+    /// `std.Io`'s `reuse_address`, which lets a second server share the port.
+    listen: *const fn (address: Io.net.IpAddress) anyerror!Io.net.Server,
 };

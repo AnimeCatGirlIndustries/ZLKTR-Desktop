@@ -18,18 +18,6 @@ pub const Snapshot = struct {
     rows: [rows_most]Row = undefined,
     count: usize = 0,
 
-    pub fn nameForAddress(self: *const Snapshot, address: [4]u8) !Io.net.Interface.Name {
-        var found: ?Row = null;
-        for (self.rows[0..self.count]) |row| {
-            if (!std.mem.eql(u8, &row.address, &address)) continue;
-            if (found) |old| {
-                if (old.index != row.index or !std.mem.eql(u8, old.name.toSlice(), row.name.toSlice())) return error.AmbiguousInterface;
-            }
-            found = row;
-        }
-        return (found orelse return error.AddressNotAssigned).name;
-    }
-
     pub fn select(self: *const Snapshot, name: Io.net.Interface.Name, preferred: ?[4]u8) !?Discovery.Interface {
         var one: ?Row = null;
         var matching: ?Row = null;
@@ -140,8 +128,6 @@ test "interface selection follows one name, retains a preferred address and refu
     try t.expectEqual(list.rows[1].address, (try list.select(name, first.address)).?.address);
     list.rows[1].name = .fromSliceUnchecked("other0");
     try t.expect((try list.select(name, first.address)) == null);
-    list.rows[1].address = first.address;
-    try t.expectError(error.AmbiguousInterface, list.nameForAddress(first.address));
 }
 
 test "kernel interface snapshot has bounded, usable names and indexes" {

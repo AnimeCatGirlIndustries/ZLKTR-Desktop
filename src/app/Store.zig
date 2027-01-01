@@ -1,7 +1,6 @@
 //! What the application keeps between runs, in one text file in the directory its host
-//! gives: this computer's uid, its name, the port, the folders served, the interface
-//! announced and the memory converted tracks may take (docs/spec/app.md, What is kept
-//! between runs). The file's form is Core's (`config_file.Lines`): one `key = value` a line,
+//! gives: this computer's uid, its name, the port, the folders served and the interface
+//! announced (docs/spec/app.md, What is kept between runs). The file's form is Core's (`config_file.Lines`): one `key = value` a line,
 //! `#` at a line's start a comment. A pairing key is never kept.
 const std = @import("std");
 const Io = std.Io;
@@ -21,8 +20,6 @@ const bytes_most = core.config_file.max_bytes;
 
 pub const default_name = "zlktr desktop";
 pub const default_port: u16 = core.constants.ninep.port;
-/// The most memory converted tracks are held in, in MiB (docs/spec/net.md, Converted files).
-pub const default_converted_mib: u32 = @import("net/Converted.zig").limit_default / (1024 * 1024);
 
 /// A folder a person added.
 pub const Root = struct {
@@ -49,9 +46,6 @@ pub const Kept = struct {
     /// A person, or the first run, has said where discovery runs or that it does not, or a
     /// wrong line may have: until then the application may choose.
     interface_chosen: bool = false,
-    /// The most memory converted tracks are held in, in MiB. Written to the file only when
-    /// it is not the default.
-    converted_mib: u32 = default_converted_mib,
     /// The file's comments and its wrong lines, each a comment, as a save writes them after the
     /// settings: what a person wrote there is theirs to read and correct.
     aside: Aside = .{},
@@ -88,7 +82,6 @@ pub const Kept = struct {
         fullest.port = std.math.maxInt(u16);
         fullest.interface = .{ .len = State.Interface.max, .bytes = @splat('i') };
         fullest.interface_chosen = true;
-        fullest.converted_mib = std.math.maxInt(u32);
         var buffer: [bytes_most]u8 = undefined;
         if (format(&fullest, &buffer) != null) return true;
         self.remove(self.roots_len - 1);
@@ -156,7 +149,7 @@ pub fn load(io: Io, dir: Io.Dir) LoadError!Loaded {
     return if (loaded.kept.uid == null) error.NoUid else loaded;
 }
 
-const Key = enum { uid, library, name, port, interface, converted_mib };
+const Key = enum { uid, library, name, port, interface };
 
 /// The settings a file has given so far.
 const Given = struct {
@@ -207,7 +200,6 @@ fn set(kept: *Kept, given: *Given, line: Lines.Line) ?Why {
             kept.interface = if (text.len == 0) null else value.interface(text) orelse return .wrong_value;
             kept.interface_chosen = true;
         },
-        .converted_mib => kept.converted_mib = value.number(u32, text) orelse return .wrong_value,
     }
     given.keys.insert(key);
     return null;
@@ -251,7 +243,6 @@ fn write(kept: *const Kept, w: *Io.Writer) Io.Writer.Error!void {
     if (kept.library) |library| try w.print("library = {s}\n", .{&library.text()});
     try w.print("name = {s}\nport = {d}\n", .{ kept.name.slice(), kept.port });
     if (kept.interface_chosen) try w.print("interface = {s}\n", .{if (kept.interface) |interface| interface.slice() else ""});
-    if (kept.converted_mib != default_converted_mib) try w.print("converted_mib = {d}\n", .{kept.converted_mib});
     for (kept.list()) |*root| {
         const uid = root.uid.text();
         try w.print("root.{s} = {s}\nname.{s} = {s}\n", .{ &uid, root.path.slice(), &uid, root.name.slice() });
@@ -284,7 +275,6 @@ test "what is saved is what is loaded" {
     try t.expect(fresh.uid == null and fresh.roots_len == 0 and fresh.interface == null and !fresh.interface_chosen);
     try t.expectEqualStrings(default_name, fresh.name.slice());
     try t.expectEqual(default_port, fresh.port);
-    try t.expectEqual(@as(u32, 2048), fresh.converted_mib);
 
     var kept: Kept = .{
         .uid = .from(0x0123_4567_89ab_cdef),
@@ -293,7 +283,6 @@ test "what is saved is what is loaded" {
         .port = 5700,
         .interface = State.Interface.of("en0").?,
         .interface_chosen = true,
-        .converted_mib = 512,
     };
     // two folders of one name; and the first of them removed leaves the second's as it was
     for ([_][]const u8{ "/Old", "/Music/C# = 2026", "/More/C# = 2026", "/Música/Ångström 音楽", "/a\rb", "/#", "/=" }, 1..) |path, uid| try t.expect(kept.add(.from(uid), State.Path.of(path).?));
@@ -314,7 +303,6 @@ test "what is saved is what is loaded" {
     try save(t.io, tmp.dir, &later);
     try t.expectEqualDeep(later, (try load(t.io, tmp.dir)).kept);
     try t.expectEqualStrings("en0", again.interface.?.slice());
-    try t.expectEqual(@as(u32, 512), again.converted_mib);
 
     // discovery chosen off is kept as chosen: the application does not choose again
     var off = kept;
@@ -366,7 +354,6 @@ test "a wrong line changes nothing and is named with why, the others are used, a
         .{ .line = "port = 5640 # the usual one", .why = .wrong_value },
         .{ .line = "interface = longer than any name", .why = .wrong_value },
         .{ .line = "root.00000000000000b1 = /" ++ @as([State.Path.max]u8, @splat('p')), .why = .wrong_value },
-        .{ .line = "converted_mib = lots", .why = .wrong_value },
         .{ .line = "uid = 00000000000000a7", .why = .given_twice },
         .{ .line = "library = a7", .why = .wrong_value },
         .{ .line = "root.a7 = /Music", .why = .unknown_setting },
@@ -470,7 +457,6 @@ test "folders are kept as long as they fit the file, and one that does not is no
     kept.port = std.math.maxInt(u16);
     kept.interface = State.Interface.of(&@as([State.Interface.max]u8, @splat('i'))).?;
     kept.interface_chosen = true;
-    kept.converted_mib = std.math.maxInt(u32);
     const loaded = parse(format(&kept, &buffer).?);
     try t.expectEqual(0, loaded.wrong_len);
     try t.expectEqualDeep(kept, loaded.kept);

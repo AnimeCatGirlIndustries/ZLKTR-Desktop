@@ -22,7 +22,7 @@ pub const Report = union(enum) {
     plays: Plays.Said,
 };
 
-pub const Devices = [Discovery.peers]?Discovery.Peer;
+pub const Devices = [Discovery.peers]?core.discovery.Peer;
 
 pub const Standing = union(enum) {
     /// Announced on this interface, at this address.

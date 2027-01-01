@@ -69,7 +69,7 @@ pub fn host(self: *Shell) app.Host {
         .context = self,
         .wake = wake,
         .data = self.data,
-        .network = .{ .advertisement = platform_network.advertisement, .accepted = platform_network.accepted, .networks = platform_network.networks, .listen = platform_network.listen },
+        .network = platform_network.network,
     };
 }
 

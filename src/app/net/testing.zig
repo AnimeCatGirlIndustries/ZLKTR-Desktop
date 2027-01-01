@@ -8,6 +8,7 @@ const Remote = @import("Remote.zig");
 const Server = @import("Server.zig");
 const Report = @import("Report.zig");
 const Discovery = @import("Discovery.zig");
+const Converted = @import("Converted.zig");
 
 const ninep = core.ninep;
 const p = ninep.protocol;
@@ -50,6 +51,20 @@ pub fn readPath(remote: *Remote, path: []const u8) Remote.Error![]u8 {
     errdefer gpa.free(bytes);
     try close(remote, opened.file);
     return bytes;
+}
+
+/// The most `cache` holds from now on: what is past it goes at the next open or close.
+pub fn limit(cache: *Converted, bytes: u64) void {
+    cache.mutex.lockUncancelable(cache.io);
+    defer cache.mutex.unlock(cache.io);
+    cache.limit = bytes;
+}
+
+/// The bytes `cache` holds now.
+pub fn held(cache: *Converted) u64 {
+    cache.mutex.lockUncancelable(cache.io);
+    defer cache.mutex.unlock(cache.io);
+    return cache.held;
 }
 
 /// Every report kept, in order.
@@ -96,7 +111,7 @@ pub const Recorder = struct {
 
     /// A device as a report of the devices heard first gave it; null when none did. (The
     /// last report of an attempt that ended is of none: its devices are let go.)
-    pub fn device(self: *Recorder, uid: Uid) ?Discovery.Peer {
+    pub fn device(self: *Recorder, uid: Uid) ?core.discovery.Peer {
         for (self.reports[0..self.count]) |r| switch (r) {
             .devices => |table| for (table) |slot| if (slot) |peer| if (peer.uid == uid) return peer,
             else => {},

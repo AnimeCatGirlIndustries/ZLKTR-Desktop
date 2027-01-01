@@ -18,12 +18,16 @@ const macos = @import("build/macos.zig");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    switch (target.result.os.tag) {
+        .macos, .linux => {},
+        else => |os| std.process.fatal("no program is made for {t}: the targets are macOS and Linux", .{os}),
+    }
 
     // Core's own build.zig makes its modules: one recipe for every consumer.
     const core = b.dependency("zlktr_core", .{ .target = target, .optimize = optimize });
     const zlktr_core = core.module("zlktr_core");
 
-    const app = b.addModule("app", .{
+    const app = b.createModule(.{
         .root_source_file = b.path("src/app/root.zig"),
         .target = target,
         .optimize = optimize,
@@ -40,27 +44,19 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zlktr_core", .module = zlktr_core },
             .{ .name = "app", .module = app },
         },
-        .root_source_file = b.path(switch (target.result.os.tag) {
-            .macos, .linux => "platforms/posix/Network.zig",
-            else => "platforms/unsupported/Network.zig",
-        }),
+        .root_source_file = b.path("platforms/posix/Network.zig"),
         .target = target,
         .optimize = optimize,
-        .link_libc = switch (target.result.os.tag) {
-            .macos, .linux => true,
-            else => null,
-        },
+        .link_libc = true,
     });
-    if (target.result.os.tag == .macos or target.result.os.tag == .linux) {
-        const declarations = b.addTranslateC(.{
-            .root_source_file = b.path("platforms/posix/network.h"),
-            .target = target,
-            .optimize = optimize,
-        });
-        platform_network.addImport("network_c", declarations.createModule());
-    }
+    const declarations = b.addTranslateC(.{
+        .root_source_file = b.path("platforms/posix/network.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    platform_network.addImport("network_c", declarations.createModule());
 
-    // The headless program, for every target: Zig makes it whole.
+    // The headless program, for either target: Zig makes it whole.
     const headless = b.createModule(.{
         .root_source_file = b.path("platforms/headless/Shell.zig"),
         .target = target,
