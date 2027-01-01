@@ -462,6 +462,45 @@ test "settings that are there and cannot be read are left as they are: a run wit
     try testing.expect(kept.library.?.value() != 0x0123_4567_89ab_cdef);
 }
 
+test "a second copy with the same files is another device and keeps nothing, and the next start after the first ends is the first's" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    try shell.start();
+    try shell.hear("listening on port ");
+    // it has saved, so its settings are another file than the one it read
+    try shell.post("name First");
+    try shell.hear("name is \"First\"");
+
+    // without the settings its port is the default one, which a test must not take
+    var second: Shell = .{ .io = io, .data = shell.data, .network = .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = noListener } };
+    defer {
+        if (second.active) second.stop();
+        second.said.deinit(testing.allocator);
+    }
+    for (0..2) |run| {
+        try second.start();
+        const why = "another copy of this program runs with these files";
+        if (run == 0) {
+            try second.hear("settings: " ++ why);
+            try testing.expect(std.mem.startsWith(u8, second.read("this").unkept.slice(), why));
+            try testing.expect(second.read("this").uid != 0xd0);
+            try testing.expect(second.app.shared.plays == null);
+            try second.post("name Second");
+            try second.hear("settings not kept");
+            shell.stop();
+        } else {
+            try second.hear("cannot listen on port");
+            try testing.expectEqual(@as(u64, 0xd0), second.read("this").uid);
+            try testing.expectEqualStrings("First", second.read("this").name.slice());
+            try testing.expectEqual(0, second.read("this").unkept.len);
+        }
+        second.stop();
+        second.said.clearRetainingCapacity();
+        second.last_event = 0;
+    }
+}
+
 test "settings with no uid are left as they are, and how to get out of it is said whole" {
     const io = testing.io;
     var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = noNetworks, .listen = noListener });

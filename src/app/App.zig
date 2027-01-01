@@ -24,6 +24,9 @@ const Report = @import("net/Report.zig");
 const Log = @import("net/Log.zig");
 
 const App = @This();
+
+/// Beside what it keeps: locked while a run has the directory, and empty.
+const lock_name = "lock";
 const Uid = core.ids.Uid;
 
 pub const Options = struct {
@@ -126,8 +129,11 @@ kept: Store.Kept,
 /// Why what is set is not kept, in words, as published; empty while it is.
 unkept: State.Unkept = .{},
 /// This run may save. False where the settings that are there were not read, since a save would
-/// lose what they say.
+/// lose what they say, and where another run has the files.
 saves: bool = true,
+/// The lock that says these files are this run's, held until it ends; none where the system
+/// gave none. A file of its own, as each save puts another in the settings' place.
+held: ?Io.File = null,
 shared: Serve.Shared,
 files: Files,
 listener: ?Io.net.Server = null,
@@ -196,7 +202,15 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     };
     self.mailbox = .init(&self.mailbox_buffer);
     var wrong_line = false;
-    if (Store.load(io, host.data)) |loaded| {
+    var another = false;
+    self.held = host.data.createFile(io, lock_name, .{ .truncate = false, .lock = .exclusive, .lock_nonblocking = true }) catch |e| none: {
+        another = e == error.WouldBlock;
+        // no lock to be had, as on a volume that has none: a save says what else is wrong
+        break :none null;
+    };
+    if (another)
+        self.keepsNothing("another copy of this program runs with these files: this run is another device, and keeps nothing. Quit one of the two", .{})
+    else if (Store.load(io, host.data)) |loaded| {
         self.kept = loaded.kept;
         wrong_line = loaded.wrong_len != 0;
         const named = loaded.named();
@@ -319,6 +333,9 @@ fn stop(self: *App) void {
     self.listener = null;
     self.shared.deinit();
     self.files.deinit();
+    // after the last write to any of its files
+    if (self.held) |held| held.close(io);
+    self.held = null;
 }
 
 // ---- what reaches the owner

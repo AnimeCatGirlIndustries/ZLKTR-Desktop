@@ -137,6 +137,11 @@ No file is a first run: the defaults, and a uid drawn. The application starts wi
 | is there and was not read: the system refuses the read, it is longer than 16 KiB, it is a link whose target is not there now, or it has no `uid` line or none that is right, as an empty file has | the defaults and a uid of its own, so it is another device to those it was paired with |
 | has a wrong line: no setting, a setting this program does not have, a value its setting does not take, a setting given a second time (a root's folder or name among them), or a root whose folder is another's, lies in one or holds one, as its path is written | what the other lines set, and it goes on keeping what is set. Each of the first eight is named by its number and why, and the rest are counted |
 
+One run has the directory at a time: it holds a lock on the file `lock` there from before it reads
+anything until its last write. A second copy started meanwhile reads nothing, and is a run that
+keeps nothing, as one whose settings were not read. Without that each would write over the other's
+settings and plays. Where the system has no locks for that volume, none is held.
+
 A file not read is left as it is, since a save would lose what it says. The run keeps nothing,
 says so at each command that would have been kept, chooses no network by itself, and has the
 reason in `this` for as long as it lasts, which the window shows. The next start that reads the
