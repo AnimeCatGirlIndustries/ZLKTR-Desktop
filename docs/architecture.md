@@ -23,8 +23,7 @@ One question decides it, asked in this order.
 | The code | Goes in | Because |
 |---|---|---|
 | is pure (bytes in, values out), or a controller could run it | `../zlktr-core` | the controller and the desktop then run one code, and a third program gets it free |
-| waits on a socket, a disk or a clock, schedules work, or holds the application's state, and names no operating system and no toolkit | `src/app` | it builds for every target from any host, and every shell gets it |
-| is run by the audio device's callback | `src/render`, when it exists | it may import core alone, so the build itself keeps the library and `std.Io` out of it |
+| waits on a socket, a disk or a clock, schedules work, or holds the application's state, and names no operating system and no toolkit | `src/app` | every platform and every shell gets it |
 | names an operating system's interface or a user-interface toolkit | `platforms/<name>` | the only place a platform's name appears |
 
 A second platform therefore costs one directory under `platforms/`: a shell that draws
@@ -42,7 +41,6 @@ platforms/posix        socket options and interface facts std.Io does not carry
 ────────────────────── shell contract: post a command, be woken, read a section
 src/main.zig           the headless program's entry: std.Io, the allocator, the App, the shell
 src/app                the application: the owner, the network, the scan and the files table
-src/render             the audio callback's code (with playback)
 ────────────────────── core's modules, by path
 zlktr_core             types, codecs and machines: no I/O, no clock, no allocation of its own
 ```
@@ -51,7 +49,6 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 |---|---|---|
 | `zlktr_core` | `std` | no |
 | `src/app` | core's modules, `std` | no: through `std.Io` and `Host` only |
-| `src/render` | `zlktr_core` | no, and no `std.Io` |
 | `src/main.zig` | `app`, the headless shell | no |
 | `platforms/<name>` | everything | yes |
 
@@ -64,7 +61,7 @@ zlktr_core             types, codecs and machines: no I/O, no clock, no allocati
 | A file's audio | the header readers, a track's text from its tags, Serato's data, the audio key, the decoders | opening the file and handing bytes over |
 | The library (proposed, but for the scan and the files table) | the tables, open and create, the statements, the browse, the write batch, the service; import's mapping from a file's facts to its rows; the scan's reconciliation; the container | the walk of a root, which thread turns each library's service, the jobs and their progress, drives appearing and leaving |
 | Sorting text | the sort key | |
-| Playback | the resampler, the decoders, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean, the deck's step, state and commands; the deck's block when it moves | the audio device, the thread it calls on, the loader's reads |
+| Playback | the resampler, the decoders, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean, the deck's step, state and commands | nothing yet: playback here is Core's to specify (`../zlktr-core/docs/spec/realtime.md`) |
 | The deck's screen | drawing as a list of commands (`draw`) and the screen as data (`scene`) | a display for it, when a deck runs here |
 | What a person sees | | every window |
 
@@ -79,18 +76,12 @@ commit and its hash.
 |---|---|---|---|
 | main | the shell's run loop | the platform's events, never the application | posting commands; reading a section when woken |
 | owner | `App.run`: the one writer of the application's state | its mailbox | a queue in; published sections and a wake out |
-| tasks (`std.Io`) | a connection each; discovery; a scan's walk. Proposed: a transfer | sockets and the disk | events to the owner's mailbox |
-| library, one a library open (proposed) | core's library service | SQLite's file calls, there and nowhere else | ops handed over, results taken later |
-| audio (with playback) | the device's callback, in `src/render` | nothing | core's ring in, core's published value out |
-| loader (with playback) | decoding and filling pages for the player | the disk | the owner's commands; pages the callback reads only when resident |
+| tasks (`std.Io`) | a connection each; discovery; a scan's walk | sockets and the disk | events to the owner's mailbox |
 
 | Rule | Because |
 |---|---|
 | The main thread never waits for the application | a table of forty thousand rows is to scroll while a scan runs |
 | Only the owner changes application state; a task tells the owner what happened | no state is guarded by a lock a shell could hold |
-| A call that waits in SQLite is made on that library's thread only (with the library) | a blocking call on a shared task pool stalls the tasks behind it |
-| The audio callback allocates nothing, takes no lock, makes no system call and never waits for a page | a missing page is silence and counted |
-| The library and playback (proposed) meet at two points only: a request to load a named file, and the player's published state | a scan, a sync or a slow drive can never be on the callback's path |
 | A cancelled task says so; `error.Canceled` is passed on, never swallowed | a swallowed cancellation leaves a task waiting for a second one |
 
 ## How a change reaches the window
@@ -111,5 +102,4 @@ shell into the application waits on a disk or a socket.
 | |
 |---|
 | Everything headed Proposed, in the order [plan.md](plan.md) gives |
-| Whether the deck's block and arena move to core, on which playing here with the controller's own sound path depends: `zlktr-xz`'s and core's to decide |
 | A second shell with windows (Linux, Windows): the contract is written so that one fits; none is planned |
