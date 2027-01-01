@@ -41,8 +41,8 @@ typedef struct {
     uint16_t ifname_len; /* 0 for none */
     uint8_t address[4];
     uint8_t discovery; /* 0 off, 1 announced, 2 retrying */
-    char unkept[ZL_UNKEPT_MOST]; /* why nothing set is kept in this run, in words */
-    uint16_t unkept_len;         /* 0 while what is set is kept */
+    char unkept[ZL_UNKEPT_MOST]; /* why what is set is not kept, in words */
+    uint16_t unkept_len;         /* 0 while it is */
     bool pairing;                /* a pairing with another device is under way */
 } ZlThis;
 

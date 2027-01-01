@@ -42,8 +42,8 @@ pub const Kept = struct {
     roots_len: usize = 0,
     /// Where discovery runs; none when it is off.
     interface: ?State.Interface = null,
-    /// A person, or the first run, has said where discovery runs or that it does not:
-    /// until then the application may choose.
+    /// A person, or the first run, has said where discovery runs or that it does not, or a
+    /// wrong line may have: until then the application may choose.
     interface_chosen: bool = false,
     /// The most memory converted tracks are held in, in MiB. Written to the file only when
     /// it is not the default.
@@ -52,10 +52,11 @@ pub const Kept = struct {
     /// settings: what a person wrote there is theirs to read and correct.
     aside: Aside = .{},
 
-    /// A wrong line of one character becomes one of three, so a whole file of them fits.
+    /// A wrong line grows by two bytes, and with its line's end is two or more, or is the last:
+    /// so a whole file of them fits in twice its size.
     const Aside = struct {
         len: usize = 0,
-        bytes: [2 * bytes_most + 3]u8 = @splat(0),
+        bytes: [2 * bytes_most]u8 = @splat(0),
 
         /// A comment as it stands, or a wrong line made one.
         fn take(self: *Aside, line: []const u8) void {
@@ -196,6 +197,9 @@ fn parse(bytes: []const u8) Loaded {
         loaded.wrong_len += 1;
     }
     comments(&loaded.kept, &texts, std.math.maxInt(usize));
+    // a wrong line may have been where discovery runs, or that it does not: it is off, and
+    // kept so, until a person says
+    if (loaded.wrong_len != 0) loaded.kept.interface_chosen = true;
     return loaded;
 }
 
@@ -405,8 +409,9 @@ test "a wrong line changes nothing and is named with why, the others are used, a
         const loaded = parse(try std.fmt.bufPrint(&buffer, "uid = 00000000000000A7\nroot.00000000000000b0 = /Old\n{s}\nmore nonsense\nname = Crate\n", .{case.line}));
         const after: Wrong = .{ .line = 4, .why = .not_a_setting };
         try t.expectEqualDeep(if (case.why) |why| &[_]Wrong{ .{ .line = 3, .why = why }, after } else &[_]Wrong{after}, loaded.named());
-        // a name after a wrong one is the first that is given
-        var as_it_was: Kept = .{ .uid = .from(0xa7), .name = State.Name.of("Crate").? };
+        // a name after a wrong one is the first that is given; and where discovery runs may have
+        // been the wrong line's to say
+        var as_it_was: Kept = .{ .uid = .from(0xa7), .name = State.Name.of("Crate").?, .interface_chosen = true };
         try t.expect(as_it_was.add(.from(0xb0), State.Path.of("/Old").?));
         as_it_was.aside = loaded.kept.aside;
         try t.expectEqualDeep(as_it_was, loaded.kept);
@@ -445,6 +450,25 @@ test "a wrong line changes nothing and is named with why, the others are used, a
     try t.expectEqual(Loaded.named_most, many.named().len);
     var file: [bytes_most]u8 = undefined;
     try t.expectEqual(null, format(&many.kept, &file));
+}
+
+test "a wrong line has the number a person's editor gives it, among comments, blank lines and either line's end; past eight they are counted" {
+    const t = std.testing;
+    const loaded = parse("# one\r\n\r\nuid = 00000000000000a7\r\n\n  # two\r\nnonsense\r\n\nport = 1\n#\nname =");
+    try t.expectEqualDeep(&[_]Wrong{ .{ .line = 6, .why = .not_a_setting }, .{ .line = 10, .why = .wrong_value } }, loaded.named());
+    try t.expectEqualStrings("# one\n# two\n# nonsense\n#\n# name =\n", loaded.kept.aside.bytes[0..loaded.kept.aside.len]);
+    try t.expectEqual(1, loaded.kept.port);
+
+    const many = parse("x\n\nx\nx\nx\nx\nx\nx\nx\nx\nx");
+    try t.expectEqual(10, many.wrong_len);
+    try t.expectEqual(Loaded.named_most, many.named().len);
+    try t.expectEqual(9, many.named()[7].line);
+
+    // the most that are kept aside: a whole file of the shortest
+    const pairs: [bytes_most / 2][2]u8 = @splat("x\n".*);
+    const most = parse(std.mem.sliceAsBytes(&pairs));
+    try t.expectEqual(most.kept.aside.bytes.len, most.kept.aside.len);
+    try t.expectEqual(pairs.len, most.wrong_len);
 }
 
 test "folders are kept as long as they fit the file, and one that does not is not taken" {

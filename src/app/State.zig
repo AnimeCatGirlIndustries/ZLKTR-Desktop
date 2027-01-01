@@ -38,7 +38,7 @@ pub const This = struct {
     /// The address announced, while announced.
     address: [4]u8 = @splat(0),
     discovery: enum(u8) { off, announced, retrying } = .off,
-    /// Why nothing is kept in this run, in words; empty while what is set is kept.
+    /// Why what is set is not kept, in words; empty while it is.
     unkept: Unkept = .{},
     /// A pairing with another device is under way.
     pairing: bool = false,

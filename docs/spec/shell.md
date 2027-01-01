@@ -57,7 +57,7 @@ and says as lines on standard output. It has no flags and decides nothing.
 |---|---|
 | `event N TEXT` | each event, in order |
 | `this uid=… name="…" port=… interface=… address=… discovery=… pairing=yes\|no` | when the section moves |
-| `unkept TEXT` | after `this`, while nothing set is kept in this run: why |
+| `unkept TEXT` | after `this`, while what is set is not kept: why |
 | `share library=… connections=…` | |
 | `roots N`, then `root UID name="…" standing=opening\|served\|away files=… scanning=yes\|no folder="…"` each | |
 | `files N sort=… down=yes\|no first=…`, then `file title="…" artist="…" album="…" tempo=… rating=… length_ms=… format=… rate=… bits=… refused=… file="…" folder="…"` each | rows once `rows` asked for some; 0 and `none` where the file does not say |

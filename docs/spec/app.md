@@ -142,10 +142,19 @@ file keeps again, as the same device.
 
 A file with a wrong line is written over at the next change, and no start writes it for that
 alone. The save puts the settings first, then the person's comments and each wrong line as a
-comment, in the order they were: nothing a person wrote is lost, a wrong line is there to be
-corrected, and the next start does not name it again. Where they no longer fit in 16 KiB nothing
-is saved, which is said (`TooLong`). A start that met a wrong line chooses no network by itself:
-the line may have been that choice.
+comment, in the order they were: nothing a person wrote is lost, and the next start does not name
+it again. To correct one, change the setting's own line above where the save wrote one (`name`,
+`port`, `library`, `interface`), since a second line of a setting is a wrong one; any other is
+corrected where it is, its `#` taken away.
+
+| With a wrong line at a start | |
+|---|---|
+| No `interface` line | discovery is off, as a person's choice is, and the next save keeps it so: the wrong line may have been that choice |
+| No right `library` line | the run draws a library of its own and does not save it for that alone, so the line can be corrected before anything is set |
+
+A save that fails is said, and `this` has why until one succeeds: a disk's error, or a file that
+would be longer than 16 KiB with its comments and wrong lines. What is set holds until the run
+ends. A folder whose line has no room there is refused at `add`, in those words.
 
 A file with no `uid` is mended by writing `uid = ` and this computer's sixteen digits into it,
 which each device it was paired with knows it by. Where they are lost, delete the file: the

@@ -475,6 +475,50 @@ test "settings with no uid are left as they are, and how to get out of it is sai
     try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
 }
 
+test "a wrong library line is not written over by a start: corrected, the library is the same" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    const settings = "uid = 0123456789abcdef\nlibrary = 00000000000011b\nport = 0\n";
+    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = settings });
+    try shell.start();
+    try shell.hear("settings: line 2 of desktop.conf has a value its setting does not take");
+    try shell.hear("listening on port");
+    shell.stop();
+    var buffer: [4096]u8 = undefined;
+    try testing.expectEqualStrings(settings, try shell.data.dir.readFile(io, Store.file_name, &buffer));
+}
+
+test "a save that fails is said and published until one succeeds, and a folder its file has no room for is refused in those words" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    var music = Music.make();
+    defer music.tmp.cleanup();
+    const head = "uid = 0123456789abcdef\nlibrary = 000000000000011b\nname = A\nport = 0\ninterface = \n#";
+    const full = head ++ @as([core.config_file.max_bytes - head.len - 1]u8, @splat('.')) ++ "\n";
+    try shell.data.dir.writeFile(io, .{ .sub_path = Store.file_name, .data = full });
+    try shell.start();
+    try shell.hear("listening on port");
+    try testing.expectEqual(0, shell.read("this").unkept.len);
+    var line: [1100]u8 = undefined;
+    try shell.post(try std.fmt.bufPrint(&line, "add {s}", .{try music.real(io)}));
+    try shell.hear("cannot add: desktop.conf has no room for one more line");
+    const why = "desktop.conf was not written: it would be longer than 16 KiB";
+    try shell.post("name A longer one");
+    try shell.hear("settings not kept: " ++ why);
+    try shell.hear("name is \"A longer one\"");
+    try testing.expect(std.mem.startsWith(u8, shell.read("this").unkept.slice(), why));
+    var buffer: [full.len + 1]u8 = undefined;
+    try testing.expectEqualStrings(full, try shell.data.dir.readFile(io, Store.file_name, &buffer));
+    try shell.post("name B");
+    try shell.hear("name is \"B\"");
+    for (0..500) |_| {
+        if (shell.read("this").unkept.len == 0) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    } else return error.StillUnkept;
+}
+
 test "settings with wrong lines keep what the others set and go on being kept: each is named, and is a comment in the next that are kept" {
     const io = testing.io;
     var shell = try Shell.make(io, .{ .advertisement = noDiscovery, .accepted = null, .networks = oneNetwork, .listen = null });
@@ -508,6 +552,9 @@ test "settings with wrong lines keep what the others set and go on being kept: e
     try shell.start();
     try shell.hear("listening on port");
     try testing.expect(!try shell.has("settings:"));
+    // what may have been the choice of a network, off, is still that
+    try testing.expect(!try shell.has("the one network"));
+    try testing.expectEqual(0, shell.read("this").interface.len);
     var into: [State.roots_most]State.Root = undefined;
     const roots = shell.roots(&into);
     try testing.expectEqual(2, roots.len);

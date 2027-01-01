@@ -122,12 +122,11 @@ mailbox_buffer: [256]Message = undefined,
 gathering: std.atomic.Value(bool) = .init(false),
 
 kept: Store.Kept,
-/// Why nothing is kept in this run, in words, as published: the settings that are there were
-/// not read, and a save would lose what they say. Empty while what is
-/// set is kept.
+/// Why what is set is not kept, in words, as published; empty while it is.
 unkept: State.Unkept = .{},
-/// The settings had a wrong line at this start, which may have been the choice of a network.
-wrong_line: bool = false,
+/// Nothing is saved in this run: the settings that are there were not read, and a save would
+/// lose what they say.
+saves: bool = true,
 shared: Serve.Shared,
 files: Files,
 listener: ?Io.net.Server = null,
@@ -195,12 +194,13 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
         .files = .init(io, gpa),
     };
     self.mailbox = .init(&self.mailbox_buffer);
+    var wrong_line = false;
     if (Store.load(io, host.data)) |loaded| {
         self.kept = loaded.kept;
-        self.wrong_line = loaded.wrong_len != 0;
+        wrong_line = loaded.wrong_len != 0;
         const named = loaded.named();
         for (named) |wrong| self.say("settings: line {d} of " ++ Store.file_name ++ " {s}. It is not used, and the next settings kept have it as a comment", .{ wrong.line, wrong.why.words() });
-        if (loaded.wrong_len > named.len) self.say("settings: {d} more lines of " ++ Store.file_name ++ " are wrong", .{loaded.wrong_len - named.len});
+        if (loaded.wrong_len > named.len) self.say("settings: wrong lines of " ++ Store.file_name ++ " not named here: {d}", .{loaded.wrong_len - named.len});
     } else |e| if (e == error.NoUid)
         self.keepsNothing(Store.file_name ++ " has no uid line, or a wrong one: this run is another device, and keeps nothing. Write uid = and this computer's 16 digits in it, or delete it to begin as a new device", .{})
     else
@@ -215,7 +215,9 @@ pub fn init(self: *App, io: Io, gpa: std.mem.Allocator, host: Host, options: Opt
     self.shared.tracing.raw = options.tracing;
     self.shared.setName(self.kept.name.slice());
     self.shared.converted.setLimit(@as(u64, self.kept.converted_mib) * 1024 * 1024);
-    if ((fresh or no_library) and self.unkept.len == 0) self.keep();
+    // not over a wrong line, which may be the library's own: this run's is then its alone,
+    // until a person sets something
+    if ((fresh or no_library) and self.saves and !wrong_line) self.keep();
     self.networks_len = host.network.networks(io, &self.networks);
     self.publish();
 }
@@ -243,8 +245,8 @@ pub fn run(self: *App) Io.Cancelable!void {
     self.serve();
     // Nobody has yet said where discovery runs: with one network to be found on, it is
     // that one, and it is kept as the choice. With several, a person chooses. Settings not
-    // read, or a wrong line, may hold a choice, off among them, so nothing is chosen over them.
-    if (self.unkept.len == 0 and !self.wrong_line and !self.kept.interface_chosen and self.networks_len == 1) {
+    // read may hold a choice, off among them, so nothing is chosen over them.
+    if (self.saves and !self.kept.interface_chosen and self.networks_len == 1) {
         self.kept.interface = self.networks[0].name;
         self.kept.interface_chosen = true;
         self.keep();
@@ -509,7 +511,10 @@ fn addRoot(self: *App, path: State.Path, dir: Io.Dir) void {
     const uid = self.drawn();
     if (!self.kept.add(uid, path)) {
         self.letGo(dir);
-        return self.say("cannot add: there is no room for one more folder, {s}", .{path.slice()});
+        return if (self.kept.roots_len == State.roots_most)
+            self.say("cannot add: there is no room for one more folder, {s}", .{path.slice()})
+        else
+            self.say("cannot add: " ++ Store.file_name ++ " has no room for one more line, its comments and wrong lines counted: {s}", .{path.slice()});
     }
     self.keep();
     self.serveRoot(self.kept.roots_len - 1, dir);
@@ -705,15 +710,20 @@ fn quietServing(self: *App) void {
 
 /// The settings that are there are not to be saved over in this run: why, said and published.
 fn keepsNothing(self: *App, comptime format: []const u8, args: anytype) void {
+    self.saves = false;
     self.unkept.len = @intCast(State.words(&self.unkept.bytes, format, args).len);
     self.say("settings: {s}", .{self.unkept.slice()});
 }
 
 fn keep(self: *App) void {
-    if (self.unkept.len != 0) return self.say("settings not kept: {s}", .{self.unkept.slice()});
+    if (!self.saves) return self.say("settings not kept: {s}", .{self.unkept.slice()});
     const before = self.at(.keeping_settings);
     defer _ = self.at(before);
-    Store.save(self.io, self.host.data, &self.kept) catch |e| self.say("settings not kept: {s}", .{@errorName(e)});
+    self.unkept.len = 0;
+    Store.save(self.io, self.host.data, &self.kept) catch |e| {
+        self.unkept.len = @intCast(State.words(&self.unkept.bytes, Store.file_name ++ " was not written: {s}. What is set since is lost when this run ends", .{if (e == error.TooLong) "it would be longer than 16 KiB, its comments and wrong lines counted" else @errorName(e)}).len);
+        self.say("settings not kept: {s}", .{self.unkept.slice()});
+    };
 }
 
 // ---- tasks the owner starts for another device

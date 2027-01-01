@@ -6,7 +6,7 @@
 //!     event N TEXT           one thing that happened, numbered from 1
 //!     this ...               this computer: uid, name, port, interface, address, discovery,
 //!                            whether a pairing is under way
-//!     unkept TEXT            why nothing set is kept in this run, after `this`, while so
+//!     unkept TEXT            why what is set is not kept, after `this`, while so
 //!     share ...              the library's name in the tree, connections
 //!     roots N                then a `root` line each: uid, name, standing, its files found, where it is
 //!     files N ...            the audio files found: how many, their order, the first of those
