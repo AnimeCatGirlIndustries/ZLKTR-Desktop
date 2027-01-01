@@ -221,7 +221,6 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 
 | Change | |
 |---|---|
-| IPv6 | a socket a family with `IPV6_V6ONLY` set, one port for both listeners, AAAA announced, only stable addresses given to the machine, IPv4 tried first |
 | Writing | core's client write requests, when built: a file sent to a drive that is in a controller |
 
 ## Open

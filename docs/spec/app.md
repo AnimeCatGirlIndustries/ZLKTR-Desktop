@@ -197,4 +197,3 @@ server machine over loopback, imported by tests alone.
 |---|
 | No command lets a key go: core's pairs table has no way to drop one |
 | Why a served connection ended: core's server link gives no reason, so an event can say only that it closed |
-| The devices section holds IPv4 addresses only, as discovery does |

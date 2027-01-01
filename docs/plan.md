@@ -36,9 +36,8 @@ nothing watches a folder for changes between scans.
 | Playback | Core's playback, which Core owns for every program (`../zlktr-core/docs/spec/realtime.md`), and an output device | Audition a track without interruption while scan and sync jobs run |
 | Deck view | Playback and Core's deck model and drawing commands | Compare the same inputs and frames with the emulator |
 
-Signing can proceed alongside. The stored library must resolve
-label semantics, undated sessions and merge precedence before writing
-interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.zon` names.
+Signing can proceed alongside. The stored library waits for
+the questions in Core's `docs/spec/library.md`, at the commit `build.zig.zon` names.
 
 ## Open integration checks
 
@@ -69,8 +68,7 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 - The limit on calling another device (`Outward.open_ms`, [net.md](spec/net.md), Calling a
   device) is run against devices the tests make on the loopback. No unit has been let go
   silent under a call, by a cable pulled or by its power.
-- Decide how to revoke a key and expose the listening port. IPv6 remains outside the
-  current serving path.
+- Decide how to revoke a key and expose the listening port.
 - A bounded build (`-Djobs`, [macos.md](spec/macos.md)): a release build for both
   architectures has not been run with it, and what Xcode does with `-jobs` was sampled
   once on one computer (one Swift compiler at a time at 1, eight with none); that `-jN` reaches the library's Zig was seen with a stand-in for
