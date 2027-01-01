@@ -982,7 +982,7 @@ fn mp3Of(list: *std.ArrayList(u8), count: u32) !void {
 fn pageForm(source: []const u8, version: u32, out: *std.ArrayList(u8)) !void {
     const a = testing.allocator;
     const from: core.tags.Bytes = .{ .bytes = source };
-    const header = try core.audio.parse(from);
+    const header = try core.audio.parse(from, source.len);
     const room = try a.alloc(u8, form_tags.texts_bytes + form_tags.bytes_most);
     defer a.free(room);
     const tag = try form_tags.write(from, source.len, room[0..form_tags.texts_bytes], room[form_tags.texts_bytes..]);
@@ -1096,7 +1096,7 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     try testing.expectEqual(listed.version, mark.source_version);
     try testing.expectEqual(@as(?u32, 126_000_000), try core.tags.tempo(core.tags.Bytes{ .bytes = got }));
     var cover: [16]u8 = undefined;
-    var find: core.audio.picture.Find = .of(try core.audio.parse(core.tags.Bytes{ .bytes = got }));
+    var find: core.audio.picture.Find = .of(try core.audio.parse(core.tags.Bytes{ .bytes = got }, got.len));
     try testing.expectEqual(core.audio.picture.Result{ .jpeg = 9 }, find.step(core.tags.Bytes{ .bytes = got }, got.len, &cover));
 
     // a second open is the same track, held once
@@ -1173,9 +1173,9 @@ test "an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps plac
         try testing.expectEqualSlices(u8, expected.items, got);
         try testing.expectEqual(@as(?u32, 126_000_000), try core.tags.tempo(core.tags.Bytes{ .bytes = got }));
         var cover: [16]u8 = undefined;
-        var find: core.audio.picture.Find = .of(try core.audio.parse(core.tags.Bytes{ .bytes = got }));
+        var find: core.audio.picture.Find = .of(try core.audio.parse(core.tags.Bytes{ .bytes = got }, got.len));
         try testing.expectEqual(core.audio.picture.Result{ .jpeg = 9 }, find.step(core.tags.Bytes{ .bytes = got }, got.len, &cover));
-        const at: usize = @intCast((try core.audio.parse(core.tags.Bytes{ .bytes = got })).audioOffset());
+        const at: usize = @intCast((try core.audio.parse(core.tags.Bytes{ .bytes = got }, got.len)).audioOffset());
         if (std.mem.endsWith(u8, source.name, "aiff")) {
             const audio_bytes = 55_125 * form.frame_bytes;
             try testing.expectEqualSlices(u8, same.items[form.head_bytes + 8 ..][0..audio_bytes], got[at..][0..audio_bytes]);
