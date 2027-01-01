@@ -5,8 +5,8 @@
 //! Which file is converted, and what is written of it, is core's (`audio.form_file`): one
 //! whose header core reads, of a rate a deck takes and a length the form holds. Any other
 //! is served as it is, one in the page form already among them. A converted file's size
-//! is known from its header, its tags and its pictures alone (`plan`), and is kept by its
-//! place and the file's own facts, so a listing reads each file once. A track is converted
+//! is known from its header, its tags and its pictures, or for an MP3 that does not say its
+//! length from its frames' headers (`plan`), and is kept by its place and the file's own facts, so a listing reads each file once. A track is converted
 //! when it is opened: one task a track, front to back, into memory of the file's whole
 //! size; a read waits for the bytes it asks until they are made or it is given up. What is
 //! held is bounded by `limit`: past it the track least recently opened goes first, never one that is open.

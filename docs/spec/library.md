@@ -11,7 +11,7 @@ around them and what it asks core to hold.
 
 | Part | Whose | State in core |
 |---|---|---|
-| A file's header, its audio region, its embedded picture | core `audio` | built; stereo 16 and 24-bit WAV and AIFF, FLAC, MP3 with an encoder tag. Other files are refused by a word |
+| A file's header, its audio region, its embedded picture | core `audio` | built; stereo 16 and 24-bit WAV and AIFF, FLAC, MP3, counted frame by frame where no encoder tag says its length. Other files are refused by a word |
 | What identifies a file's audio | core `audio_key` | built; an MP3 has none yet |
 | Serato's grid, cues and loops | core `tags`, `serato` | built |
 | A track's text: title, artist, album, genre, year, label, remixer, producer, comment, the key's text; its tempo, its rating in stars, its count of plays | core `tags.texts` | built, from ID3v2 in a WAV, an AIFF and an MP3, and from a FLAC's comments |
