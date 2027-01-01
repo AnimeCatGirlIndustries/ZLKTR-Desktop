@@ -1,4 +1,4 @@
-// What every build of the macOS program shares (docs/spec/macos.md, The Xcode project).
+// What every build of the macOS program shares (docs/spec/macos.md, Settings).
 // A machine's own settings (a signing team, another bundle identifier, where Zig is) go
 // in Local.xcconfig beside this file, which Git ignores: see Local.example.xcconfig.
 

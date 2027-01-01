@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The window (docs/spec/shell.md, The window): the tracks, and this computer with the devices
+/// The window (docs/spec/shell.md, The macOS shell): the tracks, and this computer with the devices
 /// and the activity.
 struct ContentView: View {
     private enum Part: String { case computer, tracks }

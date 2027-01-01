@@ -24,7 +24,6 @@ for the macOS program.
 | `network` | the networks this computer is on now; discovery's sockets and interface facts for the one chosen; the options of an accepted connection; a TCP listener that refuses a port another server holds (`platforms/posix`) | built |
 | `volumes` | drives appearing and leaving, as messages to the owner | with drives |
 | `secrets` | a named secret stored for this device only | with sign-in |
-| `output` | the audio device ([audio.md](audio.md)) | with playback |
 
 A member is added with its first caller, never before.
 
@@ -122,15 +121,10 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 
 ## Tests
 
-| Check | Shows |
-|---|---|
-| `platforms/headless/Shell.zig`: a line posts its command, what is published is written as lines, a line that is no command is refused, and the shell stops while its input is open | the headless shell's text in and out over an application on loopback, its input a stream that stays open as a terminal's does |
-| `platforms/headless/Shell.zig`: why nothing is kept is written after this computer's line, and nothing of it while what is set is kept | the `unkept` line, with settings that have no uid, and with a wrong line |
-| `platforms/headless/Shell.zig`: a last line that is too long and has no end is refused, and is the end of the input | the input's end inside a line that is too long is read as its end, and not as a failure |
-| `zig build test` compiles the headless program for the host | `src/main.zig` and the shell fit the application |
-| `platforms/macos/Bridge.zig`, on macOS | the library opened, asked, read and closed, and opened again with what it kept; a device's uid crosses as Core's text of it; the header's types match |
-| `platforms/macos/Tests`, by Xcode, in `zig build test` on macOS | the program's side of the library ([macos.md](macos.md), Checks) |
-| `zig build -Dtarget=x86_64-linux-musl`; `-Dshell=headless` | the headless program builds for a target that is not the host |
+`zig build test`: `platforms/headless/Shell.zig`, `platforms/macos/Bridge.zig` and, on macOS and
+without `-Dshell=headless`, the Xcode project's ([macos.md](macos.md#checks)). What each shows is
+its name. Origin runs them on macOS and Linux. The umbrella's `tools/test desktop-deck` runs the
+headless program as a process.
 
 ## Open
 
@@ -139,7 +133,7 @@ scrolls since the folders are as many as a person adds, the devices, and the act
 | The Swift window has been used against the unit by a person, who paired with the controller and loaded tracks from this computer. No test repeats that |
 | One test draws a part of the window, the table of tracks; for the rest they stop at the `Engine` |
 | The window has no field for the port, which is set in `desktop.conf`, and no control for the trace: a control for it is a feature to come |
-| The headless shell has been run as a process by the umbrella's `tools/test desktop-deck` only, against a deck's own programs. It has not been run against a controller (the window has), and no packet it sent on a network has been seen ([net.md](net.md)) |
+| The headless shell has been run against a deck's own programs, on Linux, and not against a controller (the window has) |
 | No test here ends the process by SIGINT or SIGTERM. The umbrella's `tools/test desktop-deck` ends it by SIGTERM, on Linux |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |

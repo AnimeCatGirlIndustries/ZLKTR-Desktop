@@ -193,71 +193,22 @@ its own.
 
 ## Tests
 
-`zig build test` on the host, loopback only.
+`zig build test`, on the host, loopback only: `src/app/net/` and `platforms/posix`. What each test
+shows is its name. Pairing outward, the return by key and serving through discovery's retries are
+the application's ([app.md](app.md#tests)).
 
-| Test (`src/app/net/test.zig`, `Discovery.zig`) | Shows |
+The umbrella's `tools/test desktop-deck` runs the headless program on Linux against the deck's own
+network and disk threads, each in a container on a network of theirs: they hear each other's
+announcements, pair, and the deck lists, reads and reports a play. So on Linux the multicast
+socket and the packets are shown. On macOS the unit has shown them: the window paired with a
+controller it heard, and the controller came back by this computer's announcement and loaded
+tracks ([the development guide](../plan.md#open-integration-checks)).
+
+| Not shown | |
 |---|---|
-| a deck-sized client finds the library, lists audio and reads a track whole; one that gives a code is refused | serving, at a controller's message size, to a client that resumes by its key as a deck does, which is how every test here opens; the attach reported |
-| a deck's file ops, by Core's session as a volume, are answered by this server | core's `files.peer`, which the deck reads another device by, at a deck's sizes: `lib` and a folder of 41 names listed in several pieces, each name once; four reads outstanding together, each its own bytes, a fifth not taken; one given up after it was sent, whose buffer is left alone and whose flush the server answers; a missing name, a file asked as a folder, a folder as a file and an open to write, each its own fault; the server's stop said as the end |
-| a traced connection says when each request came and when each reply was sent | a file read by a paired client that asks one thing at a time: a reply after each request, no time before the line's above it, none below 0; the opening's replies by their types and every one after the confirmation sealed. Nothing with several outstanding or with a send that waits: by reading |
-| roots come and go while a controller is connected: each is a folder of audio, what is open of one removed is read on, and nothing more of it is found | two roots with a file of the same path; one connection throughout; a track converted of the root that stays is held throughout |
-| a root removed whose last file is closed while its conversion is being stopped lets the track go once | ten times over, with a limit of nothing |
-| no more roots are served than there is room for, and a node on one removed is refused | the table's 16; a stat, a walk and an open from a node whose root went |
-| a play of a file served is kept once: reported again, after a restart, and with its file gone; any other is refused by its word | core's client and the log read back: another version, no such file, a folder, a file below a link, a root, no such root, another library, a track's row, a line that is no command, and `ctl` opened to read. A server that keeps none has no `ctl` |
-| `Plays.zig`'s own: an entry cut short, a line that is no play, a disk that does not take a play, a log removed or emptied while it is used, a file that cannot be looked at, a report canceled, one play reported eight times at once | the log's bytes after each. The disk's refusals are a folder in the log's place and a handle that may not write; no full disk. That the log is synced is by reading: no test takes the power away |
-| a device that takes the connection and says nothing is given up, six times over, with a queue short enough that some connects are never answered; a call canceled 400 times, at once and up to 0.2 ms on | the limit, shorter than the program's, against listeners of the test's own. In the application, a second pairing is taken after the first was given up. With the connect's own limit taken out the first test fails |
-| a file a deck takes is served in a deck's page form: its size in a listing before a sample is made and the same at its open, its bytes core's, read from its end first or in order | a 48,000 Hz WAV with a tempo, a title and a cover: the served bytes are those core's functions give of the source, assembled apart; a read of the last bytes before any other is right; a deck's readers find the mark, the tempo and the cover in what was served; a second open holds nothing more; those bytes put in the folder as a file are served as they are and nothing is held for them; a 44,100 Hz file's samples arrive unchanged |
-| a name that is not 9P's text is left out of a listing, which a client reads whole | a file of such a name beside a good one, on Linux; macOS makes no such name and the test skips there |
-| an AIFF, and a FLAC and an MP3 of more frames than the decoding keeps places of, are served in a deck's page form: their bytes core's, their tempo and cover read from what was served | a FLAC of constant frames and an MP3 of silence, 100 frames each, made by field: the decoded sources' path through the conversion's own memory. An AIFF of 48,000 Hz 16-bit samples, its audio the same as that of a WAV of the same samples, and its tempo read from its `ID3 ` chunk |
-| a source appended to or written in place between its open and its conversion's end fails the conversion; one replaced is converted as it was opened, and the next open is of the new file | on the cache alone: the comparison of the source's facts at a conversion's end. Each change is made after the facts are taken and before the first sample is read. The time alone moved fails it too; a file left as it was is converted. A file renamed over the path does not touch the one that is open, so its conversion is whole and right |
-| a source changed part of the way through its conversion is treated as one changed before it: an append and a write in place fail it, one replaced is converted whole | on the cache alone, the conversion held between two chunks with at least a tenth of the file made; one whose audio was all made before it was held is made again |
-| a folder's read told to stop ends at the file it is at, not at the folder's end | on the host alone: 400 files, told after five were read; one that ended first is begun again |
-| a folder's open reads no file; reads with room for two entries give each name once and then the end; the start again, a read filled exactly, an offset that is neither, two reads at once, room for none, a read given up, a read whose time is up at once, and a folder let go while it is read | on the host alone, 40 files |
-| a folder the system gives no handle for is refused, and opens once there is one | on the host alone, the process's own limit lowered |
-| as many requests as a connection holds are taken while as many given up still have their tasks | on the host alone: with the connection's lock held no task ends, so eight given up have theirs while eight more are asked |
-| two opens of one fid outstanding together leave it one: what the later to finish made is let go, of a converted file and of a folder | on the host alone, since core's client sends one open a fid: both are asked before either is answered, and one close lets the track go. |
-| what a deck does not take is served as it is; a source that changes is another track at its next open, and an open file's bytes do not change | a 64,000 Hz file byte for byte; a header that counts more audio than its file holds; a source rewritten under an open file whose conversion had ended |
-| converted tracks are held up to the limit: past it the one opened longest ago goes first, never one that is open | the limit, at a close, at an open and when it is set |
-| a track nobody has open is let go while it is still being made, and a read of a conversion that failed is refused whatever was made | on the cache alone: a conversion stopped at its close (the stop is not tried if the conversion has already ended: it is 450 chunks long); a source cut short between its size being kept and its open, whose conversion fails where the file ends, and the size kept forgotten |
-| a second connection is served while the first is open and idle; requests outstanding together are each answered | a task a connection; answers out of order |
-| one file's reads are answered while another's wait for its conversion; reads given up leave their places to what is asked next, and those still wanted are answered | a conversion held still: two reads by each of two fids of its file wait, and four of another file's are answered; the first fid's two given up, six more are all taken, and the two end though nothing more is made; two more asked in their places wait with the other fid's two, and the four are answered once the bytes are made |
-| a receive waiting on an idle peer is canceled, and says so | cancellation |
-| `platforms/posix`: a port one server listens on is refused to a second, and is free again when the first has gone | the listener |
-| `platforms/posix`: the networks found are each an interface once, never the loopback, at an address a device could reach | the networks |
-| discovery retries open, send and receive failures, then withdraws before closing on cancellation | the retry ladder, each failure reported with its stage, and the goodbye's order |
-| address changes cancel pending replies; idle link loss and rejoin rebuild only discovery | the interface's life |
-| a deck's question is answered after the hold, and a deck's announcement is heard and reported | the answer's hold; the devices heard |
-
-Pairing outward, the return by key, and serving through discovery's retries are the
-application's tests ([app.md](app.md)).
-
-No test shows that a packet leaves this computer. With the unit, the controller's
-connection back after pairing does: it finds this computer by its announcement. Pairing
-alone does not, since this computer then calls a device it heard. Nor does a test open
-`platforms/posix`'s multicast socket (the port shared, the group joined, the interface and
-TTL set); its Linux part has met no controller.
-
-Physical check on 2026-12-12 using the application as
-`ZLKTR.app` built from `cc91b0e` (core `171a8c4`), against the controller's flash root
-built from its `8a878cf` (core `92a8597`, on the sealed link).
-
-| What was done | Result |
-|---|---|
-| The application opened for the first time with no interface chosen and one network found | the system asked for the local-network permission; allowed |
-| Pairing with the controller from the window | paired |
-| The controller reading from this computer | files were sent over |
-
-Pairing in the window is made from a row of Devices, which holds only what discovery
-heard, and the controller reaches this computer by its announcement: so the announcement
-left the bundle and the controller's was received, and the sealed resume and the reads
-worked between the two cores. No number was taken: not which files or how many, on which
-decks, how long a load took, or whether a track was heard.
-
-A discovery regression can look like a pairing failure. If the controller
-publishes a peer without waking its disk thread, browsing stays idle even
-after authentication. Verify that a late peer triggers a wake-up and that
-a missing peer schedules a bounded retry. Test the initial pairing state
-before accepting input from the PAIR control.
+| The trace with several requests outstanding, or a send that waits | by reading |
+| That the log of plays is synced, and a full disk | the disk's refusals are a folder in the log's place and a handle that may not write |
+| Of two opens of one fid outstanding together | the refusal of the later (`busy`), and a file served as it is |
 
 ## Proposed
 
@@ -285,10 +236,9 @@ Agreed with core and `zlktr-xz`, built when the controller's side is:
 | The count of a track's plays is shown nowhere here: it is what its file's tag says and the log's plays for the file. Nothing shortens the log, and no command reads it |
 | A disk that does not answer keeps the task of a request given up: once 16 are held, given up and live together, the next is refused `busy` until the disk answers. A folder's read given up keeps the folder until it ends, and the folder's next read is refused `busy` until then |
 | A file's read is not held to a deadline here, and a read of a converted file waits for its conversion. A controller drops a connection whose read takes too long, so audio a controller has loaded may need reading ahead |
-| Converted files, not tested: of two opens of one fid outstanding together, the refusal of the later (`busy`) and a file served as it is. A load on the unit is measured in [the development guide](../plan.md#open-integration-checks) |
 | A source changed with its inode, size and modification time all as they were is not seen: its kept size is used, and its conversion fails or is of both files until the path's size is read again |
 | An MP3 that does not say its length is read through for its size, a small read a frame, some 2,300 a minute of music, and again when its conversion begins: a first listing of many is the slowest. Not timed |
-| A disk that fails each look at one file has its play refused `busy` for as long. Core's list (`plays/reports.zig`, from 5acd608) asks the other plays before it again; a deck with an older Core, or with a list of its own as `zlktr-xz`'s main has now, asks the oldest first, and its later ones wait |
+| A disk that fails each look at one file has its play refused `busy` for as long. The device asks its other plays before it again |
 | A listing reads the header, tags and pictures of every file in the folder it has no size for, as the listing comes to it: a folder of thousands of files on a slow disk is long to list the first time, in many short answers, a folder of more than 16,384 files is read again at every listing, and a file whose bytes are elsewhere (a cloud provider's placeholder) is fetched by a browse |
 | A FLAC whose header counts far more audio than it holds takes memory for the count until its conversion fails, and so does an MP3 within its bound: 10 MB may count 2.8 hours. A conversion told to stop does not see it while it reads the source, and its bytes are counted gone meanwhile. Conversions are not capped in number: every file a client holds open is converted at once and held whole, up to 32 files a connection and eight connections, whatever the limit says |
 | The limit counts converted tracks only. The memory a conversion works in (about 5 MB a track being made, and its waveform's rows, 400 bytes a second of it) and the sizes kept by path are beside it |

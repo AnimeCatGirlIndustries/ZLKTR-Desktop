@@ -1,25 +1,46 @@
 # Desktop
 
-Start with [development](docs/plan.md) and the relevant [spec](docs/README.md).
-Use a component branch. Cross-component changes share an umbrella worktree
-with independent clones. Keep edits in the active worktree.
+Start with the [development guide](docs/plan.md) and the [spec](docs/README.md) of what you
+change. Work on a component branch in an umbrella worktree. A change across components shares one.
 
-- Reproduce the behavior in a focused test, make it pass and simplify.
-  Use generated files, temporary stores and loopback peers. Keep tests
-  independent of personal settings, real libraries and network devices.
-- Keep state changes in the application owner. Shells post commands and
-  draw published state. Isolate platform calls under `platforms/`.
-- Keep scans, database operations and networking away from the audio
-  callback. Bound work and memory before playback. Never wait, allocate,
-  log or perform I/O on a real-time path.
-- Keep shared formats and pure deck logic in Core. `build.zig.zon` names
-  the Core commit. Move it with `zig fetch --save`, then verify the build.
-- Run `zig fmt --check src build build.zig platforms` and `zig build test`.
-  Build affected shells. On macOS that one command also builds the program
-  with Xcode and runs its tests. Add Swift files under `platforms/macos/App`
-  or `Tests` and Xcode takes them: the project file lists no source.
-  Update the contract and record remaining checks
-  in the development guide.
-- Keep personal identifiers, credentials, recordings, raw captures and
-  machine paths private. Land and push verified changes without a separate
-  approval round. Follow umbrella rules for pins and preserve unrelated work.
+## One path
+
+- Each thing is done one way. A change that supersedes something removes it: no alias, no second
+  form of a command, no setting nobody sets, no stand-in for a system nothing is built for.
+- Nothing is kept for an older version: formats, settings and protocols change outright.
+- Nothing is built ahead of its use, and a document states what is built. What is not is a row
+  under Proposed or Open.
+- Look in Core first. What is pure, or what a deck could run, is Core's: `build.zig.zon` names the
+  one commit. Move it with `zig fetch --save`, or try both with `--fork=../zlktr-core`.
+- What only tests need is in `src/app/net/testing.zig` or the test file, never in the program.
+
+## Where a change goes
+
+- The application's owner (`src/app/App.zig`) alone changes its state. Shells post commands, one
+  line of text each, and draw what is published. What waits runs in a task, never in the owner.
+- Bound each request's work and memory. A disk, a device or a conversion holds up its own task alone.
+- A published section goes from `State.zig` through `platforms/macos/zlktr.h`, `Bridge.zig` and
+  `Sections.swift` to the window, and is a line in `platforms/headless/Shell.zig`.
+- What names an operating system is under `platforms/`. Xcode takes each Swift file under
+  `platforms/macos/App` and `Tests`: the project file lists none.
+
+## Check
+
+- Reproduce the behaviour in a focused test, see it fail, make it pass and simplify. Use generated
+  files, temporary directories and loopback: no personal settings, real library or network device.
+- `zig fmt --check src build build.zig platforms`, then `zig build test -Dshell=headless -j2`.
+  Without `-Dshell=headless` Xcode's tests run too, and open a window on the Mac's screen: origin
+  runs them on every push.
+- From the umbrella, `tools/test desktop-deck` for a change to serving, pairing, discovery or plays:
+  it runs this program against the deck's own.
+- A run of the program has its files where `ZLKTR_DATA` names. Never read or write a person's own
+  under `~/Library/Application Support/ZLKTR`. No test opens the program through the system.
+- Update the spec with the change, and what remains unchecked in the development guide.
+
+## Land
+
+- Push the branch, have a fresh reviewer read the commits, answer each finding, and land on origin's
+  green run of that commit with the umbrella's `tools/land zlktr-desktop COMMIT --review NAME`.
+- The program a person uses comes from the umbrella's main by `tools/desktop`, never from a
+  working tree.
+- Keep personal identifiers, credentials, recordings, raw captures and machine paths out of Git.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # The Xcode project's first build phase: the application as a static library, built by Zig
 # for each architecture Xcode is building and joined into one file the program links
-# (docs/spec/macos.md, The Xcode project). Xcode gives the settings named here.
+# (docs/spec/macos.md, The build). Xcode gives the settings named here.
 set -eu
 
 # ZIG names Zig. Left as the bare `zig`, it is looked for where Xcode's own PATH does not

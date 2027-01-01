@@ -180,38 +180,15 @@ application does not choose again.
 
 ## Tests
 
-`zig build test`, on the host, loopback only.
+`zig build test`, on the host, loopback only. `src/app/test.zig` drives the application as a shell
+does: commands posted, sections and events read. Each other file holds its own tests. What each
+shows is its name. The controller in them is the tests' own (`src/app/net/testing.zig`): core's
+server machine over loopback, imported by tests alone.
 
-| Test | Shows |
+| Not shown | |
 |---|---|
-| `src/app/test.zig`: commands change what is published, and what is kept outlasts the application | `name`, `add`, `remove`; a refusal in words, a folder inside a root's among them; the same uid, name, library and roots at a second run |
-| a folder that goes is away until it is back, with others served beside it, and is the same root then | a folder renamed and renamed back, with the look's interval short; looks while the process may have no handle; the one away removed, and the other served still. No volume is unplugged |
-| settings with no uid are left as they are, and how to get out of it is said whole | the words, uncut, said and in `this`; the file byte for byte the same |
-| a wrong library line is not written over by a start, which says that discovery is off for it; corrected, the library is the one it names | the file byte for byte the same; the library published at the second run |
-| a second copy with the same files is another device and keeps nothing, and the next start after the first ends is the first's | two applications on one directory: the second's events, its uid, no `ctl`, a name it does not keep; then its start as the first |
-| where there is no lock to be had the run says why, and keeps what is set | a folder in the lock's place |
-| a save that fails is said and published until one succeeds, and a folder its file has no room for is refused in those words | a file of 16 KiB, its last line a comment; a longer name, then a shorter |
-| settings with wrong lines keep what the others set and go on being kept: each is named, and is a comment in the next that are kept | a setting this program no longer has and a misspelt one; the file untouched by the start; a folder added beside the one there, and both at the next start, which names no line |
-| settings that are there and cannot be read are left as they are: a run without them keeps nothing and chooses no network, and the next that reads them is the same device | a file too long to read, byte for byte the same after a run that was told a name, with no `ctl` in it; its uid and name at the next start, once it is short enough, and the library drawn then for a file that names none |
-| told to stop while it is busy, the application first keeps what it was keeping, and stops | the owner cancelled inside its start: the network it then chooses is in the file, and it ends |
-| commands posted before a stop are carried out, though the stop meets the mailbox while another task has it | a name posted before a stop is in the file |
-| a stop waits so long and no longer for what does not answer, and says what that was | with a listener that is not made standing for what does not answer; no test has a volume that does not, and none runs what a shell does then: the status 1 and its line, and `zl_close` returning with the application left |
-| a new port is kept before the old one's connections are waited for | the owner held where it counts them: the file has the new one already |
-| the application pairs with a controller, which then resumes into it and reads while discovery fails | `pair`, `announce`; a wrong key refused; serving through discovery's retries; a play it reports in `plays.log` |
-| a deck hears the uid and port that the application answers with, also after the port has changed, and that it is gone when discovery is turned off | `announce`, `port`; the announcement decoded as a deck does, against the uid in the handshake at the port listened on |
-| with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off | the `networks` section; the first run's choice; `announce` alone kept |
-| a root is scanned as it is served, and on asking; the files are published in the order chosen from the row asked for; one stopped is said, and a root removed takes its files | 1,500 generated files, through commands and published state |
-| a controller lists and reads while a root is scanned | 20 files read over the loopback, a scan of 1,000 begun again before each |
-| `Scan.zig`: a scan reads each audio file of the root's folders once, and again only what changed; a file and a folder that cannot be read are said, and what was known stays; a scan to be ended ends between two reads; folders are walked as deep as a path may go; a root's folder that is deleted lets go of nothing; a scan whose task is cancelled ends there; memory running out anywhere ends it with everything let go | on a folder of generated files, with no owner |
-| `Files.zig`: the order by each column; a file known at its version; what a whole scan lets go of, and a scan that is not its root's last; the order and the paths after 4,000 random changes | the table alone |
-| `State.zig`: words longer than their room end in a mark, cut between characters | what an event holds of a long text |
-| `Command.zig`: each command's line; the longest line is a command, and a byte more of path is refused as too long; a line that is no command says why | the text form |
-| `Store.zig`: what is saved is what is loaded; a file that is there and cannot be read whole is an error, not a first run; a wrong line changes nothing and is named with why, the others are used, and a save keeps it as a comment, a whole file of them too; its number is the one an editor gives it, among comments, blank lines and either line's end; folders are kept as long as they fit the file, and one that does not is not taken | the store |
-| `roots.zig`: a root is called by its folder, or as near as a deck's list can show, and no two alike; one folder lies in another by whole names | the names, and what does not nest |
-| `value.zig`: a folder is one that a line of the settings gives back the same; a number is digits alone, within its type | the rules the commands and the store share |
-
-The controller in these is the tests' own (`src/app/net/testing.zig`): core's server
-machine over loopback, imported by tests alone.
+| A disk unplugged | a folder is renamed and renamed back in its place |
+| A volume that does not answer, at a stop | a listener that is not made stands for it. What a shell does then is run by none: the status 1 and its line, and `zl_close` returning with the application left |
 
 ## Open
 
@@ -220,5 +197,3 @@ machine over loopback, imported by tests alone.
 | No command lets a key go: core's pairs table has no way to drop one |
 | Why a served connection ended: core's server link gives no reason, so an event can say only that it closed |
 | The devices section holds IPv4 addresses only, as discovery does |
-| A long list's window (the tracks) is not here: fixed with core's browse op and its capped copy ([library.md](library.md)) |
-| Roots and the scan, drives, syncing a list, a snapshot, loading onto a controller's deck, the player: each a later step ([plan](../plan.md)) |

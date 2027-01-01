@@ -9,8 +9,8 @@ with controllers on the local network. A controller can resume and read
 files while the pairing key is available. Each folder is [scanned](spec/library.md#the-scan) into
 a table of its audio files, in memory and shown on both shells. A file a deck plays is
 [served converted](spec/net.md#converted-files) to the deck's form, at its
-open; a deck stores such a file without decoding. The desktop has no durable
-play-report endpoint yet.
+open; a deck stores such a file without decoding. A play the deck
+reports is [kept in a log](spec/net.md#plays).
 
 Run [local checks](../README.md) before changing the network path.
 Loopback tests cover the protocol. Xcode's tests drive the macOS program's
@@ -30,10 +30,10 @@ nothing watches a folder for changes between scans.
 | Signing | A development team in the computer's [own settings](spec/macos.md#signing) | Local-network permission granted once is kept across rebuilds and worktrees |
 | Distribution | Developer ID and notarization | A notarized bundle announces and serves on another computer |
 | Local library | Core catalogue placement, schema and version decisions, query service and MP3 identity | Import and reconcile a scan with bounded queries while serving |
-| Play counts | Core's `played` grammar and the holder's durable write path | A retried report counts once, or returns an explicit refusal |
+| Play counts shown | The stored library | A file's count is its tag's and the log's plays together |
 | Removable drives | Stable library format and safe writes | A controller opens a synced drive after clean eject |
 | Remote drives | Device tree operations and conflict policy | Sync through a controller, preserve plays and distinguish interrupted transfers |
-| Playback | [Audio isolation](spec/audio.md), loader and output device | Audition a track without interruption while scan and sync jobs run |
+| Playback | Core's playback, which Core owns for every program (`../zlktr-core/docs/spec/realtime.md`), and an output device | Audition a track without interruption while scan and sync jobs run |
 | Deck view | Playback and Core's deck model and drawing commands | Compare the same inputs and frames with the emulator |
 
 Signing can proceed alongside. The stored library must resolve
@@ -42,8 +42,7 @@ interoperable data. See Core's `docs/library-plan.md` at the commit `build.zig.z
 
 ## Open integration checks
 
-- No test hears the `heard` and `is no longer heard` lines, and the headless `device`
-  line's uid is unpinned.
+- No test hears the `is no longer heard` line, and the headless `device` line's uid is unpinned.
 - No volume was unplugged under a served root: a test renames the folder. A folder served is
   held open, so the system may refuse to eject its disk until it is removed.
 - The longest path is served to Core's client on both systems: 1,023 bytes below the root on

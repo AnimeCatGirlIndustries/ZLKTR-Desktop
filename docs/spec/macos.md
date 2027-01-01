@@ -2,7 +2,7 @@
 
 What is particular to the first platform: the Xcode project, signing, permissions. The
 program's shape is in [shell.md](shell.md).
-What is measured is under "Known"; the rest is **Proposed**.
+What is not built is under [Proposed](#proposed).
 
 ## Known
 
@@ -69,7 +69,7 @@ one key a setting cannot carry.
 
 A computer's settings are never in Git. `platforms/macos/Config/Local.xcconfig` is ignored,
 and `Local.example.xcconfig` beside it shows what it may hold: `DEVELOPMENT_TEAM`,
-`CODE_SIGN_IDENTITY`, another `PRODUCT_BUNDLE_IDENTIFIER`, `ZIG`. Keep them once a computer
+`CODE_SIGN_IDENTITY`, another `PRODUCT_BUNDLE_IDENTIFIER`, `ZIG`, `ZIG_FORK`, `ZIG_JOBS`. Keep them once a computer
 in `~/.config/zlktr/desktop.xcconfig`: `zig build` links that file as `Local.xcconfig` in
 any checkout that has none, so a new worktree signs as the others do after its first
 `zig build`.
@@ -78,8 +78,7 @@ any checkout that has none, so a new worktree signs as the others do after its f
 
 | Check | Shows |
 |---|---|
-| `platforms/macos/Bridge.zig`'s tests, in `zig build test` | the library opened on loopback, asked, read and closed, and opened again with what it kept; a device's uid crosses as Core's text of it |
-| `platforms/macos/Tests`, run by Xcode in `zig build test` | the Swift side over the library: a command changes what is published, a line that is no command is shown with why, a device's uid the library's text, idle sleep held off by the system's own list of who holds it while a device is connected. They are of the Debug build, whatever `-Doptimize` says. The step prints Xcode's count and fails when no test ran; what Xcode said is kept in `.zig-cache/xcode/test.log`. For this run the program and its tests are linked without the map to the object files: at a failure XCTest opens those files from inside the program, and on an external drive macOS first asks a person, so the run waited with nothing said. Tests started in Xcode itself keep the map and may still ask |
+| `platforms/macos/Tests`, run by Xcode in `zig build test` | the Swift side over the library. They are of the Debug build, whatever `-Doptimize` says. The step prints Xcode's count and fails when no test ran; what Xcode said is kept in `.zig-cache/xcode/test.log`. For this run the program and its tests are linked without the map to the object files: at a failure XCTest opens those files from inside the program, and on an external drive macOS first asks a person, so the run waited with nothing said. Tests started in Xcode itself keep the map and may still ask |
 | The program hosts those tests | Xcode starts the program, which shows its window for the run. The scheme sets `ZLKTR_HOSTS_TESTS`, under which the program starts no application of its own: were it to, every test's own would be refused |
 | Not checked by any test | the program's own start: which directory it chooses, `ZLKTR_DATA`, the alert when the application cannot start. The window's drawing. Both were looked at by a person on the date below. That a Mac left idle stays awake, that App Nap is held off, and what the window says of it: none has been looked at |
 | Measured 2026-12-24 on the revision that added the project, with Core a3c7ecc: arm64, macOS 26.6, Xcode 27.3, Zig 0.17.1 | `zig build` and `zig build test`, debug and `-Doptimize=safe`; `zig build --fork=../zlktr-core` with a Core that does not compile failed in Xcode's build phase; the program started with `ZLKTR_DATA` set, listening and sharing the folder its file named; `zig build -Doptimize=safe` made a program for both architectures with the hardened runtime, and its x86_64 half started under Rosetta and kept its uid |
@@ -115,7 +114,7 @@ team identity above.
 |---|
 | Whether a program signed with a team keeps its local-network permission across builds, as the system is documented to: no team is installed on the workstation, so the first build signed with one is the check |
 | Whether to sandbox: a sandboxed application keeps a security-scoped bookmark a root and a keychain access group |
-| A Developer ID, notarisation, and how an installed copy is updated |
+| A Developer ID, notarisation, and how a copy on another person's computer is updated. On the workstation the umbrella's `tools/desktop` installs the program from the commit its main pins |
 | `zig build --fork` started outside the component's root: Zig 0.17.1 reuses a configuration that spells the fork from an earlier build's directory, for its own compiles as for the path given to Xcode. Measured 2026-12-24: after a build from `src/`, `zig build lib --fork=../../../zlktr-core` from `platforms/macos` looked for Core under the component and failed. The program's build stops with the reason; a later Zig is the fix |
 | The program is built for macOS 14 and has been run on 26.6 alone |
 | An unattended computer (a venue's): a user's keychain is locked after a restart until someone logs in |

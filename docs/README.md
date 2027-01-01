@@ -2,7 +2,7 @@
 
 The application serves audio from the folders a person adds over the local network.
 [Development](plan.md) separates available behavior from the planned
-library, drive sync and playback features.
+library and drive sync.
 
 | You want | Go to |
 |---|---|
@@ -12,7 +12,6 @@ library, drive sync and playback features.
 | A shell: the contract every platform meets, the macOS shell, the headless shell | [spec/shell.md](spec/shell.md) |
 | The network: serving, discovery, pairing, connections | [spec/net.md](spec/net.md) |
 | The library on the desktop: roots, the scan, what is asked of core, drives | [spec/library.md](spec/library.md) |
-| Playback: the real-time thread and what it is kept apart from | [spec/audio.md](spec/audio.md) |
 | macOS: the bundle, the build, permissions, signing, file names | [spec/macos.md](spec/macos.md) |
 
 The shared specifications (the tables, the record layouts, the device tree, 9P, pairing,
