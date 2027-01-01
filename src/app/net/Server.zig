@@ -1,8 +1,8 @@
 //! One accepted connection of a 9P server: zlktr-core's server link over a TCP stream, the
-//! same for this computer's server and the tests' controller. The connection's task receives;
-//! a host that answers a request later does its work in tasks of its own and calls `complete`;
-//! whoever makes a reply ready sends it. One lock a connection holds the link: nothing a connection waits
-//! for (its socket, a host's disk) is waited for by another connection.
+//! same for this computer's server and the tests' controller. The connection's task receives; a
+//! host that answers a request later does its work in tasks of its own and calls `complete`;
+//! whoever makes a reply ready sends it. One lock a connection holds the link: nothing a
+//! connection waits for (its socket, a host's disk) is waited for by another connection.
 //!
 //! A host is called with the lock held, from `step` inside `run` and inside `complete`. It
 //! must not wait there: what takes time is a task that takes the lock again to answer.
