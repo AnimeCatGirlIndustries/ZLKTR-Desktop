@@ -41,7 +41,9 @@ umbrella's `docs/design/screens/desktop.md`, "Drives".
 |---|---|---|---|---|---|
 | A machine's files: which are served, and which folder is away | The folders | the name each is served under, its path, and "Not connected" | Built | [the section `roots`][state] | [src/app/test.zig][app test] |
 | A machine's files: a folder that could not be added | The activity | a line with why | Built | [the events][events] | [src/app/test.zig][app test] |
-| Discovery: where the desktop can be found | The status line | the address and the port where it is announced; the port alone with "not announced", or while announcing fails and is tried again; or "Not listening" | Built | [the section `this`][state] | none |
+| Discovery: where the desktop can be found | The status line | the address and the port where it is announced; the port alone with "not announced", or while announcing fails and is tried again | Built | [the section `this`][state] | none |
+| spec:link/who-talks#shows-not-serving | The status line | "Not listening" | Built | [the section `this`][state] | none |
+| spec:link/who-talks#shows-not-serving | The activity | that it cannot listen on its port, and why | Built | [the events][events] | [src/app/test.zig][app test] |
 | Discovery: which networks there are | Announce on | each network's name and address, and "not connected" for a chosen one that is gone | Built | [the section `networks`][state] | [src/app/test.zig][app test], for the networks |
 | Discovery: who is heard | The devices | name, kind, address, and "yes" under Heard | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
 | Discovery: that it fails | The activity | why, and when it is tried again | Built | [the events][events] | [src/app/test.zig][app test] |
@@ -49,7 +51,8 @@ umbrella's `docs/design/screens/desktop.md`, "Drives".
 | spec:link/who-talks#shows-messages | The log | a line each, while `trace` is on | Built | [the trace][trace] | [src/app/net/test.zig][net test] |
 | spec:link/who-talks#shows-clients | The status line | how many are connected | Built | [the section `share`][state] | [EngineTests.swift][engine test] |
 | spec:link/pairing#shows-paired | The devices | "yes" under Paired | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
-| spec:link/pairing#shows-why-not | The activity | "paired with", or why it failed | Built | [the events][events] | [src/app/test.zig][app test] |
+| spec:link/pairing#shows-paired | The activity | "paired with", and with whom | Built | [the events][events] | [src/app/test.zig][app test] |
+| spec:link/pairing#shows-why-not | The activity | why it failed | Built | [the events][events] | [src/app/test.zig][app test] |
 | A play sent: one that could not be kept | The activity | a line with why | Built | [the events][events] | [Plays.zig][plays test], but for its words |
 | Access by a drive: who asks, who is linked, who is known or blocked | The drives | a row each, those that ask first | Proposed | [the sections `requests` and `drives`][read] | |
 | Access by a drive: the figures to compare with the player's, and the time left | The drives | six figures on the row of a new drive, or of a player with no drive, until the yes at the player | Proposed | [the section `requests`][read] | |
