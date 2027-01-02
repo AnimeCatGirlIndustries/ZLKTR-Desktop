@@ -1,4 +1,4 @@
-//! The macOS program (docs/spec/macos.md, The build): Zig makes the application as a static
+//! The macOS program (docs/development.md#the-macos-build): Zig makes the application as a static
 //! library, and the Xcode project under `platforms/macos` makes the program from it. Xcode
 //! asks for the library itself (`platforms/macos/build-library.sh`), so the project opened
 //! in Xcode and `zig build` here make the same thing the same way.
@@ -59,7 +59,7 @@ pub const Xcode = struct {
     const derived = "xcode";
 
     /// A computer's own settings for Xcode, kept once outside every checkout
-    /// (docs/spec/macos.md, Signing): linked into this checkout when it has none.
+    /// (docs/development.md#signing): linked into this checkout when it has none.
     const link_local =
         \\set -eu
         \\[ -f "$HOME/.config/zlktr/desktop.xcconfig" ] || exit 0

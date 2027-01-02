@@ -1,6 +1,6 @@
 import Foundation
 
-// What the application publishes and says (docs/spec/app.md, Published state), as values
+// What the application publishes and says (docs/contracts/application.md#published-state), as values
 // the views draw. Each is made from the library's own struct and holds nothing else.
 
 /// Text the library gives as bytes with a length.

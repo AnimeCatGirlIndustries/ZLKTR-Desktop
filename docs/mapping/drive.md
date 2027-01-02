@@ -40,10 +40,10 @@ None.
 |---|---|---|
 | The longest the settings' file may be | 16 | KiB |
 
-[commands]: ../spec/app.md#commands
-[state]: ../spec/app.md#published-state
-[events]: ../spec/app.md#events
-[kept]: ../spec/app.md#what-is-kept-between-runs
+[commands]: ../contracts/application.md#commands
+[state]: ../contracts/application.md#published-state
+[events]: ../contracts/application.md#events
+[kept]: ../contracts/kept-files.md
 [store]: ../../src/app/Store.zig
 [app test]: ../../src/app/test.zig
 [engine test]: ../../platforms/macos/Tests/EngineTests.swift

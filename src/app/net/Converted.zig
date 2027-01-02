@@ -1,6 +1,6 @@
 //! The shared folders' audio as a deck's page form: which files are served converted, how
 //! large each is before a sample is made, and the converted tracks held in memory
-//! (docs/spec/net.md, "Converted files"; core's docs/spec/audio-form.md).
+//! (docs/contracts/converted-files.md; zlktr-core/docs/spec/audio-form.md).
 //!
 //! Which file is converted, and what is written of it, is core's (`audio.form_file`): one
 //! whose header core reads, of a rate a deck takes and a length the form holds. Any other

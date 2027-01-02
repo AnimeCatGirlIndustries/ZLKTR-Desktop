@@ -1,5 +1,5 @@
 //! The application's owner: the one task that changes the application's state
-//! (docs/spec/app.md). A shell posts commands; the tasks the owner started tell it what
+//! (docs/contracts/application.md#the-writer). A shell posts commands; the tasks the owner started tell it what
 //! happened; it changes its state, publishes the sections that moved, says what happened
 //! as events, and wakes the shell. Nothing else writes that state.
 //!

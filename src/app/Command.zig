@@ -1,4 +1,4 @@
-//! What a shell may ask of the application (docs/spec/app.md, Commands). A value: its text
+//! What a shell may ask of the application (docs/contracts/application.md#commands). A value: its text
 //! is held inside, so a command posted is the application's from then on.
 //!
 //! Every command has one form, a line of text: the headless shell reads it, and the window

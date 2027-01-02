@@ -1,6 +1,6 @@
 //! What the network's tasks tell whoever started them: the application's owner, or a test.
 //! A value, copied; nothing in it is borrowed. A task never changes application state
-//! itself: it says what happened here and the owner does the rest (docs/spec/app.md).
+//! itself: it says what happened here and the owner does the rest (docs/contracts/application.md#the-writer).
 const std = @import("std");
 const core = @import("zlktr_core");
 const Discovery = @import("Discovery.zig");

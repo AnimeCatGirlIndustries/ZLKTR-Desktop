@@ -1,8 +1,8 @@
 //! The plays other devices report of this computer's files, kept in a text file in the
-//! application's directory: Core's log, a play a line (`core.plays.kept`, and docs/spec/plays.md
-//! there, The holder). The decision is Core's too; this is the file, and the turn each report
-//! takes. The file is read at the first report, and again where it is not as this left it. No audio
-//! file is written.
+//! application's directory: Core's log, a play a line (`core.plays.kept`,
+//! zlktr-core/docs/spec/plays.md, docs/contracts/plays-kept.md). The decision is Core's too; this is
+//! the file, and the turn each report takes. The file is read at the first report, and again where
+//! it is not as this left it. No audio file is written.
 const std = @import("std");
 const Io = std.Io;
 const core = @import("zlktr_core");

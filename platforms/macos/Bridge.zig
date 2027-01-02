@@ -1,5 +1,5 @@
-//! The application as a library for the macOS program (docs/spec/shell.md, The macOS
-//! shell): `libzlktr.a`, which the Xcode project beside this file links. The program is
+//! The application as a library for the macOS program
+//! (docs/contracts/shells.md#the-macos-shell): `libzlktr.a`, which the Xcode project beside this file links. The program is
 //! Swift and owns the process; this starts the application for it, takes its commands and
 //! copies out what the application publishes and says. Nothing here or there decides
 //! anything of the application's.

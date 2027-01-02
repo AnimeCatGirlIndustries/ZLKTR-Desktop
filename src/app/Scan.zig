@@ -1,5 +1,5 @@
 //! One walk of a root's folders, reading what each audio file says of itself into `Files`
-//! (docs/spec/library.md, The scan). A task of its own, one file open at a time; it decides
+//! (docs/contracts/folders-and-scan.md#the-scan). A task of its own, one file open at a time; it decides
 //! nothing of rows, and stops between any two reads once it is told to.
 const std = @import("std");
 const Io = std.Io;

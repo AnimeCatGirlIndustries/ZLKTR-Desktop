@@ -1,36 +1,39 @@
-# Desktop documentation
+# Documents
 
-The application serves audio from the folders a person adds over the local network.
-[Development](plan.md) separates available behavior from the planned
-library and drive sync.
+How Desktop is built and what each of its parts does. What it is for and how it is started is in the
+[README](../README.md); the rules of working here are in [AGENTS.md](../AGENTS.md). What a thing means
+to a person, on any machine, is in the umbrella's [definitions](../../docs/specs/README.md), and how
+it is used in the umbrella's [manual](../../docs/manual/desktop/README.md).
 
-| You want | Go to |
+| Document | Holds |
 |---|---|
-| How the whole fits: layers, modules, threads, what is core's and what is the desktop's | [architecture.md](architecture.md) |
-| The order of work, what each step waits on, what is undecided | [plan.md](plan.md) |
-| What each control and part of the window does, by the project's definitions | [mapping/README.md](mapping/README.md) |
-| The application: its owner, the commands a shell posts, the state it reads | [spec/app.md](spec/app.md) |
-| A shell: the contract every platform meets, the macOS shell, the headless shell | [spec/shell.md](spec/shell.md) |
-| The network: serving, discovery, pairing, connections | [spec/net.md](spec/net.md) |
-| The library on the desktop: roots, the scan, the files table, drives | [spec/library.md](spec/library.md) |
-| Drives tied to this computer: requests and Enable, profiles and their lists, a drive in this Mac (proposed) | [spec/drives.md](spec/drives.md) |
-| The analysis pass: where it runs, what it gives way to, how it ends and goes on (proposed) | [spec/analysis.md](spec/analysis.md) |
-| macOS: the bundle, the build, permissions, signing, file names | [spec/macos.md](spec/macos.md) |
+| [architecture.md](architecture.md) | layers, threads, what is core's and what is the desktop's, and where each thing is in the source |
+| [development.md](development.md) | the tests, the macOS build and its settings, signing, permissions |
+| [mapping/README.md](mapping/README.md) | what each control and part of the window does, by the project's definitions |
+| [reference/macos.md](reference/macos.md) | what was found out about the system |
+| [plan.md](plan.md) | what comes next, and the checks still to make |
 
-The shared specifications (the library, the device tree, 9P, pairing, discovery) are
-`../zlktr-core/docs/spec/`. Nothing here repeats them.
+## Contracts
 
-## Words
+What each part does, in the form the umbrella's
+[guide](../../docs/development/documentation.md#a-components-contract) gives a contract.
 
-| Word | Means |
+| The application | Holds |
 |---|---|
-| Library | a set of audio files and the one database describing them: a drive's, or this computer's local library |
-| Drive | a stick or disk that carries a library between computers and controllers |
-| Root | a folder a library's files are in. A drive has one; the local library has several |
-| Device | a controller or a computer on the network |
-| Controller | an XDJ-XZ running `zlktr-xz`. Its own documents say "the deck" |
-| Shell | the part of the application a person sees on one platform: its windows and menus, or none |
-| Owner | the one task that changes the application's state |
-| Serving | answering another device's 9P requests from this computer's tree |
-| Pairing | two devices proving a six-digit code to each other, after which they share a key. A click on Enable is [proposed](spec/drives.md) in its place |
-| Seal | the encryption every 9P connection runs inside once pairing or a resume has checked |
+| [application.md](contracts/application.md) | its one writer, the commands a shell posts, the state and the events it reads, and its end |
+| [shells.md](contracts/shells.md) | what every platform meets, the headless shell, the macOS shell, and a Mac kept awake |
+| [kept-files.md](contracts/kept-files.md) | the settings kept between runs, and the lock |
+| [folders-and-scan.md](contracts/folders-and-scan.md) | the folders added, the scan, and the table of files |
+
+| The network | Holds |
+|---|---|
+| [serving.md](contracts/serving.md) | the folders served, every limit of a connection, and the trace |
+| [converted-files.md](contracts/converted-files.md) | the audio converted for a player, and what is held of it |
+| [plays-kept.md](contracts/plays-kept.md) | the log of the plays that players report |
+| [pairing.md](contracts/pairing.md) | pairing with a player by its code |
+| [discovery.md](contracts/discovery.md) | being found, and hearing who is there |
+
+| Proposed | Holds |
+|---|---|
+| [tied-drives.md](contracts/tied-drives.md) | drives tied to this computer: requests and Enable, profiles and their lists, a drive in this Mac |
+| [analysis.md](contracts/analysis.md) | the analysis pass: where it runs, what it gives way to, how it ends and goes on |

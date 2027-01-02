@@ -22,12 +22,12 @@ A row's Status is the guide's: `Built`; or `Proposed`, the project's meaning,
 not built.
 
 The window is the Mac's. What a control asks of the program it posts as a
-[command](../spec/app.md#commands), a line of text. The headless program, which
+[command](../contracts/application.md#commands), a line of text. The headless program, which
 has no window, takes the same lines on its input and writes what the window
 shows on its output. So it has a row of its own only for what the window has no
 control for.
 
-The activity has a line for every [event](../spec/app.md#events), and one with
+The activity has a line for every [event](../contracts/application.md#events), and one with
 why for each command that was refused. The rows that name it are those a
 definition has something to say of.
 

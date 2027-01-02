@@ -95,17 +95,17 @@ None.
 | The most devices listed | 16 | devices |
 | The most networks listed | 8 | networks |
 
-[window]: ../spec/shell.md#the-macos-shell
-[commands]: ../spec/app.md#commands
-[state]: ../spec/app.md#published-state
-[events]: ../spec/app.md#events
-[ask]: ../spec/drives.md#what-a-shell-may-ask
-[read]: ../spec/drives.md#what-a-shell-may-read
-[plays]: ../spec/net.md#plays
+[window]: ../contracts/shells.md#the-macos-shell
+[commands]: ../contracts/application.md#commands
+[state]: ../contracts/application.md#published-state
+[events]: ../contracts/application.md#events
+[ask]: ../contracts/tied-drives.md#what-a-shell-may-ask
+[read]: ../contracts/tied-drives.md#what-a-shell-may-read
+[plays]: ../contracts/plays-kept.md
 [command]: ../../src/app/Command.zig
 [plays test]: ../../src/app/net/Plays.zig
-[net]: ../spec/net.md#serving
-[trace]: ../spec/net.md#the-trace
+[net]: ../contracts/serving.md
+[trace]: ../contracts/serving.md#the-trace
 [app test]: ../../src/app/test.zig
 [net test]: ../../src/app/net/test.zig
 [engine test]: ../../platforms/macos/Tests/EngineTests.swift

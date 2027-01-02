@@ -84,11 +84,11 @@ None.
 | The most files held | 200,000 | files |
 | The rows of the table asked for at once | 128 | rows |
 
-[window]: ../spec/shell.md#the-macos-shell
-[scan]: ../spec/library.md#the-scan
-[commands]: ../spec/app.md#commands
-[state]: ../spec/app.md#published-state
-[events]: ../spec/app.md#events
+[window]: ../contracts/shells.md#the-macos-shell
+[scan]: ../contracts/folders-and-scan.md#the-scan
+[commands]: ../contracts/application.md#commands
+[state]: ../contracts/application.md#published-state
+[events]: ../contracts/application.md#events
 [app test]: ../../src/app/test.zig
 [files]: ../../src/app/Files.zig
 [scan test]: ../../src/app/Scan.zig

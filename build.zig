@@ -11,7 +11,7 @@
 //!
 //! The platform is chosen from the target's system, never the build host. The macOS
 //! program is Xcode's to make: for this computer in a debug build, for both architectures
-//! in any other (docs/spec/macos.md).
+//! in any other (docs/development.md#the-macos-build).
 const std = @import("std");
 const macos = @import("build/macos.zig");
 

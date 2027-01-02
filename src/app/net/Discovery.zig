@@ -4,7 +4,7 @@
 //! the check of a datagram's interface, the delay before an answer, and the retry after a
 //! failed attempt. What happens is reported (`Report.zig`), never printed. A multicast
 //! failure must not discard the 9P listener, identity, retained keys or an active stream.
-//! IPv4 only, as zlktr-core's docs/spec/discovery.md has it.
+//! IPv4 only, as zlktr-core/docs/spec/discovery.md has it.
 const std = @import("std");
 const Io = std.Io;
 const Report = @import("Report.zig");

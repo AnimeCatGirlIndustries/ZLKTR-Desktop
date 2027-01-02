@@ -45,8 +45,8 @@ None.
 | How long the program's end is waited for | 5 | s |
 | The activity's lines kept | 1,000 | lines |
 
-[window]: ../spec/shell.md#the-macos-shell
-[headless]: ../spec/shell.md#the-headless-shell
-[awake]: ../spec/macos.md#staying-awake
+[window]: ../contracts/shells.md#the-macos-shell
+[headless]: ../contracts/shells.md#the-headless-shell
+[awake]: ../contracts/shells.md#staying-awake
 [shell test]: ../../platforms/headless/Shell.zig
 [engine test]: ../../platforms/macos/Tests/EngineTests.swift

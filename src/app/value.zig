@@ -33,8 +33,8 @@ pub fn number(comptime T: type, text: []const u8) ?T {
     return std.fmt.parseInt(T, text, 10) catch null;
 }
 
-/// Whether a text kept as a line's value is read back the same (core's
-/// docs/spec/config-file.md, "A program whose values are text").
+/// Whether a text kept as a line's value is read back the same:
+/// spec:drive/config-file#text-held.
 pub fn carried(text: []const u8) bool {
     if (std.mem.indexOfScalar(u8, text, '\n') != null) return false;
     return std.mem.trimEnd(u8, std.mem.trimStart(u8, text, " \t"), " \t\r").len == text.len;

@@ -1,4 +1,4 @@
-//! What is decided of the folders a person adds (docs/spec/library.md, Roots): the name one
+//! What is decided of the folders a person adds (docs/contracts/folders-and-scan.md#a-root): the name one
 //! is served under, and whether one lies in another. Text alone, nothing asked of the disk.
 const std = @import("std");
 const core = @import("zlktr_core");

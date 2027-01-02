@@ -1,6 +1,6 @@
 //! The entry of the program Zig makes whole, `zlktr`: `std.Io` and the allocator from the
 //! process, the headless shell, the application's owner started, the shell run on this
-//! thread until the person is done, the owner stopped (docs/spec/app.md). The macOS
+//! thread until the person is done, the owner stopped (docs/contracts/application.md). The macOS
 //! program's entry is Swift's (platforms/macos).
 const std = @import("std");
 const Io = std.Io;

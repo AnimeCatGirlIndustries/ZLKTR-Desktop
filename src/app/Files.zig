@@ -1,5 +1,5 @@
 //! The roots' files as their last scans found them, in memory, in the order a person chose
-//! (docs/spec/library.md, Before the database). A scan's task writes here (`Scan.zig`) and the
+//! (docs/contracts/folders-and-scan.md#the-files-table). A scan's task writes here (`Scan.zig`) and the
 //! owner reads a window of it to publish; the lock is held for work on memory alone.
 //!
 //! Each scan has a number, given by `begin`. What one says of a root is taken while its number

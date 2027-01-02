@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The folders' audio files (docs/spec/shell.md, The macOS shell): how many, the scan's controls,
+/// The folders' audio files (docs/contracts/shells.md#the-macos-shell): how many, the scan's controls,
 /// and the table.
 struct TracksView: View {
     @Environment(Engine.self) private var engine

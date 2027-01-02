@@ -1,5 +1,5 @@
-/* The application as a library, for the macOS program (docs/spec/shell.md, The macOS
- * shell). Zig builds `libzlktr.a` from platforms/macos/Bridge.zig, which is compiled
+/* The application as a library, for the macOS program
+ * (docs/contracts/shells.md#the-macos-shell). Zig builds `libzlktr.a` from platforms/macos/Bridge.zig, which is compiled
  * against the translation of this file: a declaration here that does not match its
  * definition there fails the build. The Xcode project links the library and reads this
  * file as its bridging header.
@@ -141,7 +141,7 @@ void zl_close(void);
 
 /* ---- commands, published state and events */
 
-/* A command as its line of text (docs/spec/app.md). NULL when it was taken; else why it
+/* A command as its line of text (docs/contracts/application.md#commands). NULL when it was taken; else why it
  * was not, as static NUL-terminated words to show. */
 const char *zl_post(const char *line, size_t len);
 

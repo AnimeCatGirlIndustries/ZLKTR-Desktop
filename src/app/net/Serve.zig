@@ -1,5 +1,5 @@
 //! This computer serving folders of audio to controllers over 9P, and taking
-//! the plays they report (docs/spec/net.md). No file served is written.
+//! the plays they report (docs/contracts/serving.md). No file served is written.
 //!
 //!     /device                         core's Device record: uid, kind, name, program, connections free
 //!     /ctl                            core's commands, written: a play (`Plays.zig`)
@@ -245,7 +245,7 @@ pub const Shared = struct {
     }
 
     /// The tree's `device` file: core's `Device` record, made when asked so that it says
-    /// the connections this server would take now (docs/spec/tree.md, `device`).
+    /// the connections this server would take now (zlktr-core/docs/spec/tree.md, `device`).
     fn device(self: *Shared, buffer: []u8) []const u8 {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);

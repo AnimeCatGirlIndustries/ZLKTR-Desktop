@@ -1,7 +1,7 @@
 //! A TCP stream's bytes, for one of zlktr-core's links: some bytes received into the space
 //! a link gives, and a link's bytes sent whole. Nothing here knows 9P: gathering bytes into
-//! messages, and holding a message until it is sent, are the link's (core's
-//! docs/spec/ninep.md, The link). The seal is the link's.
+//! messages, and holding a message until it is sent, are the link's
+//! (zlktr-core/docs/spec/ninep.md#the-link). The seal is the link's.
 const std = @import("std");
 const Io = std.Io;
 
@@ -16,8 +16,8 @@ pub const Error = error{
 };
 
 /// The largest message: what this computer asks as a client and the most it offers as a server.
-/// It is what a deck asks; more bought nothing when it was read on the unit (zlktr-core's
-/// docs/ninep-plan.md, Readings).
+/// It is what a deck asks; more bought nothing when it was read on the unit
+/// (zlktr-core/docs/ninep-plan.md).
 pub const msize: u32 = 64 * 1024;
 
 /// The most sent at once under a limit. The limit is on the wait for room; the send after it

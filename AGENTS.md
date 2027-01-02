@@ -1,7 +1,7 @@
 # Desktop
 
-Start with the [development guide](docs/plan.md) and the [spec](docs/README.md) of what you
-change. Work on a component branch in an umbrella worktree. A change across components shares one.
+Start with [docs/README.md](docs/README.md) and the contract of what you change. Work
+on a component branch in an umbrella worktree. A change across components shares one.
 
 ## One path
 
@@ -35,7 +35,7 @@ change. Work on a component branch in an umbrella worktree. A change across comp
   it runs this program against the deck's own.
 - A run of the program has its files where `ZLKTR_DATA` names. Never read or write a person's own
   under `~/Library/Application Support/ZLKTR`. No test opens the program through the system.
-- Update the spec with the change, and what remains unchecked in the development guide.
+- Update the contract with the change, and under its Open what remains unchecked.
 
 ## Land
 

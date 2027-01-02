@@ -1,8 +1,8 @@
 # ZLKTR-Desktop
 
-The desktop application of ZLKTR: a DJ's library on a computer, served to an XDJ-XZ
-running `zlktr-xz` over the local network. macOS first. A work in progress:
-today the application serves folders of audio to a controller and pairs with it, from
+The desktop application of ZLKTR: a DJ's library on a computer, served to a player (an XDJ-XZ
+running `zlktr-xz`) over the local network. macOS first. A work in progress:
+today the application serves folders of audio to a player and pairs with it, from
 one window on macOS or from lines of text there and on Linux; the library is [planned](docs/plan.md).
 
 ```sh
@@ -15,12 +15,12 @@ zig build -Dshell=headless                       # zig-out/bin/zlktr, no window
 ZLKTR_DATA="$(mktemp -d)" zig-out/bin/zlktr
 ```
 
-On macOS the program is an [Xcode project](docs/spec/macos.md): Zig builds the
+On macOS the program is an [Xcode project](docs/development.md#the-macos-build): Zig builds the
 application as a static library and Xcode makes the program from it, signs it and
 runs its tests. `zig build` drives Xcode, and Xcode asks Zig for the library, so
 both make the same thing. It needs Xcode 16 or later. With no signing team named
 the program is signed to run on the computer that built it; name a
-[team](docs/spec/macos.md#signing) once a computer and every checkout uses it.
+[team](docs/development.md#signing) once a computer and every checkout uses it.
 
 | Made | Where | Remove with |
 |---|---|---|
@@ -40,7 +40,7 @@ whole and for both architectures. The tests are of the debug build either way.
 Origin runs the format check, the build and the tests on every pushed branch and
 tag, on macOS and on Linux with the headless shell, against the Core commit
 `build.zig.zon` names ([workflow](.github/workflows/ci.yml)). What
-no test shows is said in the specs ([net.md](docs/spec/net.md#tests)) and in the [development guide](docs/plan.md).
+no test shows is said in each part's [contract](docs/README.md#contracts).
 
 The program a person uses is installed in `~/Applications` by the umbrella's `tools/desktop`,
 from the commit its main pins: no build of a working tree is anyone's installed program.
@@ -50,8 +50,8 @@ choose a persistent application data directory instead. The macOS program reads
 the same variable, so a build being tried can keep its files apart from the
 person's: `ZLKTR_DATA="$(mktemp -d)" zig-out/ZLKTR.app/Contents/MacOS/ZLKTR`. In the headless shell
 use `add` with a folder, `announce` with a local interface's name, and `pair` with
-the controller's uid, as its `device` line gives it, and the code it shows. See the
-[command reference](docs/spec/app.md) and [development guide](docs/plan.md).
+the player's uid, as its `device` line gives it, and the code it shows. See the
+[commands](docs/contracts/application.md#commands).
 
 Use Zig 0.17.1. Core is a Zig package and its own `build.zig` makes its
 modules. `build.zig.zon` names the one Core commit this tree builds with, and

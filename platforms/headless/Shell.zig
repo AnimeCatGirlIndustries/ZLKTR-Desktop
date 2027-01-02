@@ -1,4 +1,4 @@
-//! The shell with no window (docs/spec/shell.md, The headless shell). Commands are read as
+//! The shell with no window (docs/contracts/shells.md#the-headless-shell). Commands are read as
 //! lines of text on standard input, in the application's own words (`app.Command.parse`),
 //! and what the application publishes and says is written as lines on standard output. It
 //! has no flags and decides nothing.

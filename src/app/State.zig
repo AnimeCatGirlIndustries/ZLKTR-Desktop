@@ -1,5 +1,5 @@
 //! What a shell may read: sections the owner publishes, and the events it says
-//! (docs/spec/app.md, Published state). A section is core's published value: the owner is
+//! (docs/contracts/application.md#published-state). A section is core's published value: the owner is
 //! its one writer, and a shell copies it out in one attempt, trying again on its next turn
 //! if it met a write. Nothing here points anywhere: every value is copied whole.
 const std = @import("std");

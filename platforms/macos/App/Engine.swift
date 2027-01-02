@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import os
 
-/// The application, as the program sees it (docs/spec/shell.md, The macOS shell): started
+/// The application, as the program sees it (docs/contracts/shells.md#the-macos-shell): started
 /// and stopped, asked by a command's line of text, and read as what it last published and
 /// said. It decides nothing: every rule is the application's, in the library.
 ///
@@ -50,7 +50,7 @@ final class Engine {
         stayAwake(false)
     }
 
-    /// A command, as its line (docs/spec/app.md). One the application could not take is
+    /// A command, as its line (docs/contracts/application.md#commands). One the application could not take is
     /// shown where what it says is shown, and false.
     @discardableResult
     func post(_ line: String) -> Bool {

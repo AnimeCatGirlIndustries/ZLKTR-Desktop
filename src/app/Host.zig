@@ -1,5 +1,5 @@
 //! What the application asks of its platform: the few things `std.Io` cannot answer
-//! (docs/spec/shell.md, The contract). A shell makes one and hands it to the application.
+//! (docs/contracts/shells.md#the-contract). A shell makes one and hands it to the application.
 //! A member is added with its first caller.
 const std = @import("std");
 const Io = std.Io;
