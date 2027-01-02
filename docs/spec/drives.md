@@ -38,7 +38,7 @@ An entry made by Block on a new drive's request holds its key, its name and the 
 | `.past` | added to and synced; written whole when it holds half as many again as it must |
 | A new file that a cut write left | is removed at the start, as it holds secrets |
 | By whom | a task, one write at a time in the order of the changes, never the owner |
-| A profile's files that `drives` does not name | stay, and are said at the start: an older `drives` may have been put back. Only those of a uid that a waiting tie was to make are removed |
+| A profile's files that `drives` does not name | stay, and are said at the start: an older `drives` may have been put back. Only those of a uid that a waiting tie was to make are removed, and only while they are as they were first written, an empty list at its first revision |
 | With no lock on the directory, whatever the reason | not at all, and not read. `desktop.conf` is kept without a lock where a volume has none; these are not, since two programs would undo each other's invalidations |
 
 For an edit: what it removes and its new revision go to `.past`; then `.list`; then the answer. A stop between the two
