@@ -64,7 +64,7 @@ listed as it is that once.
 
 | | |
 |---|---|
-| Converted tracks held | 2 GiB (`Converted.limit_most`), about twelve of ten minutes. With enough open at once, more |
+| Converted tracks held | 2 GiB (`Converted.limit_most`), about thirteen of ten minutes. With enough open at once, more |
 | Sizes kept | 16,384 paths. Past that all are forgotten together |
 | Conversions at once | not capped: every file a player holds open, up to 32 a connection and eight connections |
 | The memory one works in | about 5 MB, and its waveform's rows, 400 bytes a second of sound. Neither counts to the 2 GiB |
@@ -95,7 +95,7 @@ time. This computer's share, from each request to its reply, was 0.87 s of the t
 
 ## How it is checked
 
-`src/app/net/test.zig`, its tests of "a file a deck takes is served in a deck's page form", of an
+`src/app/net/test.zig`, its tests of "a file a deck takes is served in a deck's page form: …", of an
 AIFF, a FLAC and an MP3, of what is served as it is, of the limit, of a conversion let go or failed,
 and of a source changed before its conversion's end and part of the way through.
 

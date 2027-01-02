@@ -83,14 +83,15 @@ the connection held, more on a slow standard error. What ends a connection has n
   they end.
 - A file served as it is is read at the offset asked, through the handle its open made, and nothing
   of it is held in memory. A converted file is held whole.
-- A file swapped for a link between its walk and its open is refused: the open checks, without
-  following, the inode that was looked at.
+- A file swapped for a link between its walk and its open is refused: the open looks at the path
+  without following a link, and refuses where the file it then opened has another inode.
 - A request given up keeps none of the connection's 8: its task has one of 8 places more until the
   disk lets it go, and a wait for a conversion ends at once.
 - An open the system refuses for want of a handle is refused `read_failed`, and the connection goes
   on. An open folder holds a handle, as an open file does.
-- `audio/` lists the roots by name, with no disk asked, so a volume that does not answer holds up no
-  listing of the others.
+- A root removed, or whose folder went, is `no_such_file` to a walk, a stat and an open from then on.
+- `audio/` lists the roots by name, with no disk asked, and with none served is empty. So a volume
+  that does not answer holds up no listing of the others.
 
 ### A folder's listing
 
@@ -132,7 +133,6 @@ the connection held, more on a slow standard error. What ends a connection has n
 | A folder's read | answers within 1 s where it can (`Serve.folder_turn_ns`): a player gives an answer 10 s |
 | A name | 765 bytes, by core's `files.op.isName` |
 | A path | the whole of it, from `lib/`, 4,096 bytes, as a player holds it, and the part below the root what this system opens in one call: 1,023 bytes on macOS. A name whose path would pass either is neither listed nor walked, so nothing is listed that cannot be opened, and a [scan](folders-and-scan.md#the-scan) says how many it left out. On macOS the root's name takes nothing from that. On Linux a longer name leaves less |
-| Roots | 16 |
 
 ## How it is checked
 

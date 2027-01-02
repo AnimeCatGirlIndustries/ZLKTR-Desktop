@@ -65,10 +65,10 @@ build refuses any other target.
 |---|---|---|
 | 9P | the codec, pairing, the client and server machines, the link and its seal, the table of kept keys | sockets, a task a connection, the tree's nodes over this computer's files |
 | Discovery | the mDNS codec, the records, the machine that announces, answers and keeps the machines heard | the socket and its join, the interface's facts, trying again |
-| A file's audio | the header readers, a track's text from its tags, Serato's data, the decoders, the converted form | opening the file and handing bytes over; the converted tracks held |
+| A file's audio | the header readers, a track's text from its tags, Serato's data, its fingerprint but for an MP3's, the decoders, the converted form | opening the file and handing bytes over; the converted tracks held |
 | The library | a file's facts read for a list; the rest is proposed | the scan and the files table; drives appearing and leaving, proposed |
 | Sorting text | the sort key | |
-| Playback | all of it, for every program | nothing yet |
+| Playback | the resampler, the conversion to the engine's rate, the waveforms, the jog's tracker and platter, what a deck's controls mean, the deck's step, state and commands. The rest is core's to specify, for every program | nothing yet |
 | A deck's screen | drawing as a list of commands (`draw`), and the screen as data (`scene`) | nothing yet |
 | What a person sees | | every window |
 

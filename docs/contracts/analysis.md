@@ -57,7 +57,7 @@ It is **held** while a player is being served. Held, it begins no file, and one 
 | A player is being served | |
 |---|---|
 | from a request for a file's bytes until 1 s after its answer | 1 s is a first value, and so is the next row's 10. So a load is held through as one |
-| and for at most 10 s of a request that has no answer | a deck [gives an answer 10 s](serving.md#behaviour), and a disk that does not answer one is not to stop the pass on every other |
+| and for at most 10 s of a request that has no answer | a deck [gives an answer 10 s](serving.md#limits-and-budgets), and a disk that does not answer one is not to stop the pass on every other |
 | The same of a conversion, from its beginning | until 1 s after its last piece, and for at most 10 s without a piece. A request that waits for a converted file's bytes is not counted beside it: it may wait for a minute while pieces come |
 | One past its 10 s | is counted no more until it ends, and while there is one, nothing asked of its volume holds the pass. So a player that asks a dead disk again and again does not either |
 | A folder's listing, the library's store and the small pictures' file | count as a file's bytes do |
@@ -80,7 +80,7 @@ A pass is **told to end** by a flag that it looks at between blocks and while it
 
 | When | Then |
 |---|---|
-| The application quits | told to end. What does not answer is waited for as long as [a stop waits for anything](application.md#the-writer). What is still to be made is found again at the next start |
+| The application quits | told to end. What does not answer is waited for as long as [a stop waits for anything](application.md#the-end). What is still to be made is found again at the next start |
 | The file's folder is removed | told to end, and its files wait no more |
 | Its disk goes | told to end, or its read fails. Its files wait until the folder is back |
 | A drive is to be ejected, or is tied no longer | told to end, and its handle is closed before the system is asked to let go of the drive |

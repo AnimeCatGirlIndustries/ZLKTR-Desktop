@@ -12,6 +12,8 @@ built with. This is what the application adds: what it keeps, what a shell may a
 things are done. What the window shows and how it makes itself known is the umbrella's
 `docs/design/screens/desktop.md`.
 
+What makes a drive's library one is core's [drive.md](../../../zlktr-core/docs/spec/drive.md).
+
 It takes the place of pairing by a code ([pairing.md](pairing.md)).
 
 ## Implements

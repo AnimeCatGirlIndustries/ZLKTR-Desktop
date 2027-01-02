@@ -60,8 +60,9 @@ person would read as another root's: only the same bytes as another's are refuse
 | has no `library` line, and no wrong line | draws a library, and saves it |
 | has a wrong line, and no right `library` line | draws a library of its own, and does not save it for that alone: the wrong line may be the library's, and can be corrected before anything is set |
 
-Besides what a setting's range refuses, a line is wrong that gives a root whose folder is another's,
-lies in one or holds one, as its path is written.
+Besides what the [configuration file](../../../docs/specs/drive/config-file.md) has for a wrong line, one
+is wrong that gives a root whose folder is another's, lies in one or holds one, as its path is
+written.
 
 A file with a wrong line is written over at the next change, and no start writes it for that alone.
 To correct one after that, change the line of that setting, or of that root's, where the save wrote

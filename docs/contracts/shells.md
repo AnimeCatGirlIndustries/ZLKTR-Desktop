@@ -135,8 +135,6 @@ for a connection that has a grant and for no other. One that only asks may wait 
 | | |
 |---|---|
 | The end waited for | 5 s, by either shell ([the end](application.md#the-end)) |
-| One application a process | the library's functions take no context, and a second `zl_open` is refused in words |
-| A wake | returns at once. One that finds a read waiting adds nothing |
 
 ## How it is checked
 
@@ -147,7 +145,7 @@ umbrella's `tools/test desktop-deck` runs the headless program as a process, and
 
 | Not shown | |
 |---|---|
-| The window's drawing, but for the table of tracks | for the rest the tests stop at the `Engine` |
+| The window's drawing, but for the table of tracks | for the rest the tests stop at the `Engine`. It was looked at by a person on 2026-12-24 |
 | The macOS program's own start: which folder it chooses, `ZLKTR_DATA`, the alert when the application cannot start | looked at by a person on 2026-12-24 |
 | That a Mac left idle stays awake, that App Nap is held off, and what the window says of it | looked at by nobody |
 | The headless program ended by SIGINT, its status after `quit`, and that what was said last is written then | |

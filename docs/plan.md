@@ -8,7 +8,7 @@ is not repeated here.
 | Next | Waits for | Done when |
 |---|---|---|
 | [Drives tied to this computer](contracts/tied-drives.md) | core's exchange, list and edits, and the player's side in the same landings | a drive enabled by a click has its lists changed on both sides, through a lost link and a restart of each |
-| The stored library: each folder a row, each file's facts kept, a window's rows asked of it | the questions in core's [library.md](../../zlktr-core/docs/spec/library.md), its placement, tables and version decisions, and an MP3's identity | a scan is imported and reconciled with bounded queries while serving |
+| The stored library: each folder a row, each file's facts kept, a window's rows asked of it | the questions in core's [library.md](../../zlktr-core/docs/spec/library.md), its placement, tables and version decisions, its query service, and an MP3's fingerprint | a scan is imported and reconciled with bounded queries while serving |
 | [The analysis pass](contracts/analysis.md) | core's pass over a file as a value, and the stored library | each row of its tests |
 | Play counts shown | the stored library | a file's count is its tag's and the log's plays together |
 | Converting ahead for the prepare playlists | the library, for their paths | a track on one is loaded with no wait for its conversion |
@@ -34,7 +34,8 @@ signed so yet: the first shows whether a permission is then kept across rebuilds
 For the third, no secret is in a file that a build reads. The certificate's private key is in the
 login keychain. The notary's credentials are there too, under a profile's name that
 `xcrun notarytool store-credentials` is given; the release build names the profile alone. Releases are
-made on a computer that has both, and GitHub's checks keep needing neither.
+made on a computer that has both, and GitHub's checks keep needing neither. It is done when a
+notarised bundle announces and serves on another computer.
 
 The bundle identifier is settled before the first signed build. A development signature is known by
 the identifier and that certificate's name, a Developer ID one by the identifier and the team

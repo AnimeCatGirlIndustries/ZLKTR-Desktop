@@ -48,9 +48,10 @@ a build from `src/`, `zig build lib --fork=../../../zlktr-core` from `platforms/
 under the component and failed. The program's build stops with the reason.
 
 The program is built for macOS 14, and has been run on 26.6 alone. On 2026-12-24, on arm64 with Xcode
-27.3: a debug and a `safe` build and their tests; a program started with `ZLKTR_DATA` set, which
-listened and served the folder its file named; and the `safe` build's x86_64 half, which started under
-Rosetta and kept its uid.
+27.3, Zig 0.17.1 and core a3c7ecc: a debug and a `safe` build and their tests; a program started with
+`ZLKTR_DATA` set, which listened and served the folder its file named; the `safe` build, for both
+architectures and with the hardened runtime, whose x86_64 half started under Rosetta and kept its uid;
+and a `--fork` of a core that does not compile, which failed in Xcode's build phase.
 
 ### Settings
 

@@ -18,7 +18,7 @@ names the definition each one reaches. These explain the code here:
 |---|---|
 | spec:drive/settings#at-once "A setting changed is in force at once" | a command changes the state, keeps it, and then starts anew what depends on it |
 | spec:link/discovery#answers-first "It announces only an address and a port at which it already answers" | a new port is listened on before discovery starts again, and with no listener nothing is announced |
-| spec:drive/settings#desktop-port-closes "A port changed closes every connection, and the desktop is found again at the new one" | the port is kept before anything of the old one is waited for |
+| spec:drive/settings#desktop-port-closes "A port changed closes every connection" | the port is kept before anything of the old one is waited for |
 | spec:link/who-talks#stop-serving "have a desktop stop: its announcement is withdrawn and its connections are closed" | [the end](#the-end) |
 
 ## Interfaces

@@ -35,7 +35,7 @@ name.
 
 | | |
 |---|---|
-| Its path | is bytes, kept as the system gave them and never normalised |
+| Its path | is bytes, kept as the system gave them and never normalised. Whether a player has the same bytes of a name a Mac wrote is [open](../../../docs/specs/drive/layout.md#open) |
 | Its name | is what it is served under, in `lib/<library>/audio/`: its folder's name, without dots, spaces and tabs at its start. It is kept, so a path a player holds is the same after a restart, a disk's return and any other root's coming or going. No command changes it |
 | A name another root has | gets a number after it, `Music 2`. Alike is by core's sort key with no articles, so case, accents, the ways Unicode has of writing one letter and most punctuation do not tell two apart. Where a key is as long as one may be the bytes are compared, the case of a to z aside |
 | `Folder` | stands for a name that is none by core's rule (`files.op.isName`), no UTF-8, or none that a line of the settings gives back. So no folder is refused for its name alone |

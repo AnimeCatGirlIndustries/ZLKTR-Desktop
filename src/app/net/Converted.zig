@@ -22,7 +22,7 @@ const Column = core.model.waveform.Column;
 
 const Cache = @This();
 
-/// The most held: about twelve tracks of ten minutes.
+/// The most held: about thirteen tracks of ten minutes.
 pub const limit_most: u64 = 2 * 1024 * 1024 * 1024;
 /// Sizes kept, by place; past it all are let go and read again when asked.
 const plans_most = 16 * 1024;

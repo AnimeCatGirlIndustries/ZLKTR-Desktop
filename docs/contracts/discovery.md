@@ -66,6 +66,6 @@ back by this computer's announcement.
 
 | Open | Settled by |
 |---|---|
-| An interface that goes down and up with the same address between two looks is missed | the system's own notice of a change of route |
+| On macOS an interface that goes down and up with the same address between two looks is missed | the system's own notice of a change of route |
 | The person refuses the system's permission for the local network ([what is known](../reference/macos.md#the-local-network)) | refusing it once, and allowing it later |
 | On a real network: a late announcement, a lost link, pairing again after a restart, and another track chosen during a load | the headless program beside a unit |
