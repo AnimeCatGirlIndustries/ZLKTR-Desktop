@@ -76,7 +76,7 @@ const Folder = struct {
     /// A client that resumes by the key both hold, as a deck does.
     fn client(self: *Folder, io: Io, me: core.ids.Uid) !T.Client {
         self.shared.keepSession(me, &key);
-        return .resumed(io, self.port(), me, &key);
+        return .resumed(io, self.port(), me, self.shared.uid, &key);
     }
 
     /// The root's folder in the tree: `lib/<uid>/audio/Music`.
@@ -115,7 +115,7 @@ test "a deck-sized client finds the library, lists audio and reads a track whole
     {
         var stranger: T.Client = try .init(io, folder.port());
         defer stranger.deinit();
-        try testing.expectError(error.Ended, stranger.open(.from(0x99), .{ .code = &code }));
+        try testing.expectError(error.Ended, stranger.open(.from(0x99), folder.shared.uid, .{ .code = &code }));
         try testing.expectEqual(ninep.link.Ended{ .opening = .no_code_shown }, stranger.far.ended.?);
     }
     var remote = try folder.client(io, .from(0x1213_1415_1617_1819));
@@ -274,8 +274,8 @@ const Volume = struct {
         errdefer testing.allocator.destroy(self);
         self.* = .{ .io = io, .stream = try T.connect(io, port) };
         errdefer self.stream.close(io);
-        self.peer.begin(me, .{ .session = &key }, @splat(0x55), Wire.msize);
-        try testing.expectEqual(core.ids.Uid.from(0xD0), (try self.next()).opened);
+        self.peer.begin(me, .from(0xD0), .{ .session = &key }, @splat(0x55), Wire.msize);
+        try testing.expect((try self.next()) == .opened);
         return self;
     }
 

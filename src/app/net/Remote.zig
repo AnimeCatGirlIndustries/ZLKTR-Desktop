@@ -43,10 +43,10 @@ pub fn deinit(self: *Remote) void {
     self.gpa.destroy(self.link);
 }
 
-/// The session's opening: the version, pairing by a code or a resume by a key, the attach to
-/// the device's own tree.
-pub fn open(self: *Remote, ours: Uid, proof: opening.Proof, random: [32]u8) Error!opening.Session {
-    self.link.begin(ours, "", proof, random, Wire.msize);
+/// Opens the session with `theirs`, the device that must answer: the version, pairing by a
+/// code or a resume by a key, and the attach to the device's own tree.
+pub fn open(self: *Remote, ours: Uid, theirs: Uid, proof: opening.Proof, random: [32]u8) Error!opening.Session {
+    self.link.begin(ours, theirs, "", proof, random, Wire.msize);
     while (true) switch (try self.step()) {
         .opened => |session| return session,
         .ended => |why| return self.over(why),

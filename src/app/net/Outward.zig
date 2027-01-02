@@ -25,11 +25,11 @@ pub const Error = error{
 /// Pair with `device`, heard at `address`, under this server's uid, by the code it shows: the
 /// connect and the opening within `Shared.open_ms`, by core's `ninep.reach`. Both then hold
 /// one key, kept in the server's own table, so the device resumes into this server with no
-/// code. Another device that answers there is none asked for, whatever code it shows.
+/// code. Another device that answers there is given no proof of the code, whatever code it shows.
 pub fn pair(shared: *Serve.Shared, device: Uid, address: Io.net.IpAddress, code: []const u8, why: *[]const u8) Error!void {
     const io = shared.io;
     var held: Reach = .{};
-    held.begin(device, shared.now(), .{ .open_ns = @as(u64, shared.open_ms) * std.time.ns_per_ms, .again_ns = 0 });
+    held.begin(shared.now(), .{ .open_ns = @as(u64, shared.open_ms) * std.time.ns_per_ms, .again_ns = 0 });
     const by: Io.Timeout = .{ .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(held.by.value()) } };
     // what the connect or the link said, when that is why it is over
     var said: []const u8 = "";
@@ -45,7 +45,7 @@ pub fn pair(shared: *Serve.Shared, device: Uid, address: Io.net.IpAddress, code:
     // the pairing's secret number, drawn for this one alone; all zeros fail it
     var random: ninep.pairing.Random = undefined;
     io.random(&random);
-    const session = remote.open(shared.uid, .{ .code = code }, random) catch |e| {
+    const session = remote.open(shared.uid, device, .{ .code = code }, random) catch |e| {
         switch (e) {
             error.Canceled => _ = held.stop(),
             error.Late => lapsed(shared, &held),
@@ -54,10 +54,6 @@ pub fn pair(shared: *Serve.Shared, device: Uid, address: Io.net.IpAddress, code:
         held.ended();
         return over(shared, &held, said, why);
     };
-    if (held.opened(session.server) != .present) {
-        held.ended();
-        return over(shared, &held, "", why);
-    }
     shared.keepSession(device, &session.key);
 }
 
@@ -110,14 +106,13 @@ fn lapsed(shared: *Serve.Shared, held: *Reach) void {
     _ = held.due(.from(@max(shared.now().value(), held.by.value())));
 }
 
-/// A connection that was never `present` is closed: why, in a person's words. `said` is what
+/// A connection whose session did not open is closed: why, in a person's words. `said` is what
 /// was heard of it, for an end that core's value knows no more of. The limit it names is the
 /// program's: only a test gives another.
 fn over(shared: *Serve.Shared, held: *Reach, said: []const u8, why: *[]const u8) Error {
     why.* = switch (held.closed(shared.now())) {
         .stopped => return error.Canceled,
         .late => std.fmt.comptimePrint("the device did not open a session within {d} s", .{open_ms / 1000}),
-        .another => "another device answered where this one was heard",
         .no_answer, .ended => said,
     };
     return error.Failed;
@@ -142,6 +137,7 @@ fn ended(why: ninep.link.Ended) []const u8 {
             .not_a_code => "a pairing code is six digits",
             .bad_random => "this computer's random source gave nothing",
             .impostor => "the device did not confirm the code: it may not be the device that showed it",
+            .another => "another device answered where this one was heard",
             .ended => |end| sessionEnded(end),
         },
         .session => |end| sessionEnded(end),

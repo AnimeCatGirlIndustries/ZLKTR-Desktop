@@ -433,7 +433,7 @@ test "a controller reads while a root is scanned" {
     _ = shell.roots(&into);
     const key: ninep.pairing.Key = @splat(7);
     shell.app.shared.keepSession(.from(0xA7), &key);
-    var remote: T.Client = try .resumed(io, shell.read("this").port, .from(0xA7), &key);
+    var remote: T.Client = try .resumed(io, shell.read("this").port, .from(0xA7), shell.read("this").uid, &key);
     defer remote.deinit();
     var path_buffer: [128]u8 = undefined;
     var first: ?[]u8 = null;
@@ -896,11 +896,11 @@ test "a deck hears the uid and port that the application answers with, also afte
         }
         const key: ninep.pairing.Key = @splat(7);
         shell.app.shared.keepSession(client, &key);
-        // who answers at the port listened on, as its handshake gives it
-        const port = shell.read("this").port;
-        var remote: T.Client = try .resumed(io, port, client, &key);
+        // what is heard is who answers at the port listened on: a session opens with no other
+        const this = shell.read("this");
+        var remote: T.Client = try .resumed(io, this.port, client, this.uid, &key);
         defer remote.deinit();
-        try Air.hears(remote.session.server, port);
+        try Air.hears(this.uid, this.port);
         shell.said.clearRetainingCapacity();
     }
     // discovery turned off is said to the deck, which then knows no such device
@@ -961,16 +961,15 @@ test "the application pairs with a controller, which then resumes into it and re
         wrong[0] ^= 1;
         var stranger: T.Client = try .init(io, port);
         defer stranger.deinit();
-        try testing.expectError(error.Ended, stranger.open(controller_uid, .{ .session = &wrong }));
+        try testing.expectError(error.Ended, stranger.open(controller_uid, shell.read("this").uid, .{ .session = &wrong }));
         try testing.expectEqual(ninep.link.Ended{ .opening = .{ .refused = .not_paired } }, stranger.far.ended.?);
     }
     // and its own key resumes, twice, with file access held across discovery's retries
     var path_buffer: [64]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buffer, "lib/{s}/audio/{s}/selected.wav", .{ &shell.read("share").library, root.name.slice() });
     for (0..2) |round| {
-        var remote: T.Client = try .resumed(io, port, controller_uid, &session.key);
+        var remote: T.Client = try .resumed(io, port, controller_uid, shell.read("this").uid, &session.key);
         defer remote.deinit();
-        try testing.expectEqual(shell.read("this").uid, remote.session.server);
         if (round == 0) try shell.hear("again in 2 s");
         try shell.publishes("share", "connections", 1);
         const actual = try T.readPath(&remote, path);
@@ -1016,6 +1015,10 @@ test "a device that answers in place of the one asked for is not paired with, th
     try shell.post(try std.fmt.bufPrint(&line, "pair 00000000000012ab {s}", .{&ninep.pairing.codeFrom(1)}));
     try shell.hear("pairing failed: another device answered where this one was heard");
     for ([_]core.ids.Uid{ controller_uid, another }) |uid| try testing.expect(shell.app.shared.keyFor(uid) == null);
+    // nor does the other device hold a key for this computer, and its code still stands
+    try serving.await(io);
+    for (host.pairs.kept) |kept| try testing.expect(kept == null);
+    try testing.expectEqual(core.constants.ninep.pairing.code_tries, host.pairs.shown.?.tries_left);
 }
 
 test "with one network to be found on and none chosen, discovery runs on it and the choice is kept; turned off, it stays off" {

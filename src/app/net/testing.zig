@@ -29,8 +29,6 @@ pub fn connect(io: Io, port: u16) !Io.net.Stream {
 /// outstanding together or one at a time.
 pub const Client = struct {
     far: Remote,
-    /// Once it is opened.
-    session: ninep.opening.Session = undefined,
     /// The last refusal: the device's word, or null for one this build does not know.
     refused: ?core.Refusal = null,
 
@@ -53,15 +51,16 @@ pub const Client = struct {
         self.far.deinit();
     }
 
-    pub fn open(self: *Client, ours: Uid, proof: ninep.opening.Proof) Error!void {
-        self.session = try self.far.open(ours, proof, @splat(0x55));
+    /// A session opened as `ours` with `theirs`, the device that must answer.
+    pub fn open(self: *Client, ours: Uid, theirs: Uid, proof: ninep.opening.Proof) Error!void {
+        _ = try self.far.open(ours, theirs, proof, @splat(0x55));
     }
 
     /// A session resumed by the key both hold, as a deck comes back.
-    pub fn resumed(io: Io, port: u16, ours: Uid, key: *const ninep.pairing.Key) !Client {
+    pub fn resumed(io: Io, port: u16, ours: Uid, theirs: Uid, key: *const ninep.pairing.Key) !Client {
         var self: Client = try .init(io, port);
         errdefer self.deinit();
-        try self.open(ours, .{ .session = key });
+        try self.open(ours, theirs, .{ .session = key });
         return self;
     }
 
