@@ -985,8 +985,8 @@ fn pageForm(source: []const u8, version: u32, out: *std.ArrayList(u8)) !void {
         .done => break,
         .wait, .lost => return error.TestUnexpectedResult,
     };
-    try out.appendSlice(a, &layout.waveformHead());
-    try out.appendSlice(a, std.mem.sliceAsBytes(&made.overview.columns));
+    try out.appendSlice(a, &layout.waveformHead(.part));
+    for (made.overview.columns) |column| try out.appendSlice(a, &.{ column.peak, 0 });
     try out.appendSlice(a, rows.items);
     if (count.chunkBytes() != 0) {
         try out.appendSlice(a, &layout.picturesHead());
@@ -1093,7 +1093,7 @@ test "a file a deck takes is served in a deck's page form: its size in a listing
     var plain_path: [96]u8 = undefined;
     const plain_got = try T.readPath(&remote, try std.fmt.bufPrint(&plain_path, "{s}/plain.wav", .{audio}));
     defer testing.allocator.free(plain_got);
-    try testing.expectEqual(form.head_bytes + 8 + 5000 * 6 + form.Wave.lead_bytes + form.Wave.overview_bytes + 4 * 12, plain_got.len);
+    try testing.expectEqual(form.head_bytes + 8 + 5000 * 6 + form.Wave.lead_bytes + form.Wave.overview_bytes + 4 * 23, plain_got.len);
     for (0..5000) |i| {
         const from = plain.items[44 + i * 4 ..][0..4];
         try testing.expectEqualSlices(u8, &.{ 0, from[0], from[1], 0, from[2], from[3] }, plain_got[form.head_bytes + 8 + i * 6 ..][0..6]);

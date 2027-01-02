@@ -67,7 +67,7 @@ listed as it is that once.
 | Converted tracks held | 2 GiB (`Converted.limit_most`), about thirteen of ten minutes. With enough open at once, more |
 | Sizes kept | 16,384 paths. Past that all are forgotten together |
 | Conversions at once | not capped: every file a player holds open, up to 32 a connection and eight connections |
-| The memory one works in | about 5 MB, and its waveform's rows, 400 bytes a second of sound. Neither counts to the 2 GiB |
+| The memory one works in | about 5 MB, and its waveform's rows, 800 bytes a second of sound. Neither counts to the 2 GiB |
 
 How long a conversion takes, read on 2026-12-27, one to four runs a row: an M1 of 8 processors with
 other work on it (load 4 to 6), `Converted.zig` alone in a safe build, no network; 420 s of pink

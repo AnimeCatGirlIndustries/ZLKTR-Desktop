@@ -32,7 +32,7 @@ track are proposed, and have no definition yet.
 | | |
 |---|---|
 | The window | the small picture in a track's row, and later the strip and the lanes |
-| A file converted for a player | is to have its rows and its whole-track picture from the entries where there are any, and peaks alone where there are none. It never waits for a pass. [Open](#open): how the two are told apart |
+| A file converted for a player | is to have its rows and its whole-track picture from the entries where there are any, and peaks alone where there are none. The waveform's own head says which, and that stays so while the file is open ([audio-form.md](../../../zlktr-core/docs/spec/audio-form.md#the-waveform-with-the-file)). It never waits for a pass |
 | A player that lists this library | reads the small pictures' file, as `waveform-sizes.md` has it |
 | A drive | each entry goes with its track |
 
@@ -127,13 +127,12 @@ By tests to be written first. The clock is the test's, and its disks are folders
 |---|---|
 | How long a collection takes | timed on real files, at the lowered class. For 43,669 tracks of six minutes the peaks and bands alone are 4 to 7 hours of processor time, worked out from `waveform.md`'s 52 to 90 ms a minute of sound, taken at the usual class. The spectral value and the decoding are not in that |
 | Whether two at once, a block of 4,096, 1 s and 10 s are right | a load from a deck timed with the pass running and without, from the starting disk and from a slow one |
-| How a player tells a converted file with bands from one without | core's `audio-form.md`: today one mark names one content, and a converter writes the waveform for every file or for none. To be settled with step 2 |
 
 ### In which order
 
 | Step | Waits for |
 |---|---|
 | 1. In core: the rows with their bands, the spectral value, the two small pictures, and the pass over a file as a value | nothing |
-| 2. The rows at 200 a second, in the file converted for a player and on its lane | the deck's side, in the same landings |
+| 2. The rows at 200 a second, in the file converted for a player and on its lane | done in core and here. The deck's side lands with them |
 | 3. `Analysis.zig` with its holding and its ending | the library's store, its packs and its writer. Before them a result would be lost at each quit, and a whole collection decoded again at each start |
 | 4. The spectrogram, the transients and the grid, in the same pass | the spectrogram's form, and for the other two the umbrella's `docs/development/timing-plan.md`, A1 and A2. Each kind that comes after step 3 is missing for every file, so the collection is decoded once more for it |
