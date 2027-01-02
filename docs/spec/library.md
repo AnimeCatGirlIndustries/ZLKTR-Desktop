@@ -120,4 +120,4 @@ a list put on a drive copies none.
 | Watching a root for changes between scans |
 | A sandboxed application needs a stored permission a root; whether to sandbox is open ([macos.md](macos.md)) |
 | A window's scroll bar needs how many rows a list has and a row by its place. Core's proposed queries give neither: they go from a key, with no offset and no total (`tree.md`, `schema.md`) |
-| Analysis is [proposed](analysis.md): the waveform, the transients and the grid. Working out a key is not |
+| Analysis is [proposed](analysis.md): the waveform, the spectrogram, the transients and the grid. Working out a key is not |

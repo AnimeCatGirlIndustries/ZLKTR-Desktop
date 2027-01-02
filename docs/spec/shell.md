@@ -23,6 +23,8 @@ for the macOS program.
 | `data` | the directory the application's own files are kept in | built |
 | `network` | the networks this computer is on now; discovery's sockets and interface facts for the one chosen; the options of an accepted connection; a TCP listener that refuses a port another server holds (`platforms/posix`) | built |
 | `volumes` | drives appearing and leaving, as messages to the owner | with drives |
+| `lower` | the thread it is called on is put below the others, for good | with [the analysis pass](analysis.md) |
+| `volumeOf` | which volume an open file is on, and whether it is the one the computer starts from | with the analysis pass |
 | `secrets` | a named secret stored for this device only | with sign-in |
 
 A member is added with its first caller, never before.
