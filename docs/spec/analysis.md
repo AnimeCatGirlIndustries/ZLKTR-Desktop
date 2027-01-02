@@ -13,7 +13,7 @@ where the pass runs, what it gives way to, and how it ends and goes on.
 | core, `audio` | the pass over a file as a value: it takes the sound in order, a block at a time, and gives the entries at the end. No file, no thread and no clock, so a player runs the same |
 | `src/app/Analysis.zig` | two threads that read, decode and hand over blocks, and a task beside each, which gives its thread a file and takes its result |
 | The library's one writer | writes the entries and the rows that name them. No thread of the pass opens the database or a pack |
-| `Host` | two more questions: that the thread it is asked on be put below the others, for good; and which volume an open file is on, and whether it is the one this computer starts from, as `std.Io` says neither |
+| `Host` | two more questions: that the thread it is asked on be put below the others, for good; and which volume an open file or folder is on, and whether it is the one this computer starts from, as `std.Io` says neither |
 | `App.zig` | begins and ends it, and publishes how many files wait, how many are under way, and whether it is held |
 
 ## Where it runs
@@ -21,10 +21,11 @@ where the pass runs, what it gives way to, and how it ends and goes on.
 | Rule | |
 |---|---|
 | On two threads of its own, a file each | a first value. They are lowered once, as they begin, and never given to anything else: on Linux a thread without rights can go down and not come back |
-| Lowered to | the utility class on macOS, which may use every core when nothing else asks; on Linux the lowest `nice` |
+| Lowered to | the utility class on macOS, which may use every core when nothing else asks; on Linux `nice` 19, the last to have a turn |
 | A lowered thread takes no lock that the owner, a connection, a scan or the writer takes | stopped while it held one, it would hold up whoever waits for it. Its task, which is not lowered, gives it a file and takes its result through a place that the two alone share, and does all the asking and telling |
+| A lowered thread allocates nothing | the allocator is a lock that everybody takes. Its task has what a file needs, by its length, before it hands the file over, and lets it go after |
 | Never two files at once on one volume, but for the one this computer starts from | a slow disk is not read from two places. Two folders may be on one volume, so it is the volume that is asked about |
-| A volume being scanned | has no file begun on it until the scan has ended. One under way goes on |
+| A volume being scanned | has no file begun on it until the scan has ended. One under way goes on. The volume is that of the folder a person added, also where the scan walks into another mounted below it |
 | A block is 4,096 frames | 93 ms of sound at 44,100 Hz. Between two blocks it looks whether it is to end or to hold. What is done after the last block, as a grid is, looks as often |
 | A source of its own | a handle it opens, closed at its end. It takes nothing from the converted tracks held, and puts nothing there |
 | Memory | a decoder, the filters and the entries being made, for two files: the rows are 2.9 MB for an hour |
@@ -36,14 +37,15 @@ It is **held** while a player is being served. Held, it begins no file, and one 
 | A player is being served | |
 |---|---|
 | from a request for a file's bytes until 1 s after its answer | 1 s is a first value, and so is the next row's 10. So a load is held through as one |
-| and for at most 10 s of a request that has no answer | a deck gives an answer 10 s, and a disk that does not answer one is not to stop the pass on every other |
+| and for at most 10 s of a request that has no answer | a deck [gives an answer 10 s](net.md), and a disk that does not answer one is not to stop the pass on every other |
 | The same of a conversion, from its beginning | until 1 s after its last piece, and for at most 10 s without a piece |
+| One past its 10 s | is counted no more until it ends, and while there is one, nothing asked of its volume holds the pass. So a player that asks a dead disk again and again does not either |
 | A folder's listing, the library's store and the small pictures' file | count as a file's bytes do |
 
 | | Because |
 |---|---|
 | A load holds it, and the time between loads is the pass's | a deck has a track of a usual length whole in its memory, and plays from there. A longer one it reads on as it plays, some minutes at a time, and the pass goes on between |
-| Serving says so by writing a time and a count that the pass reads | and waits for nothing |
+| Serving says so by writing numbers that the pass reads, for each volume: when its last answer was given, and since when its oldest request waits | and waits for nothing |
 | The clock is the one that stands still while the computer sleeps | |
 | Playback on this computer, once it is built | its audio thread is above both by its class. The reading ahead for it holds the pass as a player's load does |
 | No command stops it or holds it | |
@@ -67,10 +69,10 @@ A pass is **told to end** by a flag that it looks at between blocks and while it
 | The file cannot be decoded to its end | nothing is kept, and core's rule says when it is tried again |
 | A read fails and the disk is there | the first is said for each of the folders a person added, with how many, and it is tried at that folder's next scan |
 | A read does not answer | its thread waits, and so do the files of its volume. The other goes on with the other volumes. With both so the pass stands until one answers |
-| The entries cannot be written | no further file is begun, and why is said once. It goes on at the next start, or once the next scan ends. Else the whole collection would be decoded for nothing |
+| The entries cannot be written | no further file of that library is begun, this computer's or a drive's, and why is said once. It goes on at the next start, or once the next scan ends. Else the whole collection would be decoded for nothing |
 | No thread, handle or memory can be had | said once, the same |
 | The writer cannot take them yet, as while it tidies | the task keeps the result and its thread begins no other file |
-| One comes that goes first | it is the next begun, and none under way is ended for it. Besides what is on a prepare playlist that is a file here that a player opened, which serving tells the pass's tasks |
+| One comes that goes first | it is the next begun, and none under way is ended for it. Two kinds go first: what is on a prepare playlist, and a file here that a player has opened. Serving tells the pass's tasks of the second |
 | Stopped while entries are being written | as core has it: those that were whole stand, and the next pass makes the others |
 
 **What waits is not kept.** It is the files whose entries are missing or of an older method, asked of the library at a
@@ -100,13 +102,13 @@ The clock is the test's, and its disks are folders whose reads it can hold.
 
 1. a conversion begun while a pass is under way: the pass takes no further block. 1 s after the last piece it goes on, and gives the same entries as one never held
 2. requests answered one after another for longer than 1 s: no file is begun, and one is 1 s after the last
-3. a conversion, and a request, on a disk that never answers: the pass goes on after 10 s on another volume, and serving and the owner go on throughout
+3. a conversion, and a request, on a disk that never answers: the pass goes on after 10 s on another volume, and serving and the owner go on throughout. A second request on that disk holds nothing, and one answered on a disk that is well holds the pass until 1 s after
 4. each row of the table of endings, at the first block, in the middle, at the last and while held: no handle left open, no entry of a half-read file, and the file waiting or not as the table says
 5. a file replaced between its row and its first block, and between its first and its last: no entry, and none under the old key
 6. three files on one volume, in two folders, and three on another: never two at once on the one that is not the starting one, and none begun on one that is being scanned
 7. entries that cannot be written: one file is decoded, one line is said, and no other is begun until the next scan ends
 8. a stop between two entries' writing: the next pass makes the missing one alone
-9. a pass's thread stopped at any place: the owner takes commands, a scan ends and a play is kept
+9. a pass's thread stopped at any place, the decoder's opening and the making of the entries among them: the owner takes commands, a scan ends and a play is kept
 10. each thread is lowered before it opens its first file, by the system's own word
 11. a file that a player opens is the next begun, before those that came earlier
 
