@@ -94,6 +94,11 @@ display may sleep. A lid closed, a person's own Sleep and an empty battery are t
 
 ## Proposed
 
+### Awake for a link, and not for a request
+
+With [requests that wait for a click](drives.md#places) the activity is held for a connection that
+has a grant and for no other: one that only asks may wait for hours.
+
 ### Three programs, two certificates
 
 | Program | Made by | Is in | Signed with |
@@ -127,7 +132,8 @@ each permission.
 
 ### Secrets
 
-For sign-in and a library's private signing key, when they exist: the data-protection
+For sign-in, a library's private signing key and this computer's key for each [tied
+drive](drives.md#what-is-kept), when they exist: the data-protection
 keychain, items readable after first unlock, this device only and never synchronised, so
 a migrated or restored computer is linked again and not taken for a clone. It needs the
 team identity above.
