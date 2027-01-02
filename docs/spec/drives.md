@@ -26,8 +26,8 @@ event.
 
 | File | Holds |
 |---|---|
-| `drives` | an entry a drive, at most 256, a first value: a uid of this computer's own for it, the drive's public key, the private half of this computer's key for it, its library, its profile or none, its name, when it was last enabled, whether it is blocked; and, while a first tie waits for its yes, the profile it is to have and whether that was made for it |
-| `profiles/<uid>.list` | the profile's name; its prepare playlist with the revision; the selected playlist and the place, each with its id; and the names of the last 64 additions that the list could not take, until a person has seen them |
+| `drives` | an entry a drive, at most 256, a first value: a uid of this computer's own for it, the drive's public key, the private half of this computer's key for it, its library, its profile or none, its name, when it was last enabled, whether it is blocked; and, while a tie waits for its yes, the profile it is to have, or that a new one is to be made. And each profile's uid and name, at most 256 too: **a profile is there when this file names it** |
+| `profiles/<uid>.list` | the profile's prepare playlist with the revision; the selected playlist and the place, each with its id; and the names of the last 64 additions that the list could not take, until a person has seen them |
 | `profiles/<uid>.past` | the uids of entries removed and the ids of revisions, as many as core has a desktop remember |
 
 An entry made by Block on a new drive's request holds its key, its name and the block alone.
@@ -38,6 +38,7 @@ An entry made by Block on a new drive's request holds its key, its name and the 
 | `.past` | added to and synced; written whole when it holds half as many again as it must |
 | A new file that a cut write left | is removed at the start, as it holds secrets |
 | By whom | a task, one write at a time in the order of the changes, never the owner |
+| A profile's files that `drives` does not name | are removed at the start, when `drives` was read |
 | With no lock on the directory, whatever the reason | not at all, and not read. `desktop.conf` is kept without a lock where a volume has none; these are not, since two programs would undo each other's invalidations |
 
 For an edit: what it removes and its new revision go to `.past`; then `.list`; then the answer. A stop between the two
@@ -46,13 +47,13 @@ record cut short at the end of `.past` is dropped at the start.
 
 | When | Then |
 |---|---|
-| `drives` cannot be read, or there is no lock | every request is answered `busy`, the shells are told for as long as it lasts, and this run does not write it |
-| A profile's `.list` or `.past` cannot be read, is not there, or is damaged before its last record | a request by its drive is `busy`, and the shells are told. Neither file is written. Other profiles go on |
+| `drives` cannot be read, there is no lock, or this run [keeps nothing](app.md#what-is-kept-between-runs) or has a uid or a library of its own drawn in place of a wrong line | every request is answered `busy`, the shells are told for as long as it lasts, and this run does not write it. A tie to a uid that the next start does not have would be dead, and would have cost the profile its old drive |
+| A profile's `.list` or `.past` cannot be read, is not there, or is damaged before its last record | a request by its drive is `busy`, a tie to it is refused, and the shells are told. Neither file is written. Other profiles go on |
 | The save fails at a first tie's click | nothing is enabled, and why is said |
 | at its attach | [the session ends](#the-order-of-an-enable), and the tie came to nothing |
 | at a known drive's Enable | it stands, and the date is lost |
 | at an edit | it is refused, and the controller keeps its change until it is taken |
-| at a block or an invalidation | it stands in memory and is published as not saved; tried again at the next change, when a person asks, and at the program's end |
+| at a block, an invalidation, or the undoing of a tie | it stands in memory and is published as not saved; tried again at the next change, when a person asks, and at the program's end |
 
 ## Requests and links
 
@@ -68,9 +69,9 @@ click on a row that has just changed does nothing to another.
 | Standing | |
 |---|---|
 | `waiting` | for a click here |
-| `gone` | its asker has left, and it keeps its place for its time |
+| `gone` | its asker has left. One with digits only, which keeps its place for its time; a `link` goes with its asker |
 | `answering` | enabled, and waiting for the yes on the controller. **Its digits are still published**: the person there compares them now |
-| `failed` | the tie came to nothing at the controller, until it is dismissed or the same key asks again |
+| `failed` | the tie came to nothing at the controller, until it is dismissed or the same key asks again. It holds no place, and with four there the oldest goes |
 | `linked` | |
 | `lost` | the network went, and it may resume |
 | `finishing` | the drive was pulled, and the reads it began go on |
@@ -81,9 +82,9 @@ A `link` or `library` request of one key that is in another standing at another 
 
 | | |
 |---|---|
-| Grants | eight at most, first value, lost ones among them, each with its connection's place kept for it. So a link can always resume. With all eight given Enable is refused, and says to end one |
+| Grants | eight at most, first value, lost ones among them, each with its connection's place kept for it. So a link can always resume. With all eight given an Enable that needs one more is refused, and says to end one. A `link` takes the place of the grant its key has, and needs none |
 | Requests | core's places, beside those eight |
-| Connections that have asked nothing yet | eight of their own, for the 5 s of an opening as today. They take no place of a grant's |
+| Connections that have asked nothing yet | eight of their own, for the 5 s of an opening as today. They take no place of a grant's. With all held the one that has been silent longest is closed for the newcomer, so a link that resumes, which takes a few messages, is not kept out by connections that say nothing |
 | Two connections by one grant | the newer stands, and the older is closed when the newer has attached. An edit still under way on the older is refused |
 | A connection's read places, 1 MiB | are to be taken at the attach, not at the accept as today. Until then a connection has its socket, its task and its link's buffers |
 | Times | on a clock that runs while the Mac sleeps (`.boot`). The program's waits today are on `.awake`, which stops |
@@ -102,17 +103,19 @@ A `link` or `library` request of one key that is in another standing at another 
 | `invalidate DRIVE` | the drive is blocked, and its grant ends |
 | `unblock DRIVE` | it may ask again. It opens nothing |
 | `forget DRIVE` | its entry goes. Refused while it has a request or a grant. Its key may then ask as a new one, a blocked one too, which a shell says first |
-| `remove_profile PROFILE` | the profile and its lists go. Refused while an entry that is not blocked has it |
-| `name_drive DRIVE TEXT`, `name_profile PROFILE TEXT` | 1 to 33 bytes of UTF-8 with no control characters. A drive's first name, and that of a profile made for it, is the one it gave |
-| `seen PROFILE` | the additions it could not take are forgotten |
-| `new_drives on`, `new_drives off` | whether `tie` and `library` may be asked. A line of `desktop.conf`, on until set |
+| `remove_profile PROFILE` | the profile and its lists go, out of every entry that names it. Refused while an entry that is not blocked has it, or a tie that waits is to have it |
+| `name_drive DRIVE TEXT`, `name_profile PROFILE TEXT` | 1 to 33 bytes of UTF-8 with no control characters. A drive's first name, and that of a profile made for it, is the one it gave, or `Drive` and the first four digits of its uid here where it gave none |
+| `missed PROFILE` | the additions it could not take are published, in place of another's |
+| `seen PROFILE` | they are forgotten |
+| `new_drives on`, `new_drives off` | whether `tie` and `library` may be asked. A line of `desktop.conf`, on until set. A wrong line is off, as the person may have switched it off |
 
 `DRIVE` and `PROFILE` are uids of this computer's.
 
 - `block` and `invalidate` end **every** request of that key and its grant, whatever its standing.
 - `enable` looks the key up again under the grants' lock, and is refused when it is blocked, or its request is over or
   `gone`.
-- With 256 entries a new tie is refused, and says to forget one.
+- The grant is made after the save, and only if the request then still stands and its key is not blocked.
+- With 256 entries a new tie is refused, and says to forget one. With 256 profiles a new one is, and says to remove one.
 
 The commands that change a list come with core's edits, one a kind.
 
@@ -120,12 +123,14 @@ The commands that change a list come with core's edits, one a kind.
 
 | Section | Holds |
 |---|---|
-| `requests` | up to 28, requests and links: number, kind, standing, when that ends, the drive's uid and recorded profile where the key is known, the names and the socket the other side gave, the digits while they count, whether it asks again from the same controller, and the controllers, up to four, where that key is linked or asks as well |
+| `requests` | up to 32 (core's 20, eight grants and four that failed): number, kind, standing, when that ends, the drive's uid and recorded profile where the key is known, the names and the socket the other side gave, the digits while they count, whether it asks again from the same controller, and the controllers, up to four, where that key is linked or asks as well |
 | `drives` | each entry: uid, name, profile, when last enabled, blocked, and blocked but not saved. Why there are none to be had, while that is so. Whether new drives may ask |
-| `profiles` | uid, name, its drive if it has one that is not blocked, the additions it could not take, and why it cannot be read |
+| `profiles` | uid, name, its drive if it has one that is not blocked, how many additions it could not take, and why it cannot be read |
+| `missed` | of the one profile asked for: those additions' titles and artists |
 
 What is the other side's word and what is this computer's own record are separate fields, so a shell cannot show one as the
-other. `share`'s connections are the grants', and do not count requests.
+other. `share`'s connections are the grants', and do not count requests. `device`'s connections free are the
+grants' places free.
 
 An event is said once for each: a request that came, was enabled, refused, blocked, or ended with no answer; a tie that failed;
 a link made, lost, back or ended; a key that two controllers ask by; additions a list could not take, counted.
@@ -134,11 +139,11 @@ a link made, lost, back or ended; a key that two controllers ask by; additions a
 
 | A `link` | A `tie` | A `library` |
 |---|---|---|
-| The date is saved, or is not | The entry is saved with the profile it is to have, and whether that is made for it. Then a new profile's files. A key that is known keeps its entry as it was, with this beside it | |
+| The date is saved, or is not | The entry is saved with the profile it is to have, or that one is to be made. A key that is known keeps its entry as it was, with this beside it | |
 | The grant is made, and the one this key had is ended | The grant is made | The grant is made |
 | The answer is given | The answer is given | The answer is given |
 | With nobody attached, it is `lost` from the answer on | With nobody attached in core's time from the click, or the connection ended, the tie [came to nothing](#a-tie-that-comes-to-nothing) | The same, with nothing to undo |
-| | At the attach, in one write of `drives`: the entry has the profile for good, and the drive that had it, if that is another key, is blocked and has none. Then that drive's grant and requests end | |
+| | At the attach a new profile's files are written, and then, in one write of `drives`, the profile is there, the entry has it for good, and the drive that had it, if that is another key, is blocked and has none. Then that drive's grant and requests end, and so does an older grant of this key, as of a copy | |
 
 The attach itself is answered at once, since a host may not wait there. **Every request after it waits for that write**, `tie`
 the first of them, as an open waits for the disk. So the player writes its tie, and a list is read or changed, only
@@ -146,10 +151,13 @@ once this computer has it for good. If the write fails the session ends, and the
 
 ### A tie that comes to nothing
 
-What was waiting is taken out of the entry, and the entry goes if there is nothing else in it. A profile made for it goes with its
-files. A known key is left with the entry and the profile it had, and the drive that has the profile still links. At a
-start the same is done for every entry that still waits, so a stop at any step leaves nothing behind: the entry is written
-before the files of its new profile, and names them.
+What was waiting is taken out of the entry, and the entry goes if there is nothing else in it. A known key is left with the
+entry, the profile and the grant it had, and the drive that has the profile still links. At a start the same is done for
+every entry that still waits. A new profile is in `drives` only from the attach on, so until then no other drive can be
+given it, and files written for it are removed as any that `drives` does not name.
+
+If the write of the attach fails once its file is in place, at the directory's sync, it counts as failed: the undoing is
+written over it, and is published as not saved until that succeeds.
 
 A drive that lost its profile to another and is unblocked has no profile. Its `link` is refused, as core has a desktop refuse a
 tie it does not know, and a person ties it anew on the controller.
@@ -161,9 +169,9 @@ writes to no drive today, so all of this is new.
 
 | | Step |
 |---|---|
-| 1 | `Host` tells of a volume. A key file on it is read by core's rule. Known here means that its key has an entry, and its library and profile are that entry's |
-| 2 | Not known, or with no tie: an ordinary drive. Blocked: said, and neither its lists read nor anything written |
-| 3 | Known: the changes in its lists are taken by core's rule, as from a controller, and saved here. With `prepare.list` not readable, or that save failing, nothing is written to the drive, and why is said |
+| 1 | `Host` tells of a volume. A key file on it is read by core's rule, and its key looked up. Blocked here, whatever the rest of the file says: that is said, and neither its lists are read nor anything written |
+| 2 | No entry, or the file's library and profile are not the entry's, or it has no tie: an ordinary drive |
+| 3 | The entry's: the changes in its lists are taken by core's rule, as from a controller, and saved here. With `prepare.list` not readable, or that save failing, nothing is written to the drive, and why is said |
 | 4 | The drive's copy is written |
 | 5 | The drive is scanned, and its plays taken once drives keep a log. Where the scan finds the drive's own copy of a listed track, the entry says so and the copy is written again |
 | 6 | For as long as it is in, a change to its lists here is written to it soon after |
@@ -182,7 +190,7 @@ Measured 2027-01-02 on macOS 26.6, on an exFAT disk image and not on a stick:
 
 | | | Needs |
 |---|---|---|
-| 1 | Requests, grants, `drives`, the commands and sections, both shells. In the same change `pair`, its sheet, `Outward.zig`, the keys table, `this`'s pairing flag and the devices' `paired` go. Nothing is lost by it: this computer calls a controller only to get the key for the controller's own connection | core's exchange, and the controller's side in the same landings |
+| 1 | Requests, grants, `drives`, the commands and sections, both shells. In the same change `pair`, its sheet, `Outward.zig`, the keys table, `this`'s pairing flag and the devices' `paired` go, and the 5 s of an opening move to `Serve.zig`. Nothing is lost by it: this computer calls a controller only to get the key for the controller's own connection | core's exchange, and the controller's side in the same landings |
 | 2 | Profiles and the prepare playlist, changed here and on a controller | 1, and core's list and edits |
 | 3 | The controllers' drives shown here, and edits asked of a controller: by a tied drive's grant, or with none there by this computer's asking, `look DEVICE`, whose digits are published and answered here as they are there | 1, and the controller serving them |
 | 4 | A drive in this Mac: its lists, the scan, and copying to it | 2, core's rule for a scan, the library's tables, and an audio key here |
@@ -194,11 +202,13 @@ Over loopback with made keys and generated files, by commands and sections as a 
 1. nothing of the library is answered before Enable, for each kind; after it, each row of core's table of what a grant opens
 2. each command in each kind and standing: done, or refused by a word with nothing changed
 3. `enable` for a request that is over while another waits: the other still waits
-4. one whose asker left: its Enable does nothing; Not now and Block free its place, and nothing else does before its time
+4. one with digits whose asker left: its Enable does nothing; Not now and Block free its place, and nothing else does before
+   its time. A known drive's goes at once
 5. digits asked for a thousand times from many addresses: core's number of rows, and a known drive's request is still shown
 6. a new drive's tie with the save failing, and the program stopped, at each write, before and after the attach: either it
    is tied for good, or there is no entry, no new profile and no file of one, and the profile's old drive still links
-7. the same for a key that is known, tied again to its own profile and to another: one entry always, the old one where it failed
+7. the same for a key that is known, tied again to its own profile and to another: one entry always, the old one where it failed,
+   and a copy's grant there was goes on until the attach and not after
 8. the digits are published from the request to the attach, and not after
 9. a known drive's Enable with the disk refusing: linked. Nobody attaches after it: the grant ends at the limit
 10. four requests of one key, one blocked: all end, and none can be enabled. An invalidation during a read, before the attach,
@@ -208,11 +218,16 @@ Over loopback with made keys and generated files, by commands and sections as a 
     An edit whose link has a successor is refused
 13. each file with a byte changed, cut at each length, and not there: read, or not read and never written over. A leftover
     of a cut write is gone after a start
-14. a second copy of the program, and a directory with no lock: every request `busy`, and no file touched
+14. a second copy of the program, a directory with no lock, and `desktop.conf` unread or with a wrong `uid` or `library`:
+    every request `busy`, and no file touched
 15. a link lost for just under and just over its limit, and across a sleep, by a clock the test moves
-16. every place of each kind held: a lost link resumes, and a linked controller's reads go on
-17. a drive in this Mac, by a folder that stands for it: each step stopped and each write failing; no change of the
-    drive's is lost; a blocked one is not written
+16. every place of each kind held, the silent ones taken again as fast as they are closed: a lost link resumes, and a linked
+    controller's reads go on. With eight grants a drive that has one is enabled again, and a ninth is refused
+17. while a tie to a new profile waits: no other tie can name it. One that waits for an old profile: it cannot be removed.
+    A profile removed, and its invalidated drive unblocked: tied anew, and not `busy`
+18. a drive in this Mac, by a folder that stands for it: each step stopped and each write failing; no change of the
+    drive's is lost; a blocked one is not written,
+    one that lost its profile and one blocked as new among them
 
 By a person, on the window: what the umbrella's design says of focus, and what VoiceOver says.
 
@@ -223,4 +238,4 @@ By a person, on the window: what the umbrella's design says of focus, and what V
 | Where the private halves are kept once the program is signed ([macos.md](macos.md#secrets)) |
 | What macOS asks of a person before a program may read a removable volume, and whether an unsigned build is asked again after each rebuild: not looked at |
 | How a stick's times read on a controller, and the other way: one stick written on each |
-| The limits of 256 drives, eight grants, eight silent connections and 64 names are choices, not measurements |
+| The limits of 256 drives and profiles, eight grants, eight silent connections and 64 names are choices, not measurements |
