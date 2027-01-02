@@ -24,7 +24,7 @@ library is stored.
 | Reaches | Shown by | Says | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | spec:library/scan#shows-how-many | The folders | a number | Built | [the section `roots`][state] | [EngineTests.swift][engine test] |
-| spec:library/scan#shows-scanning | The folders | "Scanning", before the number | Built | [the section `roots`][state] | [EngineTests.swift][engine test] |
+| spec:library/scan#shows-scanning | The folders | "Scanning", before the number | Built | [the section `roots`][state] | [src/app/test.zig][app test], but for the word |
 | spec:library/scan#shows-how-many | The count | "N tracks"; with no folder, that one is to be added | Built | [the section `files`][state] | [EngineTests.swift][engine test], for the number |
 | spec:library/scan#shows-scanning | The count | "scanning…", after the number | Built | [the section `files`][state] | none |
 | spec:library/scan#shows-outcome | The activity | a line at its end | Built | [the events][events] | [src/app/test.zig][app test]; [Scan.zig][scan test] |
