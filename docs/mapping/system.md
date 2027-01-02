@@ -14,14 +14,21 @@
 | Reaches | Shown by | Says | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | spec:link/who-talks#shows-not-serving | The start's alert | why the program could not start. The program then ends | Built | [the window][window] | none |
-| Standby and waking: the computer kept from sleeping | The status line | that it is, while a device is connected | Built | [the window][awake] | [EngineTests.swift][engine test], that it is kept |
+| spec:system/standby#shows-kept-awake | The status line | that it is, while a device is connected | Built | [the window][awake] | [EngineTests.swift][engine test], that it is kept |
 
 ## Not on this target
 
 | Definition | Why |
 |---|---|
 | Auto standby and the screen saver | the computer's own |
-| What the unit starts | a player's |
+| spec:system/standby#rest | a player's |
+| spec:system/standby#wake | a player's |
+| spec:system/standby#shows-standby | a player's |
+| spec:system/standby#shows-refused | a player's |
+| spec:system/what-the-unit-starts#turn-on | a player's |
+| spec:system/what-the-unit-starts#turn-off | a player's |
+| spec:system/what-the-unit-starts#shows-starting | a player's |
+| spec:system/what-the-unit-starts#shows-what-runs | a player's |
 | Update and maintenance | a player's |
 | Recording | a player's |
 | Language and the touch screen's calibration | not built: one language |
