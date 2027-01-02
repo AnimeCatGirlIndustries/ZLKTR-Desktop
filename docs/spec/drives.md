@@ -102,7 +102,7 @@ A `link` or `library` request of one key that is in another standing at another 
 | `end N` | a grant, in any standing. In `answering` it takes the click back |
 | `invalidate DRIVE` | the drive is blocked |
 | `unblock DRIVE` | it may ask again. It opens nothing |
-| `forget DRIVE` | its entry goes. Refused while it has a request or a grant. Its key may then ask as a new one, a blocked one too, which a shell says first |
+| `forget DRIVE` | its entry goes. Refused while it has a request or a grant. Its `link` is then refused, as its key is not known, and a person on the controller may tie it anew, a blocked one too, which a shell says first |
 | `remove_profile PROFILE` | the profile and its lists go, out of every entry that names it. Refused while an entry that is not blocked has it, or a tie that waits is to have it. Its files go first and then its name, so a stop between leaves one that cannot be read, to be removed again |
 | `name_drive DRIVE TEXT`, `name_profile PROFILE TEXT` | 1 to 33 bytes of UTF-8 with no control characters. A drive's first name, and that of a profile made for it, is the one it gave, or `Drive` and the first four digits of its uid here where it gave none |
 | `missed PROFILE` | the additions it could not take are published, in place of another's |
