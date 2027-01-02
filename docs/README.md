@@ -14,6 +14,7 @@ library and drive sync.
 | The network: serving, discovery, pairing, connections | [spec/net.md](spec/net.md) |
 | The library on the desktop: roots, the scan, the files table, drives | [spec/library.md](spec/library.md) |
 | Drives tied to this computer: requests and Enable, profiles and their lists, a drive in this Mac (proposed) | [spec/drives.md](spec/drives.md) |
+| The analysis pass: where it runs, what it gives way to, how it ends and goes on (proposed) | [spec/analysis.md](spec/analysis.md) |
 | macOS: the bundle, the build, permissions, signing, file names | [spec/macos.md](spec/macos.md) |
 
 The shared specifications (the library, the device tree, 9P, pairing, discovery) are

@@ -20,7 +20,8 @@ playback or reconnect behavior, and one draws a part of the window. See [network
 ## Next change
 
 Proposed: [drives tied to this computer](spec/drives.md), which waits for core's exchange and the
-controller's side. Converting ahead for the prepare playlists waits for their paths, and the stored
+controller's side; and [the analysis pass](spec/analysis.md), whose Core code comes first and which
+runs once the library is stored. Converting ahead for the prepare playlists waits for their paths, and the stored
 library for Core's tables; both are below. A folder dropped on the window is not taken yet, and
 nothing watches a folder for changes between scans.
 
