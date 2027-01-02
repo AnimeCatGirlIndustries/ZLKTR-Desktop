@@ -41,6 +41,8 @@ change. Work on a component branch in an umbrella worktree. A change across comp
 
 - Push the branch, have a fresh reviewer read the commits, answer each finding, and land on origin's
   green run of that commit with the umbrella's `tools/land zlktr-desktop COMMIT --review NAME`.
-- The program a person uses comes from the umbrella's main by `tools/desktop`, never from a
-  working tree.
+- The program a person uses comes from the umbrella's main by `tools/desktop`, in
+  `~/Applications`. A working tree's own stays in its `zig-out`, and is never installed.
+- Once every commit on your topic branch is on main, delete the branch here and on origin. At
+  the task's end remove `.zig-cache`, `zig-out` and `zig-pkg`.
 - Keep personal identifiers, credentials, recordings, raw captures and machine paths out of Git.

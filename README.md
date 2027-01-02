@@ -31,8 +31,7 @@ the program is signed to run on the computer that built it; name a
 Every one is inside the checkout and ignored by Git, so a worktree's builds are
 its own and removing a worktree removes them. Zig's global cache alone is
 outside (`zig env` names it): compiled pieces any checkout may reuse, which Zig
-makes again when they are removed. To keep one built program at one place for a
-computer, install there: `zig build -p /some/where`.
+makes again when they are removed.
 
 A debug build is for this computer: its bundle holds Xcode's debug library
 beside a small program. `zig build -Doptimize=safe` makes the one to hand on,
@@ -43,8 +42,8 @@ tag, on macOS and on Linux with the headless shell, against the Core commit
 `build.zig.zon` names ([workflow](.github/workflows/ci.yml)). What
 no test shows is said in the specs ([net.md](docs/spec/net.md#tests)) and in the [development guide](docs/plan.md).
 
-The program a person uses is installed by the umbrella's `tools/desktop`, from the commit its
-main pins: no build of a working tree is anyone's installed program.
+The program a person uses is installed in `~/Applications` by the umbrella's `tools/desktop`,
+from the commit its main pins: no build of a working tree is anyone's installed program.
 
 The temporary directory isolates headless state. To keep the device identity,
 choose a persistent application data directory instead. The macOS program reads

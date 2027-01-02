@@ -94,6 +94,30 @@ display may sleep. A lid closed, a person's own Sleep and an empty battery are t
 
 ## Proposed
 
+### Three programs, two certificates
+
+| Program | Made by | Is in | Signed with |
+|---|---|---|---|
+| The one being worked on | `zig build`, or Xcode | the checkout's `zig-out`, or Xcode's derived data | the computer's development certificate; with none, as on a clean clone and in origin's checks, signed to run locally |
+| The one its owner uses | the umbrella's `tools/desktop`, from the landed commit | `~/Applications` | the same development certificate |
+| One for other people's computers | a release build, not written yet | a download | a Developer ID Application certificate, then notarised and stapled |
+
+The first two wait for the certificate and for `~/.config/zlktr/desktop.xcconfig` with its
+`DEVELOPMENT_TEAM` and `CODE_SIGN_IDENTITY = Apple Development`. `tools/desktop` builds with
+`zig build`, which links that file into its fresh checkout as into any other. No build has been
+signed so yet.
+
+For the third, no secret is in a file that a build reads. The certificate's private key is in
+the login keychain. The notary's credentials are there too, under a profile's name that
+`xcrun notarytool store-credentials` is given; the release build names the profile alone.
+Releases are made on a computer that has both, and origin's checks keep needing neither.
+
+Settle the bundle identifier before the first signed build. A development signature is known by
+the identifier and that certificate's name, a Developer ID one by the identifier and the team
+([TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)).
+So a changed identifier, or a program signed with the other certificate, may be asked again for
+each permission.
+
 ### Permissions
 
 | Permission | When asked | If refused |
@@ -114,7 +138,7 @@ team identity above.
 |---|
 | Whether a program signed with a team keeps its local-network permission across builds, as the system is documented to: no team is installed on the workstation, so the first build signed with one is the check |
 | Whether to sandbox: a sandboxed application keeps a security-scoped bookmark a root and a keychain access group |
-| A Developer ID, notarisation, and how a copy on another person's computer is updated. On the workstation the umbrella's `tools/desktop` installs the program from the commit its main pins |
+| A Developer ID, notarisation, and how a copy on another person's computer is updated. [Proposed](#three-programs-two-certificates): the certificate and the notary's credentials are to be made, then the release build |
 | `zig build --fork` started outside the component's root: Zig 0.17.1 reuses a configuration that spells the fork from an earlier build's directory, for its own compiles as for the path given to Xcode. Measured 2026-12-24: after a build from `src/`, `zig build lib --fork=../../../zlktr-core` from `platforms/macos` looked for Core under the component and failed. The program's build stops with the reason; a later Zig is the fix |
 | The program is built for macOS 14 and has been run on 26.6 alone |
 | An unattended computer (a venue's): a user's keychain is locked after a restart until someone logs in |
