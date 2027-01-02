@@ -37,6 +37,7 @@ file was answered, a first value. Held, it begins no file, and one under way sto
 | It is told by two numbers, the conversions under way and the time of the last read, which serving writes and the pass reads | serving never takes a lock that the pass holds. A thread put below the others and stopped with a lock would hold up whoever waits for it |
 | A scan does not hold it | a file is passed over once the scan has given it its row, so the two run side by side. On a volume being scanned the pass begins no file until the scan has ended |
 | Playback on this computer, once it is built | its audio thread is above both by its class. The reading ahead for it holds the pass as a player's load does |
+| No command stops it or holds it | it is to be unfelt. If it ever is felt, the holding is put right |
 | It asks for no wakefulness | a computer that sleeps stops it, and it goes on as it wakes |
 
 ## What ends it, and how it goes on
@@ -97,4 +98,3 @@ start and after a scan. So a list of work can never say other than the library d
 | How long a collection takes | decoding timed on real files. For 43,669 tracks of six minutes the peaks and bands alone are 4 to 7 hours of processor time, worked out from `waveform.md`'s 52 to 90 ms a minute of sound |
 | Whether two at once, a block of 4,096 and 1 s are right | a load from a deck timed with the pass running and without, from the starting disk and from a slow one |
 | The class on Linux | tried there. One that lets a thread be put back without rights is needed |
-| Whether a person can stop it | the owner. Proposed: no, unless it is ever felt |
