@@ -8,6 +8,7 @@ library and drive sync.
 |---|---|
 | How the whole fits: layers, modules, threads, what is core's and what is the desktop's | [architecture.md](architecture.md) |
 | The order of work, what each step waits on, what is undecided | [plan.md](plan.md) |
+| What each control and part of the window does, by the project's definitions | [mapping/README.md](mapping/README.md) |
 | The application: its owner, the commands a shell posts, the state it reads | [spec/app.md](spec/app.md) |
 | A shell: the contract every platform meets, the macOS shell, the headless shell | [spec/shell.md](spec/shell.md) |
 | The network: serving, discovery, pairing, connections | [spec/net.md](spec/net.md) |

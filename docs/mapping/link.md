@@ -1,0 +1,104 @@
+# The desktop and a player
+
+What a desktop serves, being found on the network, pairing with a player, and
+the drives tied to it. [The panel](README.md) lists the controls, and says
+what a row's Status is. How the drives look, and the words they use, are the
+umbrella's `docs/design/screens/desktop.md`, "Drives".
+
+## Actions
+
+| Reaches | Control | Gesture | Status | Carried by | Held by |
+|---|---|---|---|---|---|
+| A machine's files: a folder served | Add Folder… | a click, then folders chosen in the system's panel | Built | [`add`][commands] | [src/app/test.zig][app test] |
+| A machine's files: one served no longer | Remove | a click. The files are not touched, and a player reads on what it has open | Built | [`remove`][commands] | [src/app/net/test.zig][net test] |
+| Discovery: on, and on which network | Announce on | a network chosen | Built | [`announce`][commands] | [src/app/test.zig][app test] |
+| Discovery: off | Announce on | "Not announced" chosen | Built | [`announce`][commands] | [src/app/test.zig][app test] |
+| A play sent: one a player reports, kept | The computer's networks | the player's report: a play is kept once, in a file | Built | [plays][plays] | [src/app/net/test.zig][net test] |
+| Discovery: reached by a player | The computer's networks | a connection made to the port served on | Built | [the network][net] | [src/app/net/test.zig][net test] |
+| Pairing: the code asked for | Pair… | a click, with a device's row selected and no pairing under way | Built | [the window][window] | none |
+| Pairing: the code given | The pairing sheet | the six digits the player shows, then `Pair` or Return | Built | [`pair`][commands] | [src/app/test.zig][app test] |
+| Pairing: given up before the code is sent | The pairing sheet | `Cancel`, or Escape | Built | [the window][window] | none |
+| Who talks to whom: each message told | The headless program's input | `trace on`, `trace off` | Built | [the trace][trace] | [Command.zig][command], for the line |
+| Access by a drive: a drive that asks, enabled | The drives | `Enable`, on its row; for a new drive, with the profile it is to have | Proposed | [`enable`][ask] | |
+| Access by a drive: refused this once | The drives | `Not now`, on its row | Proposed | [`not_now`][ask] | |
+| Access by a drive: one that asks, refused from then on | The drives | `Block` | Proposed | [`block`][ask] | |
+| Access by a drive: one that is linked, or known and not here, made worthless | The drives | `Invalidate` | Proposed | [`invalidate`][ask] | |
+| Access by a drive: a block that was not saved, tried again | The drives | `Try Again` | Proposed | the design's desktop.md: no command for it is named yet | |
+| Access by a drive: a link ended | The drives | `End Link` | Proposed | [`end`][ask] | |
+| Access by a drive: a block taken away | The drives | `Allow It to Ask Again` | Proposed | [`unblock`][ask] | |
+| Access by a drive: a drive forgotten | The drives | `Forget` | Proposed | [`forget`][ask] | |
+| Access by a drive: a drive named | The drives | its name changed in place | Proposed | [`name_drive`][ask] | |
+| Access by a drive: the list gone to | The bar over the tracks | its button | Proposed | the design's desktop.md | |
+| Access by a drive: the list gone to | A notification | a click, which enables nothing | Proposed | the design's desktop.md | |
+| Access by a drive: whether new drives may ask | The drives | the switch `Let new drives ask` | Proposed | [`new_drives`][ask] | |
+| Profiles: one named | The drives | its name changed in place | Proposed | [`name_profile`][ask] | |
+| Profiles: one removed | The drives | `Remove`, of one whose drive is gone or blocked, after a question | Proposed | [`remove_profile`][ask] | |
+| Prepare playlists: the additions one could not take, seen | The drives | the line that counts them, opened and dismissed | Proposed | [`missed`, `seen`][ask] | |
+
+## Indications
+
+| Reaches | Shown by | Says | Status | Carried by | Held by |
+|---|---|---|---|---|---|
+| A machine's files: which are served, and which folder is away | The folders | the name each is served under, its path, and "Not connected" | Built | [the section `roots`][state] | [src/app/test.zig][app test] |
+| A machine's files: a folder that could not be added | The activity | a line with why | Built | [the events][events] | [src/app/test.zig][app test] |
+| Discovery: where the desktop can be found | The status line | the address and the port where it is announced; the port alone with "not announced", or while announcing fails and is tried again; or "Not listening" | Built | [the section `this`][state] | none |
+| Discovery: which networks there are | Announce on | each network's name and address, and "not connected" for a chosen one that is gone | Built | [the section `networks`][state] | [src/app/test.zig][app test], for the networks |
+| Discovery: who is heard | The devices | name, kind, address, and "yes" under Heard | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
+| Discovery: that it fails | The activity | why, and when it is tried again | Built | [the events][events] | [src/app/test.zig][app test] |
+| Who talks to whom: a connection made, attached, closed or turned away | The activity | a line each | Built | [the events][events] | [src/app/test.zig][app test], for one attached |
+| Who talks to whom: each message told | The log | a line each, while `trace` is on | Built | [the trace][trace] | [src/app/net/test.zig][net test] |
+| Who talks to whom: how many are connected | The status line | a number | Built | [the section `share`][state] | [EngineTests.swift][engine test] |
+| Pairing: with whom | The devices | "yes" under Paired | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
+| Pairing: how it ended | The activity | "paired with", or why it failed | Built | [the events][events] | [src/app/test.zig][app test] |
+| A play sent: one that could not be kept | The activity | a line with why | Built | [the events][events] | [Plays.zig][plays test], but for its words |
+| Access by a drive: who asks, who is linked, who is known or blocked | The drives | a row each, those that ask first | Proposed | [the sections `requests` and `drives`][read] | |
+| Access by a drive: the figures to compare with the player's, and the time left | The drives | six figures on the row of a new drive, or of a player with no drive, until the yes at the player | Proposed | [the section `requests`][read] | |
+| Access by a drive: how a link stands | The drives | that the answer is awaited at the player, linked, lost since a time, pulled, or ended at the player | Proposed | [the section `requests`][read] | |
+| Access by a drive: that it may be a copy | The drives | how many players ask as this drive, or where it is linked now | Proposed | [the section `requests`][read] | |
+| Access by a drive: that a new one waits, or the list cannot be had | The drives | the line above the list | Proposed | [the sections `requests` and `drives`][read] | |
+| Access by a drive: why an Enable or a block did not hold | The drives | on its row: that the list could not be saved, or that a link is to be ended first | Proposed | the design's desktop.md | |
+| Access by a drive: how many ask | The bar over the tracks | a number | Proposed | [the section `requests`][read] | |
+| Access by a drive: how many ask | The Dock's badge | a number, and none at zero | Proposed | [the section `requests`][read] | |
+| Access by a drive: that one asks | A notification | that one does | Proposed | [the section `requests`][read] | |
+| Profiles: which a drive has | The drives | its name on the drive's row; those with no drive last | Proposed | [the section `profiles`][read] | |
+| Prepare playlists: how many additions one could not take | The drives | a number, on its profile's row | Proposed | [the section `profiles`][read] | |
+
+## Not on this target
+
+| Definition | Why |
+|---|---|
+| A machine's state | proposed |
+| Accounts and venues | proposed |
+| Libraries kept alike | proposed |
+| Linked players | a player's |
+| Control mode | not built |
+| Pairing: one forgotten | not built: a pairing's key is kept until the program ends. Access by a drive is proposed in the place of all of it |
+
+## Undefined
+
+None.
+
+## The target's numbers
+
+| Name | Value | Unit |
+|---|---|---|
+| The port served on, until another is set | 5640 | |
+| The most folders | 16 | folders |
+| The most connections at once | 8 | connections |
+| The most devices listed | 16 | devices |
+| The most networks listed | 8 | networks |
+
+[window]: ../spec/shell.md#the-macos-shell
+[commands]: ../spec/app.md#commands
+[state]: ../spec/app.md#published-state
+[events]: ../spec/app.md#events
+[ask]: ../spec/drives.md#what-a-shell-may-ask
+[read]: ../spec/drives.md#what-a-shell-may-read
+[plays]: ../spec/net.md#plays
+[command]: ../../src/app/Command.zig
+[plays test]: ../../src/app/net/Plays.zig
+[net]: ../spec/net.md#serving
+[trace]: ../spec/net.md#the-trace
+[app test]: ../../src/app/test.zig
+[net test]: ../../src/app/net/test.zig
+[engine test]: ../../platforms/macos/Tests/EngineTests.swift

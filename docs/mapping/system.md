@@ -1,0 +1,44 @@
+# The program's start and end
+
+[The panel](README.md) lists the controls, and says what a row's Status is.
+
+## Actions
+
+| Reaches | Control | Gesture | Status | Carried by | Held by |
+|---|---|---|---|---|---|
+| Who talks to whom: no longer served | The close button | a click: what was announced is withdrawn, the connections are closed, and the program ends | Built | [the window][window] | none |
+| Who talks to whom: no longer served | The headless program's input | `quit` | Built | [the headless program][headless] | none |
+
+## Indications
+
+| Reaches | Shown by | Says | Status | Carried by | Held by |
+|---|---|---|---|---|---|
+| Who talks to whom: that nothing is served, as the program could not start | The start's alert | why. The program then ends | Built | [the window][window] | none |
+| Standby and waking: the computer kept from sleeping | The status line | that it is, while a device is connected | Built | [the window][awake] | [EngineTests.swift][engine test], that it is kept |
+
+## Not on this target
+
+| Definition | Why |
+|---|---|
+| Auto standby and the screen saver | the computer's own |
+| What the unit starts | a player's |
+| Update and maintenance | a player's |
+| Recording | a player's |
+| Language and the touch screen's calibration | not built: one language |
+| Brightness | the computer's own |
+
+## Undefined
+
+None.
+
+## The target's numbers
+
+| Name | Value | Unit |
+|---|---|---|
+| How long the program's end is waited for | 5 | s |
+| The activity's lines kept | 1,000 | lines |
+
+[window]: ../spec/shell.md#the-macos-shell
+[headless]: ../spec/shell.md#the-headless-shell
+[awake]: ../spec/macos.md#staying-awake
+[engine test]: ../../platforms/macos/Tests/EngineTests.swift

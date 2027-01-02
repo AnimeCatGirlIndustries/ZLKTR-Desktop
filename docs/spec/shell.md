@@ -98,7 +98,7 @@ the settings and signing are in [macos.md](macos.md).
 | The header is checked, not trusted | the Zig build translates `zlktr.h`; `Bridge.zig` fills the header's own structs and compares, at compile time, every function it exports with the header's declaration of it. A wrong argument is a build failure; so is a size in the header that differs from the application's |
 | A new section | its value in `src/app/State.zig`, its struct and reader in `zlktr.h`, the copy in `Bridge.zig`, its Swift value in `Sections.swift`. An optional crosses as a value and a flag, text as bytes and a length, a uid as Core's text of it, always sixteen digits |
 | The wake | the library calls `wake` from any thread; the program queues one read on the main queue, and a wake that finds one waiting adds nothing. The read copies the six sections and takes the events; a section that met a write keeps what was read before and is read again at once |
-| Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes. The table of tracks is AppKit's `NSTableView`, which asks for the rows it draws and no others: the program asks the application for the window those are in, with as many rows before them as after, and draws a row empty until it is there |
+| Views | SwiftUI, drawn from the `Engine`, which is observed: a view is drawn again when what it read changes. The table of tracks is AppKit's `NSTableView`, which asks for the rows it draws and no others: the program asks the application for the window those are in, with as many rows before them as after, and draws a row empty until it is there. The columns' widths and order are kept by the system |
 | A field being typed in | is not overwritten by what is published until the person is done with it. Return posts what was typed when it differs from what is published, each time it is pressed. Leaving the field posts it too, unless that text was posted already, and the field then shows what is published |
 | Controls | every command's control is always offered but those of `port` and `trace`, which have none, and the application says when it cannot be done. `Pair…` waits for a row to be selected and for no pairing under way, which are the command's own arguments |
 | Quitting | the program's end stops the application first, in order, and waits for it up to 5 s; then standard error says what was still waited for, and the program ends, an announcement not yet withdrawn left to expire |
@@ -107,17 +107,8 @@ the settings and signing are in [macos.md](macos.md).
 
 The window has two parts, This Computer and Tracks, and opens at the one last shown. This
 Computer has three panes one above another, each with a divider to move: this computer, which
-scrolls since the folders are as many as a person adds, the devices, and the activity.
-
-| Part | Shows | Posts |
-|---|---|---|
-| Settings | nothing, or why what is set is not kept ([app.md](app.md#what-is-kept-between-runs)) | |
-| Name | this computer's name | `name` |
-| Folders | each folder added: the name it is served under, its path, "Not connected" while it is away, how many audio files are known of it, and "Scanning" while it is | `add`, through the system's folder panel; `remove`, for the folder's row |
-| Announce on | a menu: not announced, and each network found, by its interface's name and address; the one chosen selected, and listed as not connected when it is not among those found. Below it, in words: where this computer is served and whether it is announced there, the connections, and with any that the Mac is kept from idle sleep ([macos.md](macos.md#staying-awake)) | `announce`, with the name chosen or alone |
-| Devices | each device heard or paired: name, kind, address, heard, paired | `pair`, for the row selected, by a sheet that takes the six digits |
-| Tracks | how many files are known, and a table of them: the columns of the files section, and "Not Played" with core's word for a file no controller plays, whose row is grey. The columns' widths and order are kept by the system | `scan`, `rescan`, `stop_scan`; `sort`, by a column's head; `rows`, by scrolling |
-| Activity | the events as they are said, and each command the application could not take; the last 1000 lines | |
+scrolls since the folders are as many as a person adds, the devices, and the activity. What each
+part shows, and what each control posts, is in [the desktop's map](../mapping/README.md).
 
 ## Tests
 
