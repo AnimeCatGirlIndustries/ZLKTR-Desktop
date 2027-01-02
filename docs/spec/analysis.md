@@ -28,7 +28,7 @@ where the pass runs, what it gives way to, and how it ends and goes on.
 | A volume being scanned | has no file begun on it until the scan has ended. One under way goes on. The volume is that of the folder a person added, also where the scan walks into another mounted below it |
 | A block is 4,096 frames | 93 ms of sound at 44,100 Hz. Between two blocks it looks whether it is to end or to hold. What is done after the last block, as a grid is, looks as often |
 | A source of its own | a handle it opens, closed at its end. It takes nothing from the converted tracks held, and puts nothing there |
-| Memory | a decoder, the filters and the entries being made, for two files: the rows are 2.9 MB for an hour |
+| Memory | a decoder, the filters and the entries being made, for two files: the rows are 2.9 MB for an hour, and a grid's strengths about half of that. Core says how much, by the rate and the length |
 
 ## What it gives way to
 
@@ -38,14 +38,14 @@ It is **held** while a player is being served. Held, it begins no file, and one 
 |---|---|
 | from a request for a file's bytes until 1 s after its answer | 1 s is a first value, and so is the next row's 10. So a load is held through as one |
 | and for at most 10 s of a request that has no answer | a deck [gives an answer 10 s](net.md), and a disk that does not answer one is not to stop the pass on every other |
-| The same of a conversion, from its beginning | until 1 s after its last piece, and for at most 10 s without a piece |
+| The same of a conversion, from its beginning | until 1 s after its last piece, and for at most 10 s without a piece. A request that waits for a converted file's bytes is not counted beside it: it may wait for a minute while pieces come |
 | One past its 10 s | is counted no more until it ends, and while there is one, nothing asked of its volume holds the pass. So a player that asks a dead disk again and again does not either |
 | A folder's listing, the library's store and the small pictures' file | count as a file's bytes do |
 
 | | Because |
 |---|---|
 | A load holds it, and the time between loads is the pass's | a deck has a track of a usual length whole in its memory, and plays from there. A longer one it reads on as it plays, some minutes at a time, and the pass goes on between |
-| Serving says so by writing numbers that the pass reads, for each volume: when its last answer was given, and since when its oldest request waits | and waits for nothing |
+| Serving says so by writing numbers that the pass reads, for each volume: when its last answer was given or piece made, and since when its oldest request waits | and waits for nothing |
 | The clock is the one that stands still while the computer sleeps | |
 | Playback on this computer, once it is built | its audio thread is above both by its class. The reading ahead for it holds the pass as a player's load does |
 | No command stops it or holds it | |
@@ -102,7 +102,7 @@ The clock is the test's, and its disks are folders whose reads it can hold.
 
 1. a conversion begun while a pass is under way: the pass takes no further block. 1 s after the last piece it goes on, and gives the same entries as one never held
 2. requests answered one after another for longer than 1 s: no file is begun, and one is 1 s after the last
-3. a conversion, and a request, on a disk that never answers: the pass goes on after 10 s on another volume, and serving and the owner go on throughout. A second request on that disk holds nothing, and one answered on a disk that is well holds the pass until 1 s after
+3. a conversion, and a request, on a disk that never answers: the pass goes on after 10 s on another volume, and serving and the owner go on throughout. A second request on that disk holds nothing, and one answered on a disk that is well holds the pass until 1 s after. A read of a converted file's end waits for longer than 10 s while pieces come: held until 1 s after the last piece
 4. each row of the table of endings, at the first block, in the middle, at the last and while held: no handle left open, no entry of a half-read file, and the file waiting or not as the table says
 5. a file replaced between its row and its first block, and between its first and its last: no entry, and none under the old key
 6. three files on one volume, in two folders, and three on another: never two at once on the one that is not the starting one, and none begun on one that is being scanned
