@@ -15,10 +15,10 @@ umbrella's `docs/design/screens/desktop.md`, "Drives".
 | Discovery: off | Announce on | "Not announced" chosen | Built | [`announce`][commands] | [src/app/test.zig][app test] |
 | A play sent: one a player reports, kept | The computer's networks | the player's report: a play is kept once, in a file | Built | [plays][plays] | [src/app/net/test.zig][net test] |
 | Discovery: reached by a player | The computer's networks | a connection made to the port served on | Built | [the network][net] | [src/app/net/test.zig][net test] |
-| Pairing: the code asked for | Pair… | a click, with a device's row selected and no pairing under way | Built | [the window][window] | none |
-| Pairing: the code given | The pairing sheet | the six digits the player shows, then `Pair` or Return | Built | [`pair`][commands] | [src/app/test.zig][app test] |
-| Pairing: given up before the code is sent | The pairing sheet | `Cancel`, or Escape | Built | [the window][window] | none |
-| Who talks to whom: each message told | The headless program's input | `trace on`, `trace off` | Built | [the trace][trace] | [Command.zig][command], for the line |
+| spec:link/pairing#give-code | Pair… | a click, with a device's row selected and no pairing under way: it asks for the code | Built | [the window][window] | none |
+| spec:link/pairing#give-code | The pairing sheet | the six digits the player shows, then `Pair` or Return | Built | [`pair`][commands] | [src/app/test.zig][app test] |
+| spec:link/pairing#give-up | The pairing sheet | `Cancel`, or Escape | Built | [the window][window] | none |
+| spec:link/who-talks#tell-each | The headless program's input | `trace on`, `trace off` | Built | [the trace][trace] | [Command.zig][command], for the line |
 | Access by a drive: a drive that asks, enabled | The drives | `Enable`, on its row; for a new drive, with the profile it is to have | Proposed | [`enable`][ask] | |
 | Access by a drive: refused this once | The drives | `Not now`, on its row | Proposed | [`not_now`][ask] | |
 | Access by a drive: one that asks, refused from then on | The drives | `Block` | Proposed | [`block`][ask] | |
@@ -45,11 +45,11 @@ umbrella's `docs/design/screens/desktop.md`, "Drives".
 | Discovery: which networks there are | Announce on | each network's name and address, and "not connected" for a chosen one that is gone | Built | [the section `networks`][state] | [src/app/test.zig][app test], for the networks |
 | Discovery: who is heard | The devices | name, kind, address, and "yes" under Heard | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
 | Discovery: that it fails | The activity | why, and when it is tried again | Built | [the events][events] | [src/app/test.zig][app test] |
-| Who talks to whom: a connection made, attached, closed or turned away | The activity | a line each | Built | [the events][events] | [src/app/test.zig][app test] |
-| Who talks to whom: each message told | The log | a line each, while `trace` is on | Built | [the trace][trace] | [src/app/net/test.zig][net test] |
-| Who talks to whom: how many are connected | The status line | a number | Built | [the section `share`][state] | [EngineTests.swift][engine test] |
-| Pairing: with whom | The devices | "yes" under Paired | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
-| Pairing: how it ended | The activity | "paired with", or why it failed | Built | [the events][events] | [src/app/test.zig][app test] |
+| spec:link/who-talks#shows-clients | The activity | a line for each connection made, attached, closed or turned away | Built | [the events][events] | [src/app/test.zig][app test] |
+| spec:link/who-talks#shows-messages | The log | a line each, while `trace` is on | Built | [the trace][trace] | [src/app/net/test.zig][net test] |
+| spec:link/who-talks#shows-clients | The status line | how many are connected | Built | [the section `share`][state] | [EngineTests.swift][engine test] |
+| spec:link/pairing#shows-paired | The devices | "yes" under Paired | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
+| spec:link/pairing#shows-why-not | The activity | "paired with", or why it failed | Built | [the events][events] | [src/app/test.zig][app test] |
 | A play sent: one that could not be kept | The activity | a line with why | Built | [the events][events] | [Plays.zig][plays test], but for its words |
 | Access by a drive: who asks, who is linked, who is known or blocked | The drives | a row each, those that ask first | Proposed | [the sections `requests` and `drives`][read] | |
 | Access by a drive: the figures to compare with the player's, and the time left | The drives | six figures on the row of a new drive, or of a player with no drive, until the yes at the player | Proposed | [the section `requests`][read] | |
@@ -70,9 +70,13 @@ umbrella's `docs/design/screens/desktop.md`, "Drives".
 | A machine's state | proposed |
 | Accounts and venues | proposed |
 | Libraries kept alike | proposed |
+| spec:link/who-talks#shows-connected | a player's: a desktop says which players connect to it |
+| spec:link/pairing#ask-code | a player's: a desktop shows no code |
+| spec:link/pairing#cancel-code | the same |
+| spec:link/pairing#shows-code | the same |
+| spec:link/pairing#shows-end | the same |
 | Linked players | a player's |
 | Control mode | not built |
-| Pairing: one forgotten | not built: a pairing's key is kept until the program ends. Access by a drive is proposed in the place of all of it |
 
 ## Undefined
 

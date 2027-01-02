@@ -6,14 +6,14 @@
 
 | Reaches | Control | Gesture | Status | Carried by | Held by |
 |---|---|---|---|---|---|
-| Who talks to whom: no longer served | The close button | a click: what was announced is withdrawn, the connections are closed, and the program ends | Built | [the window][window] | none |
-| Who talks to whom: no longer served | The headless program's input | `quit` | Built | [the headless program][headless] | [Shell.zig][shell test], that no more is read and the shell's task ends |
+| spec:link/who-talks#stop-serving | The close button | a click: what was announced is withdrawn, the connections are closed, and the program ends | Built | [the window][window] | none |
+| spec:link/who-talks#stop-serving | The headless program's input | `quit` | Built | [the headless program][headless] | [Shell.zig][shell test], that no more is read and the shell's task ends |
 
 ## Indications
 
 | Reaches | Shown by | Says | Status | Carried by | Held by |
 |---|---|---|---|---|---|
-| Who talks to whom: that nothing is served, as the program could not start | The start's alert | why. The program then ends | Built | [the window][window] | none |
+| spec:link/who-talks#shows-not-serving | The start's alert | why the program could not start. The program then ends | Built | [the window][window] | none |
 | Standby and waking: the computer kept from sleeping | The status line | that it is, while a device is connected | Built | [the window][awake] | [EngineTests.swift][engine test], that it is kept |
 
 ## Not on this target
