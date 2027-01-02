@@ -19,7 +19,8 @@ playback or reconnect behavior, and one draws a part of the window. See [network
 
 ## Next change
 
-None is chosen. Converting ahead for the prepare playlists waits for their paths, and the stored
+Proposed: [drives tied to this computer](spec/drives.md), which waits for core's exchange and the
+controller's side. Converting ahead for the prepare playlists waits for their paths, and the stored
 library for Core's tables; both are below. A folder dropped on the window is not taken yet, and
 nothing watches a folder for changes between scans.
 
@@ -32,7 +33,7 @@ nothing watches a folder for changes between scans.
 | Local library | Core catalogue placement, schema and version decisions, query service and MP3 identity | Import and reconcile a scan with bounded queries while serving |
 | Play counts shown | The stored library | A file's count is its tag's and the log's plays together |
 | Removable drives | Stable library format and safe writes | A controller opens a synced drive after clean eject |
-| Remote drives | Device tree operations and conflict policy | Sync through a controller, preserve plays and distinguish interrupted transfers |
+| Tied drives | Core's exchange, list and edits, and the controller's side in the same landings | A drive enabled by a click has its lists changed on both sides, through a lost link and a restart of each |
 | Playback | Core's playback, which is Core's to specify for every program, and an output device | Audition a track without interruption while scan and sync jobs run |
 | Deck view | Playback and Core's deck model and drawing commands | Compare the same inputs and frames with the emulator |
 
@@ -68,7 +69,7 @@ the questions in Core's `docs/spec/library.md`, at the commit `build.zig.zon` na
 - The limit on calling another device (`Outward.open_ms`, [net.md](spec/net.md), Calling a
   device) is run against devices the tests make on the loopback. No unit has been let go
   silent under a call, by a cable pulled or by its power.
-- Decide how to revoke a key and expose the listening port.
+- Decide how to expose the listening port. Ending a key is [proposed](spec/drives.md#what-a-shell-may-ask).
 - A bounded build (`-Djobs`, [macos.md](spec/macos.md)): a release build for both
   architectures has not been run with it, and what Xcode does with `-jobs` was sampled
   once on one computer (one Swift compiler at a time at 1, eight with none); that `-jN` reaches the library's Zig was seen with a stand-in for

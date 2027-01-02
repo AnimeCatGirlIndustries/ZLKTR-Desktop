@@ -98,13 +98,16 @@ served at `audio/` itself, a second root would change the path of every track.
 | The platform's litter | passed over by the scan; a prepared drive is marked not to be indexed ([macos.md](macos.md)) |
 | Ejecting | everything open on the drive closed and synced before the platform is asked to unmount |
 
-## A list put on a drive, and what comes back (proposed)
+## Lists on a drive (proposed)
+
+A drive may be [tied to this computer](drives.md), whose lists are then the drive's too. An entry refers to a file, and
+a list put on a drive copies none.
 
 | Piece | |
 |---|---|
-| A list put on a drive | copies its tracks and what the library says of them: one operation with one result, whether the drive is mounted here or is in a controller on the network. The mounted path is many times faster |
-| What a controller browses of this computer | the lists marked for decks, not the whole library |
-| What is taken back from a drive | its plays and sessions, a consistent copy of its `library.db`, its `deck.conf`, and a listing of audio this computer lacks. A controller's diagnostic files are not in it |
+| A track's file copied to a drive | an act of its own, with the drive in this Mac, by core's rule for a file added to a drive |
+| What is taken back from a drive | its plays and the changes made to its lists. Its settings are shown and stay its own |
+| A controller's diagnostic files | are not taken |
 
 ## Open
 

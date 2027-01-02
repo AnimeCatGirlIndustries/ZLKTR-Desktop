@@ -195,5 +195,5 @@ server machine over loopback, imported by tests alone.
 
 | |
 |---|
-| No command lets a key go: core's pairs table has no way to drop one |
+| No command lets a key go: core's pairs table has no way to drop one. The grants [proposed in its place](drives.md#what-a-shell-may-ask) can be ended |
 | Why a served connection ended: core's server link gives no reason, so an event can say only that it closed |

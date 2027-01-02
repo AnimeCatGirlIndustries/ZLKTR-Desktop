@@ -174,8 +174,8 @@ conversion is front to back.
 | A device with no key asks to attach here | it is refused: this computer shows no code. The deck shows one and a person types it here, which is the one way to pair |
 
 Keys are held in memory only. A restart of either device is paired again: a code each
-time a controller is switched on. A pairing that outlasts a restart is a later piece of
-its own.
+time a controller is switched on. Proposed in its place: a drive's own key, which asks, and a
+person here who [enables it each time](drives.md).
 
 ## Discovery
 
@@ -214,7 +214,7 @@ tracks ([the development guide](../plan.md#open-integration-checks)).
 
 | Change | |
 |---|---|
-| What is served is the library | `lib/<uid>/` gains what core's `tree.md` gives a library when core has it; what a controller browses is the lists marked for decks ([library.md](library.md#a-list-put-on-a-drive-and-what-comes-back-proposed)) |
+| What is served is the library | `lib/<uid>/` gains what core's `tree.md` gives a library when core has it, and over a tied drive's grant that profile's lists ([drives.md](drives.md)) |
 | A track is loaded onto a controller's deck from here | by writing to the controller's `/dev`-like tree, which exposes its decks and controls as files. Allowed for a paired controller, refused by the controller on a locked or heard deck, and a setting here turns it off |
 
 Agreed with core and `zlktr-xz`, built when the controller's side is:

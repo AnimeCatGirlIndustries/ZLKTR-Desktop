@@ -12,6 +12,7 @@ library and drive sync.
 | A shell: the contract every platform meets, the macOS shell, the headless shell | [spec/shell.md](spec/shell.md) |
 | The network: serving, discovery, pairing, connections | [spec/net.md](spec/net.md) |
 | The library on the desktop: roots, the scan, the files table, drives | [spec/library.md](spec/library.md) |
+| Drives tied to this computer: requests and Enable, profiles and their lists, a drive in this Mac (proposed) | [spec/drives.md](spec/drives.md) |
 | macOS: the bundle, the build, permissions, signing, file names | [spec/macos.md](spec/macos.md) |
 
 The shared specifications (the library, the device tree, 9P, pairing, discovery) are
@@ -29,5 +30,5 @@ The shared specifications (the library, the device tree, 9P, pairing, discovery)
 | Shell | the part of the application a person sees on one platform: its windows and menus, or none |
 | Owner | the one task that changes the application's state |
 | Serving | answering another device's 9P requests from this computer's tree |
-| Pairing | two devices proving a six-digit code to each other, after which they share a key |
+| Pairing | two devices proving a six-digit code to each other, after which they share a key. A click on Enable is [proposed](spec/drives.md) in its place |
 | Seal | the encryption every 9P connection runs inside once pairing or a resume has checked |
