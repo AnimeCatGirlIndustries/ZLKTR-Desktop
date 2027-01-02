@@ -9,6 +9,7 @@ const Host = @import("Host.zig");
 const Store = @import("Store.zig");
 const Discovery = @import("net/Discovery.zig");
 const Report = @import("net/Report.zig");
+const Serve = @import("net/Serve.zig");
 const Wire = @import("net/Wire.zig");
 const T = @import("net/testing.zig");
 
@@ -746,6 +747,42 @@ test "a stop waits so long and no longer for what does not answer, and says what
     const none = shell.app.end(&shell.owner, .fromSeconds(60));
     shell.stopped();
     try testing.expect(none == null);
+}
+
+test "a connection is said as it is made and as it closes, and one past the most that are served is said to be turned away" {
+    const io = testing.io;
+    var shell = try Shell.make(io, quiet);
+    defer shell.close();
+    try shell.start();
+    defer shell.stop();
+    try shell.hear("listening on port ");
+    // none of them proves a key, and none is to be closed for that while this looks
+    shell.app.shared.open_ms = 60_000;
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(shell.read("this").port) };
+    var made: [Serve.connections_most]Io.net.Stream = undefined;
+    var open: usize = 0;
+    defer for (made[0..open]) |stream| stream.close(io);
+    while (open < made.len) : (open += 1) made[open] = try address.connect(io, .{ .mode = .stream });
+    try shell.publishes("share", "connections", Serve.connections_most);
+    const past = try address.connect(io, .{ .mode = .stream });
+    defer past.close(io);
+    try shell.hear(std.fmt.comptimePrint("a connection was turned away: {d} are being served\n", .{Serve.connections_most}));
+    // each is said by its own task, maybe after it is counted
+    for (0..500) |_| {
+        try shell.drain();
+        if (std.mem.count(u8, shell.said.items, "connection accepted\n") >= Serve.connections_most) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    }
+    try testing.expect(!try shell.has("connection closed"));
+
+    open -= 1;
+    made[open].close(io);
+    try shell.hear("connection closed\n");
+    try shell.publishes("share", "connections", Serve.connections_most - 1);
+    try shell.drain();
+    for ([_][]const u8{ "connection accepted\n", "connection closed\n", "turned away" }, [_]usize{ Serve.connections_most, 1, 1 }) |text, times| {
+        try testing.expectEqual(times, std.mem.count(u8, shell.said.items, text));
+    }
 }
 
 test "a new port is kept before the old one's connections are waited for" {

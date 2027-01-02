@@ -126,6 +126,7 @@ headless program as a process.
 | The window has no field for the port, which is set in `desktop.conf`, and no control for the trace: a control for it is a feature to come |
 | The headless shell has been run against a deck's own programs, on Linux, and not against a controller (the window has) |
 | No test here ends the process by SIGINT or SIGTERM. The umbrella's `tools/test desktop-deck` ends it by SIGTERM, on Linux |
+| No test here checks the status after `quit`, or that what was said last is written then |
 | The headless shell listens on every interface, as the application does; nothing lets a check keep it to loopback |
 | A shell with windows for Linux or Windows |
 | Accessibility labels and keyboard paths for every control; drag and drop onto the window |

@@ -7,7 +7,7 @@
 | Reaches | Control | Gesture | Status | Carried by | Held by |
 |---|---|---|---|---|---|
 | Who talks to whom: no longer served | The close button | a click: what was announced is withdrawn, the connections are closed, and the program ends | Built | [the window][window] | none |
-| Who talks to whom: no longer served | The headless program's input | `quit` | Built | [the headless program][headless] | none |
+| Who talks to whom: no longer served | The headless program's input | `quit` | Built | [the headless program][headless] | [Shell.zig][shell test], that no more is read and the shell's task ends |
 
 ## Indications
 
@@ -41,4 +41,5 @@ None.
 [window]: ../spec/shell.md#the-macos-shell
 [headless]: ../spec/shell.md#the-headless-shell
 [awake]: ../spec/macos.md#staying-awake
+[shell test]: ../../platforms/headless/Shell.zig
 [engine test]: ../../platforms/macos/Tests/EngineTests.swift

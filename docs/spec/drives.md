@@ -30,7 +30,7 @@ event.
 | `profiles/<uid>.list` | the profile's prepare playlist with the revision; the selected playlist and the place, each with its id; and the names of the last 64 additions that the list could not take, until a person has seen them |
 | `profiles/<uid>.past` | the uids of entries removed and the ids of revisions, as many as core has a desktop remember |
 
-An entry made by Block on a new drive's request holds its key, its name and the block alone.
+An entry made by Block on a new drive's request holds its uid here, its key, its name and the block alone.
 
 | How each is written | |
 |---|---|
@@ -53,7 +53,8 @@ record cut short at the end of `.past` is dropped at the start.
 | at its attach | [the session ends](#the-order-of-an-enable), and the tie came to nothing |
 | at a known drive's Enable | it stands, and the date is lost |
 | at an edit | it is refused, and the controller keeps its change until it is taken |
-| at a block, an invalidation, or the undoing of a tie | it stands in memory and is published as not saved; tried again at the next change, when a person asks, and at the program's end |
+| at a block or an invalidation | it stands in memory and is published as not saved; tried again at the next change, at an `invalidate` of that drive, and at the program's end |
+| at the undoing of a tie | the same, but that no command of its own tries it again: the drive may have no entry left to name |
 
 ## Requests and links
 
@@ -98,9 +99,9 @@ A `link` or `library` request of one key that is in another standing at another 
 | `enable N` | a `link` or a `library` |
 | `enable N new`, `enable N PROFILE` | a `tie`: for a profile made for it, or for one there is. One of the two must be said, and is refused for the other kinds |
 | `not_now N` | ends a request, or dismisses one that is `gone` or `failed` |
-| `block N` | the same, and its key is blocked: a `library`'s until the program ends, any other for good |
+| `block N` | the same, and its key is blocked: a `library`'s until the program ends, any other for good if the list has room |
 | `end N` | a grant, in any standing. In `answering` it takes the click back |
-| `invalidate DRIVE` | the drive is blocked |
+| `invalidate DRIVE` | the drive is blocked. Of one that is blocked and not saved, the save is tried again. Of one blocked and saved, nothing is done |
 | `unblock DRIVE` | it may ask again. It opens nothing |
 | `forget DRIVE` | its entry goes. Refused while it has a request or a grant. Its `link` is then refused, as its key is not known, and a person on the controller may tie it anew, a blocked one too, which a shell says first |
 | `remove_profile PROFILE` | the profile and its lists go, out of every entry that names it. Refused while an entry that is not blocked has it, or a tie that waits is to have it. Its files go first and then its name, so a stop between leaves one that cannot be read, to be removed again |
@@ -116,7 +117,9 @@ A `link` or `library` request of one key that is in another standing at another 
 - `enable` looks the key up again under the grants' lock, and is refused when it is blocked, or its request is over or
   `gone`.
 - The grant is made after the save, and only if the request then still stands and its key is not blocked.
-- With 256 entries a new tie is refused, and says to forget one. With 256 profiles a new one is, and says to remove one.
+- With 256 entries a new tie is refused, and says to forget one; a new drive's `block` holds until the
+  program ends, as a `library`'s does, and says the same. With 256 profiles a tie for a new one is refused, and
+  says to remove one.
 
 The commands that change a list come with core's edits, one a kind.
 
@@ -125,7 +128,7 @@ The commands that change a list come with core's edits, one a kind.
 | Section | Holds |
 |---|---|
 | `requests` | up to 32 (core's 20, eight grants and four that failed): number, kind, standing, when that ends, the drive's uid and recorded profile where the key is known, the names and the socket the other side gave, the digits while they count, whether it asks again from the same controller, and the controllers, up to four, where that key is linked or asks as well |
-| `drives` | each entry: uid, name, profile, when last enabled, blocked, and blocked but not saved. Why there are none to be had, while that is so. Whether new drives may ask |
+| `drives` | each entry: uid, name, profile, when last enabled, blocked, and blocked but not saved. Whether the undoing of a tie is not saved. Why there are none to be had, while that is so. Whether new drives may ask |
 | `profiles` | uid, name, its drive if it has one that is not blocked, how many additions it could not take, and why it cannot be read |
 | `missed` | of the one profile asked for: those additions' titles and artists |
 
@@ -213,7 +216,10 @@ Over loopback with made keys and generated files, by commands and sections as a 
 8. the digits are published from the request to the attach, and not after
 9. a known drive's Enable with the disk refusing: linked. Nobody attaches after it: the grant ends at the limit
 10. four requests of one key, one blocked: all end, and none can be enabled. An invalidation during a read, before the attach,
-    and with its save failing: no byte after it, and it is said. The same with a copy linked and a tie of its key waiting
+    and with its save failing: no byte after it, and it is published as not saved. Once the disk takes writes
+    again, an `invalidate` of it saves it, and that goes; so too after a `block` of a new drive that was not saved. The
+    same with a copy linked and a tie of its key waiting.
+    With 256 entries a new drive's `block` holds, makes no entry, and is gone at the next start
 11. a drive that lost its profile, unblocked: refused, and tied anew
 12. `.past` and `.list` stopped after each write: the list as before or after the edit, and an edit sent again changes nothing.
     An edit whose link has a successor is refused

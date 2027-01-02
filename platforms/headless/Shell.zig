@@ -162,6 +162,37 @@ test "a last line that is too long and has no end is refused, and is the end of 
     try t.expectEqualStrings(std.fmt.comptimePrint("refused a line longer than the {d} bytes a command may be\n", .{app.Command.line_most}), writer.buffered());
 }
 
+test "a `quit` line ends the shell, and nothing after it is read" {
+    const t = std.testing;
+    const io = t.io;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "input", .data = "quit\r\nport nowhere\n" });
+    const file = try tmp.dir.openFile(io, "input", .{});
+    defer file.close(io);
+    var buffer: [line_bytes]u8 = undefined;
+    var input = file.reader(io, &buffer);
+    var bytes: [256]u8 = undefined;
+    var writer: Io.Writer = .fixed(&bytes);
+    var out: app.net.Log = .{ .io = io, .writer = &writer };
+    var shell: Shell = .{ .io = io, .data = tmp.dir };
+    const Talk = struct {
+        ended: Io.Event = .unset,
+
+        fn run(self: *@This(), of: *Shell, from: *Io.Reader, to: *app.net.Log) anyerror!void {
+            defer self.ended.set(of.io);
+            // no line of it is a command, so the application is not asked
+            try of.talk(undefined, from, to);
+        }
+    };
+    var one: Talk = .{};
+    var talking = try io.concurrent(Talk.run, .{ &one, &shell, &input.interface, &out });
+    defer _ = talking.cancel(io) catch {};
+    try one.ended.waitTimeout(io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } });
+    try talking.await(io);
+    try t.expectEqualStrings("", writer.buffered());
+}
+
 fn writing(self: *Shell, application: *app.App, out: *app.net.Log) anyerror!void {
     while (true) {
         try self.woken.wait(self.io);

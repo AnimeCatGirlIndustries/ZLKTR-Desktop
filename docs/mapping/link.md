@@ -23,7 +23,7 @@ umbrella's `docs/design/screens/desktop.md`, "Drives".
 | Access by a drive: refused this once | The drives | `Not now`, on its row | Proposed | [`not_now`][ask] | |
 | Access by a drive: one that asks, refused from then on | The drives | `Block` | Proposed | [`block`][ask] | |
 | Access by a drive: one that is linked, or known and not here, made worthless | The drives | `Invalidate` | Proposed | [`invalidate`][ask] | |
-| Access by a drive: a block that was not saved, tried again | The drives | `Try Again` | Proposed | the design's desktop.md: no command for it is named yet | |
+| Access by a drive: a block that was not saved, tried again | The drives | `Try Again` | Proposed | [`invalidate`][ask], of a drive blocked and not saved | |
 | Access by a drive: a link ended | The drives | `End Link` | Proposed | [`end`][ask] | |
 | Access by a drive: a block taken away | The drives | `Allow It to Ask Again` | Proposed | [`unblock`][ask] | |
 | Access by a drive: a drive forgotten | The drives | `Forget` | Proposed | [`forget`][ask] | |
@@ -45,7 +45,7 @@ umbrella's `docs/design/screens/desktop.md`, "Drives".
 | Discovery: which networks there are | Announce on | each network's name and address, and "not connected" for a chosen one that is gone | Built | [the section `networks`][state] | [src/app/test.zig][app test], for the networks |
 | Discovery: who is heard | The devices | name, kind, address, and "yes" under Heard | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
 | Discovery: that it fails | The activity | why, and when it is tried again | Built | [the events][events] | [src/app/test.zig][app test] |
-| Who talks to whom: a connection made, attached, closed or turned away | The activity | a line each | Built | [the events][events] | [src/app/test.zig][app test], for one attached |
+| Who talks to whom: a connection made, attached, closed or turned away | The activity | a line each | Built | [the events][events] | [src/app/test.zig][app test] |
 | Who talks to whom: each message told | The log | a line each, while `trace` is on | Built | [the trace][trace] | [src/app/net/test.zig][net test] |
 | Who talks to whom: how many are connected | The status line | a number | Built | [the section `share`][state] | [EngineTests.swift][engine test] |
 | Pairing: with whom | The devices | "yes" under Paired | Built | [the section `devices`][state] | [src/app/test.zig][app test] |
